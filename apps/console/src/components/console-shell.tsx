@@ -3,7 +3,7 @@
 // in the menu; each screen PR adds its own entry. The badge reads "Admin console" as in the mockup.
 import { t } from '@nexus/i18n';
 import { AccountChip, AppShell, TopbarSpacer, type LinkProps, type NavSection } from '@nexus/ui';
-import { ArrowLeftRight, ArrowRightLeft, House } from 'lucide-react';
+import { ArrowLeftRight, ArrowRightLeft, House, Users } from 'lucide-react';
 import NextLink from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
@@ -56,6 +56,12 @@ export function ConsoleShell({
           icon: <ArrowRightLeft />,
           count: needsActionCount,
           countLabel: t('console.nav.needsActionCount', { count: String(needsActionCount) }),
+        },
+        {
+          id: 'customers',
+          label: t('console.nav.customers'),
+          href: `${base}/customers`,
+          icon: <Users />,
         },
       ],
     },
