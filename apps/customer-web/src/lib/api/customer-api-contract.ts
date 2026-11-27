@@ -53,11 +53,15 @@ export interface CustomerApi {
   listWallets(): Promise<Wallet[]>;
   /** GET /v1/customer/recipients */
   listRecipients(): Promise<Recipient[]>;
-  /** GET /v1/customer/transfers (cursor pagination, newest first) */
+  /** GET /v1/customer/transfers (cursor pagination, newest first; 11 §1 filters) */
   listTransfers(params?: {
     limit?: number;
     cursor?: string | null;
     filter?: TransferFilter;
+    /** Search by recipient name, reference or amount (C11-01). */
+    q?: string;
+    /** Only transfers created at or after this instant (11 §1 `createdFrom`). */
+    createdFrom?: Date;
   }): Promise<Page<CustomerTransfer>>;
   /** POST /v1/customer/quotes/indicative (not locked, BR-QT-01) */
   createIndicativeQuote(input: { send: Money; to: CurrencyCode }): Promise<Quote>;
