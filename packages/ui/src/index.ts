@@ -37,6 +37,7 @@ export {
   formatRemaining,
   type CountdownTimerProps,
 } from './composites/countdown-timer';
+export { SidePanel, type SidePanelProps } from './composites/side-panel';
 export {
   AppShell,
   type AppShellLabels,
