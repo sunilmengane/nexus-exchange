@@ -1,0 +1,4 @@
+/* story: P19-05 · Design system tokens and Tailwind come from @nexus/ui; this app adds its own sources. */
+@import '@nexus/ui/styles.css';
+
+@source '..';

@@ -1,0 +1,167 @@
+/* story: P19-05 · 23 §1 (tokens only, tenant theming, light + dark, AA contrast, focus rings,
+   reduced motion) · 14 (white-label). Values come from the :root palette in docs/mockups.
+   Apps import this file and add `@source` for their own folders (see apps/<app>/src/app/globals.css).
+   Tenant theming: the API's tenant config overrides --primary (and --primary-foreground) at runtime. */
+@import 'tailwindcss';
+
+@source '.';
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --radius: 0.875rem;
+
+  --background: #f4f6fa;
+  --foreground: #0f1b2d;
+  --card: #ffffff;
+  --card-foreground: #0f1b2d;
+  --popover: #ffffff;
+  --popover-foreground: #0f1b2d;
+  --primary: #1f6bff;
+  --primary-foreground: #ffffff;
+  --primary-soft: color-mix(in srgb, var(--primary) 10%, #ffffff);
+  --secondary: #eef1f5;
+  --secondary-foreground: #0f1b2d;
+  --muted: #eef1f5;
+  --muted-foreground: #5f6f86;
+  --accent: #f1f4f9;
+  --accent-foreground: #0f1b2d;
+  --destructive: #c22b30;
+  --destructive-foreground: #ffffff;
+  --success: #0c7a48;
+  --warning: #9a6200;
+  --border: #e3e8ef;
+  --input: #e3e8ef;
+  --ring: color-mix(in srgb, var(--primary) 45%, transparent);
+  --sidebar: #ffffff;
+  --sidebar-foreground: #334155;
+  --sidebar-muted: #7b8aa0;
+
+  /* Status chips and icon tiles (mockup .c-* / .i-* classes). Text on its own background is >= 4.5:1. */
+  --tone-success-bg: #e3f6ec;
+  --tone-success-fg: #0c7a48;
+  --tone-info-bg: #e6efff;
+  --tone-info-fg: #1f55d0;
+  --tone-danger-bg: #fde8e8;
+  --tone-danger-fg: #c22b30;
+  --tone-warning-bg: #fff3dc;
+  --tone-warning-fg: #8a5800;
+  --tone-neutral-bg: #eef1f5;
+  --tone-neutral-fg: #4d5b6e;
+  --tone-violet-bg: #f0e9ff;
+  --tone-violet-fg: #6a3fc7;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #0b1220;
+  --foreground: #e6ebf3;
+  --card: #111a2b;
+  --card-foreground: #e6ebf3;
+  --popover: #111a2b;
+  --popover-foreground: #e6ebf3;
+  --primary: #4d8bff;
+  --primary-foreground: #06101f;
+  --primary-soft: color-mix(in srgb, var(--primary) 18%, #111a2b);
+  --secondary: #1a2538;
+  --secondary-foreground: #e6ebf3;
+  --muted: #1a2538;
+  --muted-foreground: #9aa8bc;
+  --accent: #1a2538;
+  --accent-foreground: #e6ebf3;
+  --destructive: #ff6b70;
+  --destructive-foreground: #1a0607;
+  --success: #3fcf8e;
+  --warning: #f0b44c;
+  --border: #22304a;
+  --input: #2a3a57;
+  --sidebar: #0e1626;
+  --sidebar-foreground: #c8d2e0;
+  --sidebar-muted: #7f8ea5;
+
+  --tone-success-bg: #0f2e22;
+  --tone-success-fg: #5fdca2;
+  --tone-info-bg: #13274a;
+  --tone-info-fg: #8db4ff;
+  --tone-danger-bg: #3a1416;
+  --tone-danger-fg: #ff9a9d;
+  --tone-warning-bg: #3a2a0c;
+  --tone-warning-fg: #f5c46b;
+  --tone-neutral-bg: #1f2a3d;
+  --tone-neutral-fg: #b3bfd0;
+  --tone-violet-bg: #2a1d4d;
+  --tone-violet-fg: #c3a8ff;
+}
+
+@theme inline {
+  --font-sans: var(--font-inter), Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --radius-sm: calc(var(--radius) - 6px);
+  --radius-md: calc(var(--radius) - 4px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+
+  --color-tone-success-bg: var(--tone-success-bg);
+  --color-tone-success-fg: var(--tone-success-fg);
+  --color-tone-info-bg: var(--tone-info-bg);
+  --color-tone-info-fg: var(--tone-info-fg);
+  --color-tone-danger-bg: var(--tone-danger-bg);
+  --color-tone-danger-fg: var(--tone-danger-fg);
+  --color-tone-warning-bg: var(--tone-warning-bg);
+  --color-tone-warning-fg: var(--tone-warning-fg);
+  --color-tone-neutral-bg: var(--tone-neutral-bg);
+  --color-tone-neutral-fg: var(--tone-neutral-fg);
+  --color-tone-violet-bg: var(--tone-violet-bg);
+  --color-tone-violet-fg: var(--tone-violet-fg);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html,
+  body {
+    @apply bg-background text-foreground min-h-full antialiased;
+  }
+  body {
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.45;
+  }
+  :focus-visible {
+    @apply outline-ring outline-3 outline-offset-1;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

@@ -39,6 +39,10 @@ Total: 348 stories, 871 points. M2 scope (W1–W8) ≈ 695 points over 8 weeks, 
 | P18-01 | CMS-lite tables for help articles, legal docs (versioned, per tenant o | M2 | S | — | — | D |
 | P18-02 | i18n bundles (ICU) shared across web & mobile. | M2 | S | — | — | D |
 | P19-01 | GitHub rulesets + Actions, Vercel projects (staging, production, previ | M2 | M | — | — | F |
+| P19-02 | API skeleton: Hono app, RequestContext, error model (11), `/health`, `/health/deep`, zod-openapi → `packages/api-contract` (34 G-1) | M2 | M | P19-01 | — | B |
+| P19-03 | `Idempotency-Key` middleware + store; replay/conflict tests (34 G-1) | M2 | M | P19-02 | — | B |
+| P19-04 | `packages/core/money`: minor units, ISO currency, decimal.js, rounding BR-MN-03, golden tests (34 G-1) | M2 | M | P19-01 | — | B |
+| P19-05 | Web design system + app shells: `packages/ui` on shadcn/ui + Tailwind, tokens, tenant theming hook, light/dark, shared composites (23 §1); customer-web and console shells. Added 27 Nov 2026 at the admin's request to show screens early on a mock API | M2 | M | P19-01 | W01–W08, T01–T15 | D |
 | P22-01 | First migrations: schemas, roles (`app_user`, `app_platform`, `app_mig | M2 | L | P19 | — | B |
 | P22-02 | `withTenant(ctx, fn)` in `packages/db`: pooled transaction + `set_conf | M2 | M | P19 | — | B |
 | P22-03 | pgmq queues, outbox trigger, pg_net poke, `/internal/jobs/drain` with | M2 | M | P19 | — | B |
