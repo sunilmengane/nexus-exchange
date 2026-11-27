@@ -1,4 +1,4 @@
-// story: T1-01, T1-02, T2-01, T3-01, T3-02 · 11 §1 conventions, §3.3 tenant console · CLAUDE.md rules 1, 11, 12
+// story: T1-01, T1-02, T2-01, T2-02, T3-01, T3-02 · 11 §1 conventions, §3.3 tenant console · CLAUDE.md rules 1, 11, 12
 // Wire schemas for the tenant console API (/v1/tenant). Every response is parsed here, exactly as the
 // real client will parse real responses (P19-02 replaces these with generated contract types).
 // Staff views carry staff labels only; PII arrives already masked (rule 11).
@@ -160,6 +160,69 @@ export const tenantCustomerSchema = z.object({
   joinedAt: isoInstant,
 });
 
+/**
+ * GET /v1/tenant/customers/{id} (T2-02 customer 360, overview). Personal details arrive masked
+ * (rule 11; revealing is a separate, audited call). Limits are the customer's rolling windows
+ * against the tier's limits (06 §6.1, settings in 25); a null limit means "set per approval".
+ * `personal` is null for business customers, whose view is T2-06.
+ */
+export const tenantCustomerDetailSchema = tenantCustomerSchema.extend({
+  stats: z.object({
+    transferCount: z.number().int().nonnegative(),
+    averageTransfer: moneySchema.nullable(),
+    lastActiveAt: isoInstant.nullable(),
+    openTickets: z.number().int().nonnegative(),
+  }),
+  personal: z
+    .object({
+      phoneMasked: z.string().regex(/^\+\d{1,3} [• ]+\d{4}$/),
+      dateOfBirthMasked: z
+        .string()
+        .regex(/^••\/••\/\d{4}$/)
+        .nullable(),
+      addressMasked: z
+        .string()
+        .regex(/^•• \D+$/)
+        .nullable(),
+      /** ISO 3166-1 alpha-2 codes. */
+      nationalities: z.array(z.string().regex(/^[A-Z]{2}$/)),
+      occupation: z.string().min(1).nullable(),
+    })
+    .nullable(),
+  limits: z.object({
+    reviewedAt: isoInstant.nullable(),
+    windows: z.array(
+      z.object({
+        window: z.enum(['ROLLING_30_DAYS', 'ROLLING_365_DAYS']),
+        used: moneySchema,
+        limit: moneySchema.nullable(),
+      }),
+    ),
+  }),
+  devices: z.array(
+    z.object({
+      id: z.uuid(),
+      kind: z.enum(['APP', 'WEB']),
+      name: z.string().min(1),
+      appVersion: z.string().nullable(),
+      trusted: z.boolean(),
+      lastSeenAt: isoInstant,
+      city: z.string().nullable(),
+    }),
+  ),
+  recipients: z.array(
+    z.object({
+      name: z.string().min(1),
+      country: z.string().length(2),
+      bankName: z.string().min(1),
+      accountMasked: z.string().regex(/^•+\d{4}$/),
+      nameCheck: z.enum(['MATCHED', 'NOT_CHECKED']),
+      transferCount: z.number().int().positive(),
+      lastPayoutFailedAt: isoInstant.nullable(),
+    }),
+  ),
+});
+
 export const pageSchema = <T extends z.ZodType>(item: T) =>
   z.object({ data: z.array(item), nextCursor: z.string().nullable() });
 
@@ -171,6 +234,7 @@ export type AttentionItem = z.infer<typeof attentionItemSchema>;
 export type TenantTransfer = z.infer<typeof tenantTransferSchema>;
 export type TenantTransferDetail = z.infer<typeof tenantTransferDetailSchema>;
 export type TenantCustomer = z.infer<typeof tenantCustomerSchema>;
+export type TenantCustomerDetail = z.infer<typeof tenantCustomerDetailSchema>;
 export type TransferGroup = TenantTransfer['staffStatus']['group'];
 export type CustomerGroup = TenantCustomer['staffStatus']['group'];
 export interface Page<T> {
