@@ -1,7 +1,13 @@
-// story: T3-01, T2-01 · 07 §1.1, §5 · CLAUDE.md rule 12 · OQ-61
+// story: T3-01, T3-02, T2-01 · 07 §1.1, §5 · CLAUDE.md rule 12 · OQ-61
 import { describe, expect, it } from 'vitest';
 import { TRANSFER_STATUSES } from '../transfer/status';
-import { CUSTOMER_STATUSES, staffCustomerView, staffTransferView } from './views';
+import {
+  CUSTOMER_STATUSES,
+  staffComplianceStatus,
+  staffCustomerView,
+  staffTransferEvent,
+  staffTransferView,
+} from './views';
 
 describe('staff transfer view', () => {
   it('maps every transfer state into one T02 group', () => {
@@ -47,5 +53,32 @@ describe('staff customer view (07 §5)', () => {
   it('rule 12: a compliance freeze or exit looks like an ordinary restriction or closure', () => {
     expect(staffCustomerView('FROZEN')).toEqual(staffCustomerView('RESTRICTED'));
     expect(staffCustomerView('CLOSED_BY_COMPLIANCE')).toEqual(staffCustomerView('CLOSED'));
+  });
+});
+
+describe('staff transfer timeline and compliance status (T3-02)', () => {
+  it('names every state a transfer can enter', () => {
+    for (const s of TRANSFER_STATUSES) expect(staffTransferEvent(s)).toMatch(/^[a-z][A-Za-z]+$/);
+    expect(staffTransferEvent('FUNDS_RECEIVED')).toBe('paymentReceived');
+    expect(staffTransferEvent('PAYOUT_FAILED')).toBe('payoutFailed');
+  });
+
+  it('rule 12: the history masks a freeze and a rejection exactly like the status does', () => {
+    expect(staffTransferEvent('FROZEN')).toBe(staffTransferEvent('ON_HOLD'));
+    expect(staffTransferEvent('REJECTED')).toBe(staffTransferEvent('CANCELLED'));
+  });
+
+  it('rule 12: compliance status cannot tell a rejection from a cancellation or a freeze from a hold', () => {
+    expect(staffComplianceStatus('REJECTED')).toBe('CLOSED');
+    expect(staffComplianceStatus('CANCELLED')).toBe('CLOSED');
+    expect(staffComplianceStatus('FROZEN')).toBe(staffComplianceStatus('ON_HOLD'));
+  });
+
+  it('follows the transfer through the checks', () => {
+    expect(staffComplianceStatus('AWAITING_PAYMENT')).toBe('NOT_CHECKED');
+    expect(staffComplianceStatus('SCREENING')).toBe('CHECKING');
+    expect(staffComplianceStatus('ON_HOLD')).toBe('IN_REVIEW');
+    expect(staffComplianceStatus('PAYOUT_FAILED')).toBe('CLEARED');
+    expect(staffComplianceStatus('COMPLETED')).toBe('CLEARED');
   });
 });
