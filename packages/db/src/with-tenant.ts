@@ -5,10 +5,11 @@ import type { Kysely, Transaction } from 'kysely';
 import { tenantSettings, type TenantContext } from './context';
 import { inContext } from './database';
 
-export function withTenant<DB, T>(
+export async function withTenant<DB, T>(
   db: Kysely<DB>,
   ctx: TenantContext,
   fn: (trx: Transaction<DB>) => Promise<T>,
 ): Promise<T> {
+  // async: a malformed context rejects the promise like any other failure, never throws early.
   return inContext(db, tenantSettings(ctx), fn);
 }

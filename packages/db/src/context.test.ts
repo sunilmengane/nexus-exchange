@@ -1,6 +1,7 @@
 // story: P22-02 · 09 §0.2 · rule 4 · Context validation (no database needed)
 import { describe, expect, it } from 'vitest';
 import { InvalidDbContextError, platformSettings, tenantSettings } from './context';
+import { withTenant } from './with-tenant';
 
 const T = 'A0000000-0000-4000-8000-00000000000A';
 const U = 'c0000000-0000-4000-8000-00000000000c';
@@ -62,5 +63,22 @@ describe('platformSettings', () => {
     expect(() => platformSettings({ actorType: 'CUSTOMER' as never, actorId: U })).toThrow(
       InvalidDbContextError,
     );
+  });
+});
+
+describe('withTenant', () => {
+  it('rejects (never throws synchronously) on a malformed context, before using the database', async () => {
+    const db = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('database touched');
+        },
+      },
+    ) as never;
+    const call = () =>
+      withTenant(db, { tenantId: 'nope', actorType: 'SYSTEM', actorId: null }, async () => 1);
+    expect(call).not.toThrow();
+    await expect(call()).rejects.toBeInstanceOf(InvalidDbContextError);
   });
 });
