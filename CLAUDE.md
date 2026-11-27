@@ -1,4 +1,8 @@
-# CLAUDE.md — Nexus Exchange
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+# Nexus Exchange
 
 You are building **Nexus Exchange**, a multi-tenant, white-label cross-border remittance platform (UK/EU → Africa, Nigeria first) that moves real customer money under financial regulation. Correctness, auditability and tenant isolation beat speed and cleverness, every time.
 
@@ -27,6 +31,17 @@ pnpm db:types                # regenerate Kysely types from the local DB
 ```
 (Create these scripts in the scaffold step if missing.)
 
+**Current status:** repository skeleton only. Every root script except `test:db` and `db:reset` is a stub that exits 1 until the W1 scaffold (`feat/P19-01a-scaffold`, see `34-w0-w1-kickoff-plan.md` §2 and prompt "Scaffold" in `33` §2). `supabase/config.toml` does not exist yet. Each app/package README says what it will hold.
+
+Single test (once scaffolded): `pnpm --filter <package> exec vitest run <file> -t "<name>"`. Root scripts fan out via `turbo run <task>`.
+
+## Where code goes (08 §3–4)
+- `apps/api/src/http` holds routes, `src/worker` holds job handlers (`/internal/jobs/*`), and `src/modules/<context>` holds the bounded contexts (identity, tenancy, platform-settings, customers, kyc, documents, recipients, pricing, payments, transfers, fx, payouts, wallet, ledger, compliance, …). Each module owns one Postgres schema of the same name. See the module map in `08-architecture.md` §4 for the allowed dependencies.
+- `packages/core` holds pure domain code (money, pricing math, state machines, rules, errors) with no I/O. If the hosting ever changes, only `apps/api/src/http` and the adapters should change.
+- `packages/db` holds generated Kysely types and `withTenant()`. `packages/api-contract` is generated, never hand-edited. `packages/test-utils` holds factories, mock connector scenarios and the isolation harness.
+- `supabase/migrations` · `supabase/seed.sql` · `supabase/tests` (pgTAP). The Claude permission deny-list lives in `.claude/settings.json` (24 §2).
+- `docs/specs/CLAUDE.md` is only a pointer here. Keep this file as the single copy (G-9).
+
 ## Never do (guardrails, see 24)
 - Never use production credentials, never run commands against staging or production databases or Vercel production (`supabase db push`, `supabase link`, `vercel --prod`, `vercel promote`, `vercel env pull` for production). CI does deployments.
 - Never push to `main`, force-push, create `v*` tags, merge PRs, or change branch protection.
@@ -53,7 +68,7 @@ pnpm db:types                # regenerate Kysely types from the local DB
 16. **Assistant (26):** server-side only; tools run under the customer's RLS; PII masked before any model call; never asks for credentials; always offers a person.
 
 ## How to work
-- **One story (or sub-task) per branch and PR**: branch `feat/NX-123-short-name`, PR title starts with the story id. Target < 400 changed lines.
+- **One story (or sub-task) per branch and PR**: branch `feat/<ID>-short-name` (also `fix/`, `chore/`, `hotfix/`; ID is a spec story id like `C7-03`/`P19-01a` or `NX-123`) cut from fresh `main`, PR title starts with the story id. Target < 400 changed lines.
 - For each slice: spec → route + zod schema (OpenAPI) → migration (+ RLS + pgTAP) → domain + unit tests → service + integration tests → UI → E2E → docs.
 - Reference ids in code and tests: story (`C7-03`), rule (`BR-FX-01`), edge case (`EC-QT-04`), screen (`M11`). Edge-case test names start with the EC id. Page components start with `// story: C7-03 · screen: M11`.
 - Fill in the PR template checklist; run Claude review on the diff; a human approves; CODEOWNERS paths need their owner.
