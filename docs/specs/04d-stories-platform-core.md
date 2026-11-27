@@ -105,6 +105,10 @@ These are engineering-facing stories. "System" = scheduler, worker, webhook inta
 
 ## P19 DevOps & observability
 - **P19-01** GitHub rulesets + Actions, Vercel projects (staging, production, previews), Supabase projects + Branching, env vars/secrets, Sentry, log drain, uptime, backups/PITR + off-platform dump, runbooks. Detail in [15](15-deployment-and-environments.md) and guardrails in [24](24-guardrails.md).
+- **P19-02** API skeleton: Hono app, RequestContext, error model ([11](11-api-spec.md)), `/health` and `/health/deep`, zod-openapi generating `packages/api-contract`, CI drift check (34 G-1).
+- **P19-03** `Idempotency-Key` middleware and store with replay and conflict handling (34 G-1).
+- **P19-04** `packages/core/money`: minor units, ISO currency, decimal.js rates, BR-MN-03 rounding, golden tests (34 G-1).
+- **P19-05** Web design system and app shells: shadcn/ui primitives + Tailwind wrapped in `packages/ui`, design tokens with tenant theming and light/dark, the shared composites of [23 §1](23-ui-screen-inventory.md), customer-web and console shells. Screens run on a typed mock API until the real endpoints land.
 
 ## P20 Public API & webhooks — **Post**
 - Tenant API keys with scopes; quote/send/status endpoints; outbound webhooks with HMAC signatures and retries.
