@@ -1,13 +1,16 @@
-// story: T1-01, T1-02, T2-01, T3-01 · Mock TenantApi on SAMPLE data. It plays the server: raw states
+// story: T1-01, T1-02, T2-01, T3-01, T3-02 · Mock TenantApi on SAMPLE data. It plays the server: raw states
 // leave only as staff views (rule 12, OQ-61), emails leave masked (rule 11), money as strings (11 §1),
 // and everything is parsed back through the wire schemas so screens cross the real boundary.
 import {
   percentChange,
   pointsChange,
+  staffComplianceStatus,
   staffCustomerView,
+  staffTransferEvent,
   staffTransferView,
   toDecimalString,
   type Money,
+  type TransferStatus,
 } from '@nexus/core';
 import type { CustomerFilter, TenantApi } from '../tenant-api-contract';
 import {
@@ -17,6 +20,7 @@ import {
   staffProfileSchema,
   tenantCustomerSchema,
   tenantSchema,
+  tenantTransferDetailSchema,
   tenantTransferSchema,
   type AttentionItem,
   type Page,
@@ -66,6 +70,49 @@ function paginate<T extends { id: string }>(
   return { slice, nextCursor: last && start + size < items.length ? last.id : null };
 }
 
+/** 02 §4.2: roles holding `tenant.compliance.read`, who may see a case reference (never a reason). */
+const COMPLIANCE_READERS = new Set<string>(['ADMIN', 'COMPLIANCE']);
+
+const HAPPY_PATH: readonly TransferStatus[] = [
+  'AWAITING_PAYMENT',
+  'FUNDS_RECEIVED',
+  'SCREENING',
+  'READY_FOR_FX',
+  'FX_BOOKED',
+  'PAYOUT_SUBMITTED',
+  'COMPLETED',
+];
+const TERMINAL = new Set<TransferStatus>([
+  'COMPLETED',
+  'REFUNDED',
+  'CANCELLED',
+  'EXPIRED',
+  'REJECTED',
+]);
+const FAILED = new Set<TransferStatus>(['PAYOUT_FAILED', 'RETURNED']);
+
+/** The status history a sample transfer went through to reach its current status (07 §1). */
+function sampleHistory(status: TransferStatus): TransferStatus[] {
+  const upTo = (s: TransferStatus) => HAPPY_PATH.slice(0, HAPPY_PATH.indexOf(s) + 1);
+  if (HAPPY_PATH.includes(status)) return upTo(status);
+  switch (status) {
+    case 'ON_HOLD':
+    case 'FROZEN':
+      return [...upTo('SCREENING'), status];
+    case 'PAYOUT_FAILED':
+      return [...upTo('PAYOUT_SUBMITTED'), 'PAYOUT_FAILED'];
+    case 'REFUND_PENDING':
+      return [...upTo('PAYOUT_SUBMITTED'), 'PAYOUT_FAILED', 'REFUND_PENDING'];
+    case 'REFUNDED':
+      return [...upTo('PAYOUT_SUBMITTED'), 'PAYOUT_FAILED', 'REFUND_PENDING', 'REFUNDED'];
+    case 'CANCELLED':
+    case 'EXPIRED':
+      return ['AWAITING_PAYMENT', status];
+    default:
+      throw new Error(`no sample history for ${status}`);
+  }
+}
+
 export function createMockTenantApi(options: { now?: () => Date } = {}): TenantApi {
   const now = options.now ?? (() => new Date());
   const customerOf = (id: string) => {
@@ -87,6 +134,72 @@ export function createMockTenantApi(options: { now?: () => Date } = {}): TenantA
       payInMethod: f.payInMethod,
       staffStatus: staffTransferView(f.status),
       createdAt: createdAt.toISOString(),
+    };
+  }
+
+  function serialiseTransferDetail(f: fx.TransferFixture, d: fx.TransferDetailFixture) {
+    const base = serialiseTransfer(f);
+    const created = new Date(base.createdAt).getTime();
+    const history = sampleHistory(f.status);
+    // One step a minute from creation, never later than now.
+    const at = (i: number) =>
+      new Date(Math.min(created + i * 60_000, now().getTime())).toISOString();
+    const timeline = history.map((status, i) => ({
+      event: staffTransferEvent(status),
+      state: FAILED.has(status)
+        ? 'FAILED'
+        : i === history.length - 1 && !TERMINAL.has(status)
+          ? 'CURRENT'
+          : 'DONE',
+      at: at(i),
+      actor:
+        status === 'AWAITING_PAYMENT'
+          ? { type: 'CUSTOMER', name: base.customer.name }
+          : status === 'REFUND_PENDING'
+            ? { type: 'STAFF', name: fx.staff.name }
+            : status === 'COMPLETED' || FAILED.has(status)
+              ? { type: 'PARTNER', name: fx.samplePayoutPartner }
+              : { type: 'SYSTEM', name: null },
+    }));
+    const submitted = history.indexOf('PAYOUT_SUBMITTED');
+    const rejected = history.includes('PAYOUT_FAILED');
+    const send = gbp(f.sendMinor);
+    const fee = gbp(d.feeMinor);
+    const staffRole: string = fx.staff.role;
+    return {
+      ...base,
+      recipient: {
+        ...base.recipient,
+        accountMasked: `••••${d.accountLast4}`,
+        nameCheck: 'MATCHED',
+      },
+      quote: {
+        fee: wire(fee),
+        total: wire({ minor: send.minor + fee.minor, currency: 'GBP' }),
+        customerRate: fx.sampleCustomerRate,
+        tenantMarginBps: fx.sampleTenantMarginBps,
+        tenantRevenue: wire(gbp(d.tenantRevenueMinor)),
+        // clientRevenue is left out: `tenant.showClientMargin` is off by default (14 §).
+      },
+      payment: { instrument: d.instrument },
+      timeline,
+      payoutAttempts:
+        submitted < 0
+          ? []
+          : [
+              {
+                attempt: 1,
+                partner: fx.samplePayoutPartner,
+                partnerRef: `PSK-${f.refSuffix}`,
+                result: rejected ? 'REJECTED' : f.status === 'COMPLETED' ? 'ACCEPTED' : 'SUBMITTED',
+                partnerMessage: rejected ? (d.partnerMessage ?? null) : null,
+                at: at(submitted),
+              },
+            ],
+      compliance: {
+        status: staffComplianceStatus(f.status),
+        caseRef: COMPLIANCE_READERS.has(staffRole) ? (d.caseRef ?? null) : null,
+      },
     };
   }
 
@@ -175,6 +288,14 @@ export function createMockTenantApi(options: { now?: () => Date } = {}): TenantA
         );
       const { slice, nextCursor } = paginate(rows, limit, cursor);
       return pageSchema(tenantTransferSchema).parse({ data: slice, nextCursor });
+    },
+
+    async getTransfer(id: string) {
+      const i = fx.transfers.findIndex((f) => f.id === id);
+      const f = fx.transfers[i];
+      const d = fx.transferDetails[i];
+      if (!f || !d) return null;
+      return tenantTransferDetailSchema.parse(serialiseTransferDetail(f, d));
     },
 
     async listCustomers({ limit = 50, cursor = null, filter = 'ALL', q = '' } = {}) {

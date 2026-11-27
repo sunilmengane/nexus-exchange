@@ -1,6 +1,6 @@
-// story: T1-01, T1-02, T2-01, T3-01 · mock tenant API honours 11 §1, rule 11 (masking) and rule 12
+// story: T1-01, T1-02, T2-01, T3-01, T3-02 · mock tenant API honours 11 §1, rule 11 (masking) and rule 12
 import { describe, expect, it } from 'vitest';
-import { C } from './fixtures';
+import { C, transfers } from './fixtures';
 import { createMockTenantApi, maskEmail } from './mock-tenant-api';
 
 const NOW = new Date('2026-11-26T14:27:00Z');
@@ -97,5 +97,76 @@ describe('customers (T2-01)', () => {
       C.tunde,
     ]);
     expect((await api.listCustomers({ q: 'mail.co.uk' })).data).toHaveLength(0); // no partial email search
+  });
+});
+
+describe('transfer detail (T3-02)', () => {
+  const idOf = (suffix: string) => {
+    const f = transfers.find((t) => t.refSuffix === suffix);
+    if (!f) throw new Error(suffix);
+    return f.id;
+  };
+
+  it('returns null for an unknown id, as for another tenant (404, no existence leak)', async () => {
+    expect(await api.getTransfer('d1000000-0000-4000-8000-999999999999')).toBeNull();
+  });
+
+  it('carries the quote snapshot: fee, total, rate and the tenant margin, not the Client margin', async () => {
+    const d = await api.getTransfer(idOf('48213A'));
+    expect(d?.quote).toEqual({
+      fee: { minor: 240n, currency: 'GBP' },
+      total: { minor: 30_240n, currency: 'GBP' },
+      customerRate: '1937.12',
+      tenantMarginBps: 40,
+      tenantRevenue: { minor: 120n, currency: 'GBP' },
+    });
+    expect(d?.quote).not.toHaveProperty('clientRevenue'); // tenant.showClientMargin off (14 §)
+    expect(d?.recipient.accountMasked).toBe('••••3456');
+  });
+
+  it('shows a delivered transfer as a finished timeline with an accepted payout', async () => {
+    const d = await api.getTransfer(idOf('48211B'));
+    expect(d?.timeline.map((s) => s.event)).toEqual([
+      'created',
+      'paymentReceived',
+      'checksStarted',
+      'checksPassed',
+      'converted',
+      'sentToBank',
+      'delivered',
+    ]);
+    expect(d?.timeline.every((s) => s.state === 'DONE')).toBe(true);
+    expect(d?.timeline[0]?.actor).toEqual({ type: 'CUSTOMER', name: 'Ada Okoro' });
+    expect(d?.payoutAttempts).toEqual([
+      expect.objectContaining({ attempt: 1, partner: 'Paystack', result: 'ACCEPTED' }),
+    ]);
+    expect(d?.compliance).toEqual({ status: 'CLEARED', caseRef: null });
+  });
+
+  it("a failed payout carries the partner's message and a failed step", async () => {
+    const d = await api.getTransfer(idOf('48190D'));
+    expect(d?.timeline.at(-1)).toMatchObject({ event: 'payoutFailed', state: 'FAILED' });
+    expect(d?.payoutAttempts[0]).toMatchObject({
+      result: 'REJECTED',
+      partnerMessage: 'Account closed (code 04)',
+      partnerRef: 'PSK-48190D',
+    });
+  });
+
+  it('rule 12: a held transfer shows "under review" and the case ref (ADMIN reads compliance), never a reason', async () => {
+    const d = await api.getTransfer(idOf('48208C'));
+    expect(d?.timeline.at(-1)).toMatchObject({ event: 'onHold', state: 'CURRENT' });
+    expect(d?.compliance).toEqual({ status: 'IN_REVIEW', caseRef: 'CASE-7781' });
+    expect(Object.keys(d?.compliance ?? {})).toEqual(['status', 'caseRef']);
+    expect(d?.payoutAttempts).toEqual([]);
+  });
+
+  it('timeline steps are in order and never in the future', async () => {
+    for (const f of transfers) {
+      const d = await api.getTransfer(f.id);
+      const times = d?.timeline.map((s) => Date.parse(s.at)) ?? [];
+      expect(times).toEqual([...times].sort((a, b) => a - b));
+      expect(Math.max(...times)).toBeLessThanOrEqual(NOW.getTime());
+    }
   });
 });

@@ -1,4 +1,4 @@
-// story: T1-01, T2-01, T3-01 · SAMPLE DATA ONLY (CLAUDE.md: never real personal data). People, banks
+// story: T1-01, T2-01, T3-01, T3-02 · SAMPLE DATA ONLY (CLAUDE.md: never real personal data). People, banks
 // and amounts follow docs/mockups (T01–T03) so screens can be compared side by side. Raw states and
 // full emails stay on this "server" side; the mock maps and masks them before anything leaves.
 import type { CustomerStatus, TransferStatus } from '@nexus/core';
@@ -322,6 +322,59 @@ export const transfers: readonly TransferFixture[] = [
     1695,
   ),
 ];
+
+export interface TransferDetailFixture {
+  /** £2.40 under £1,000, free from £1,000 (sample pricing, like the T02 mockup). */
+  feeMinor: string;
+  /** 40 bps tenant margin on the send amount (sample; the real figure comes from the ledger). */
+  tenantRevenueMinor: string;
+  accountLast4: string;
+  /** Masked pay-in instrument as the payment provider reports it; null for wallet payments. */
+  instrument: string | null;
+  /** Compliance case for a held transfer (sample reference). */
+  caseRef?: string;
+  /** What the payout partner said when it rejected the payout (sample). */
+  partnerMessage?: string;
+}
+
+/** Detail for each transfer above, in the same order (T3-02). */
+export const transferDetails: readonly TransferDetailFixture[] = [
+  { feeMinor: '240', tenantRevenueMinor: '120', accountLast4: '3456', instrument: 'Barclays' },
+  { feeMinor: '0', tenantRevenueMinor: '500', accountLast4: '1190', instrument: 'Monzo' },
+  {
+    feeMinor: '0',
+    tenantRevenueMinor: '960',
+    accountLast4: '6021',
+    instrument: 'Visa ••4410',
+    caseRef: 'CASE-7781',
+  },
+  {
+    feeMinor: '240',
+    tenantRevenueMinor: '60',
+    accountLast4: '7781',
+    instrument: 'Barclays',
+    partnerMessage: 'Account closed (code 04)',
+  },
+  { feeMinor: '0', tenantRevenueMinor: '7400', accountLast4: '0934', instrument: 'Lloyds' },
+  { feeMinor: '240', tenantRevenueMinor: '32', accountLast4: '5518', instrument: null },
+  { feeMinor: '240', tenantRevenueMinor: '200', accountLast4: '2276', instrument: 'Visa ••0087' },
+  { feeMinor: '240', tenantRevenueMinor: '240', accountLast4: '1190', instrument: 'Monzo' },
+  { feeMinor: '240', tenantRevenueMinor: '88', accountLast4: '4402', instrument: 'NatWest' },
+  {
+    feeMinor: '240',
+    tenantRevenueMinor: '48',
+    accountLast4: '8813',
+    instrument: 'Mastercard ••2291',
+    partnerMessage: 'Invalid account number (code 07)',
+  },
+  { feeMinor: '240', tenantRevenueMinor: '360', accountLast4: '6650', instrument: 'HSBC' },
+  { feeMinor: '240', tenantRevenueMinor: '140', accountLast4: '3307', instrument: null },
+];
+
+/** Sample customer rate behind every receive amount above (BR-MN-03 floor). */
+export const sampleCustomerRate = '1937.12';
+export const sampleTenantMarginBps = 40;
+export const samplePayoutPartner = 'Paystack';
 
 /** Sample aggregates for the dashboard (the real ones come from the ledger, T1-05). */
 export const dashboard = {

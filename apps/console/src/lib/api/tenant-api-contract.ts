@@ -1,4 +1,4 @@
-// story: T1-01, T1-02, T2-01, T3-01 · 11 §3.3 · the contract between console screens and the API.
+// story: T1-01, T1-02, T2-01, T3-01, T3-02 · 11 §3.3 · the contract between console screens and the API.
 // Screens depend on this interface only; today it is backed by the mock, P19-02 adds the HTTP client
 // for /v1/tenant. Every call runs as the signed-in staff member under their tenant (rule 4).
 import type {
@@ -11,6 +11,7 @@ import type {
   Tenant,
   TenantCustomer,
   TenantTransfer,
+  TenantTransferDetail,
   TransferGroup,
 } from './schemas';
 
@@ -36,6 +37,11 @@ export interface TenantApi {
   getAttention(): Promise<AttentionItem[]>;
   /** GET /v1/tenant/transfers */
   listTransfers(params?: ListParams<TransferFilter>): Promise<Page<TenantTransfer>>;
+  /**
+   * GET /v1/tenant/transfers/{id} (T3-02). Null for an unknown id and for another tenant's transfer
+   * alike (404, never 403, so existence does not leak across tenants).
+   */
+  getTransfer(id: string): Promise<TenantTransferDetail | null>;
   /** GET /v1/tenant/customers */
   listCustomers(params?: ListParams<CustomerFilter>): Promise<Page<TenantCustomer>>;
 }
