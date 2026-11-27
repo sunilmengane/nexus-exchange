@@ -6,6 +6,7 @@ node_modules/
 dist/
 build/
 .next/
+next-env.d.ts
 out/
 .turbo/
 .vercel/
@@ -33,6 +34,7 @@ supabase/.temp/
 # Test output
 playwright-report/
 test-results/
+.playwright-mcp/
 
 # Claude Code local settings (the shared .claude/settings.json IS committed)
 .claude/settings.local.json

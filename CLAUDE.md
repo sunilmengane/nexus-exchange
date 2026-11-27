@@ -29,11 +29,9 @@ pnpm lint && pnpm typecheck  # must pass before any commit
 pnpm api:generate            # regenerate OpenAPI + client after route changes (CI fails on drift)
 pnpm db:types                # regenerate Kysely types from the local DB
 ```
-(Create these scripts in the scaffold step if missing.)
+Scripts that print "not scaffolded yet (<story>)" and exit 1 arrive with that story (`test:isolation`, `test:e2e`, `db:types`, `api:generate`).
 
-**Current status:** repository skeleton only (P19-01a skeleton step). Every root script, including `test:db` and `db:reset`, is a stub that exits 1. They become real in the W1 scaffold, story P19-01-T1 (`34-w0-w1-kickoff-plan.md` §2 row 2 and prompt "Scaffold" in `33` §2), which also runs `supabase init` to create `supabase/config.toml`. Each app/package README says what it will hold. Delete this paragraph when the scaffold lands.
-
-Single test (once scaffolded): `pnpm --filter <package> exec vitest run <file> -t "<name>"`. Root scripts fan out via `turbo run <task>`.
+Single test: `pnpm test <file> -t "<name>"` (one Vitest run at the root covers `{apps,packages}/*/src/**/*.test.ts`). `typecheck`, `build` and `dev` fan out via turbo; `lint` is ESLint + dependency-cruiser at the root. `pnpm i` sets `core.hooksPath` to `.githooks` (ADR-021).
 
 ## Where code goes (08 §3–4)
 - `apps/api/src/http` holds routes, `src/worker` holds job handlers (`/internal/jobs/*`), and `src/modules/<context>` holds the bounded contexts (identity, tenancy, platform-settings, customers, kyc, documents, recipients, pricing, payments, transfers, fx, payouts, wallet, ledger, compliance, …). Each module owns one Postgres schema of the same name. See the module map in `08-architecture.md` §4 for the allowed dependencies.
