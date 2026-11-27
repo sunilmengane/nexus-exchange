@@ -84,6 +84,19 @@ export function parseAmountInput(input: string, currency: CurrencyCode): bigint 
   return BigInt(wholeText || '0') * 10n ** BigInt(exp) + BigInt(fraction.padEnd(exp, '0') || '0');
 }
 
+/**
+ * Average of `count` amounts whose sum is `total`, for display statistics only (e.g. "average
+ * transfer" on T04). Rounds half-even to the minor unit; never used for anything that is posted.
+ */
+export function averageMoney(total: Money, count: number): Money {
+  if (!Number.isSafeInteger(count) || count < 1)
+    throw new RangeError('count must be a positive integer');
+  const average = new Dec(total.minor.toString())
+    .dividedBy(count)
+    .toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN);
+  return { minor: BigInt(average.toFixed(0)), currency: total.currency };
+}
+
 /** Exact decimal string for an amount, e.g. 30000n GBP -> "300.00". */
 export function toDecimalString({ minor, currency }: Money): string {
   const exp: number = CURRENCY_EXPONENT[currency]; // widened: future currencies may have 0 or 3
