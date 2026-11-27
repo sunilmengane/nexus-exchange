@@ -1,14 +1,21 @@
-// story: T3-01 · screen: T02 (docs/mockups/screens/T02-transactions.png)
+// story: T3-01, T3-02 · screen: T02 (docs/mockups/screens/T02-transactions.png)
 // Every transfer of the tenant: chips by staff group with counts, search (reference, customer,
-// recipient, amount), cursor pagination. Saved views and staff CSV export come with their own stories.
-import { t, type MessageKey } from '@nexus/i18n';
+// recipient, amount), cursor pagination. `?transfer=<id>` opens that transfer in a panel over the
+// list (T3-02). Saved views and staff CSV export come with their own stories.
+import { formatWhen, t, type MessageKey } from '@nexus/i18n';
 import { Button, Card, EmptyState, PageHeader } from '@nexus/ui';
 import type { Metadata } from 'next';
 import NextLink from 'next/link';
 import { ListToolbar } from '../../../../components/list-toolbar';
-import { TransactionsTable } from '../../../../components/transactions/transactions-table';
+import {
+  PAY_IN,
+  TransactionsTable,
+  staffStatusText,
+} from '../../../../components/transactions/transactions-table';
+import { TransferDetail } from '../../../../components/transactions/transfer-detail';
+import { TransferDrawer } from '../../../../components/transactions/transfer-drawer';
 import { getTenantApi, type TransferFilter } from '../../../../lib/api/tenant-api';
-import { listHref, parseListQuery } from '../../../../lib/list-params';
+import { listHref, parseId, parseListQuery } from '../../../../lib/list-params';
 
 export const metadata: Metadata = { title: t('console.nav.transactions') };
 export const dynamic = 'force-dynamic';
@@ -34,10 +41,13 @@ export default async function TransactionsPage({
 }) {
   const [{ tenantSlug }, raw] = await Promise.all([params, searchParams]);
   const { filter, q, cursor } = parseListQuery(raw, FILTERS);
+  const openId = parseId(raw.transfer);
   const path = `/t/${tenantSlug}/transactions`;
+  const now = new Date();
   const api = getTenantApi();
   const chipFilters: TransferFilter[] = ['ALL', ...FILTERS];
-  const [page, ...counts] = await Promise.all([
+  const [detail, page, ...counts] = await Promise.all([
+    openId ? api.getTransfer(openId) : Promise.resolve(null),
     api.listTransfers({ limit: PAGE_SIZE, cursor, filter, q }),
     // The mock counts by listing; the real API should return counts with the list (P19-02).
     ...chipFilters.map((f) =>
@@ -73,7 +83,12 @@ export default async function TransactionsPage({
             }
           />
         ) : (
-          <TransactionsTable transfers={page.data} now={new Date()} />
+          <TransactionsTable
+            transfers={page.data}
+            now={now}
+            selectedId={openId}
+            hrefFor={(id) => listHref(path, { filter, q, cursor }, { key: 'transfer', id })}
+          />
         )}
       </Card>
       {cursor || page.nextCursor ? (
@@ -93,6 +108,26 @@ export default async function TransactionsPage({
             </Button>
           ) : null}
         </nav>
+      ) : null}
+      {openId ? (
+        <TransferDrawer
+          key={openId}
+          transferId={openId}
+          closeHref={listHref(path, { filter, q, cursor })}
+          title={detail ? detail.ref : t('console.txd.notFound')}
+          subtitle={
+            detail
+              ? `${formatWhen(detail.createdAt, now)} · ${t(PAY_IN[detail.payInMethod])}`
+              : undefined
+          }
+          status={
+            detail
+              ? { label: staffStatusText(detail.staffStatus.label), tone: detail.staffStatus.tone }
+              : undefined
+          }
+        >
+          {detail ? <TransferDetail detail={detail} now={now} /> : null}
+        </TransferDrawer>
       ) : null}
     </>
   );
