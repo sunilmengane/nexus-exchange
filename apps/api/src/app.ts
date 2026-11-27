@@ -1,0 +1,54 @@
+// story: P19-02 · 08 §3–4 · 11 §1, §4 · The Hono app: request context first, then routes; every
+// failure leaves as an RFC 7807 problem. Validation failures (zod) become VALIDATION_FAILED with
+// field paths. Built by a factory so tests and the contract generator get the same app.
+import { AppError } from '@nexus/core';
+import { OpenAPIHono } from '@hono/zod-openapi';
+import { requestContext, type AppEnv } from './http/context';
+import { logUnexpected, problem, problemSchema, toAppError } from './http/problem';
+
+export interface AppDeps {
+  /** Test seam for RequestContext.receivedAt. */
+  now?: () => Date;
+}
+
+export const API_INFO = {
+  title: 'Nexus Exchange API',
+  version: '1.0.0',
+  description:
+    'Generated from the route definitions in apps/api (11). Do not edit the generated document.',
+} as const;
+
+export function createApp(deps: AppDeps = {}) {
+  const app = new OpenAPIHono<AppEnv>({
+    defaultHook: (result) => {
+      if (!result.success) {
+        throw new AppError('VALIDATION_FAILED', {
+          fields: result.error.issues.map((issue) => ({
+            path: issue.path.map(String).join('.'),
+            code: issue.code.toUpperCase(),
+          })),
+        });
+      }
+    },
+  });
+
+  app.use('*', requestContext(deps.now));
+  app.openAPIRegistry.register('Problem', problemSchema);
+
+  app.notFound((c) => problem(c, new AppError('NOT_FOUND')));
+  app.onError((error, c) => {
+    const known = toAppError(error);
+    if (known) return problem(c, known);
+    logUnexpected(c.get('ctx').requestId, error);
+    return problem(c, new AppError('INTERNAL_ERROR'));
+  });
+
+  return app;
+}
+
+export type App = ReturnType<typeof createApp>;
+
+/** The OpenAPI 3.1 document for an app (packages/api-contract is generated from this). */
+export function openApiDocument(app: App) {
+  return app.getOpenAPI31Document({ openapi: '3.1.0', info: API_INFO });
+}
