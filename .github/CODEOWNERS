@@ -1,0 +1,18 @@
+# G-GH-06. PLACEHOLDER: replace the team below with the named senior reviewer(s)
+# once the Client's GitHub org `nexus-exchange` exists.
+/apps/api/src/modules/ledger/**       @nexus-exchange/senior-reviewers
+/apps/api/src/modules/payments/**     @nexus-exchange/senior-reviewers
+/apps/api/src/modules/transfers/**    @nexus-exchange/senior-reviewers
+/apps/api/src/modules/fx/**           @nexus-exchange/senior-reviewers
+/apps/api/src/modules/payouts/**      @nexus-exchange/senior-reviewers
+/apps/api/src/modules/wallet/**       @nexus-exchange/senior-reviewers
+/apps/api/src/modules/pricing/**      @nexus-exchange/senior-reviewers
+/apps/api/src/modules/compliance/**   @nexus-exchange/senior-reviewers
+/apps/api/src/modules/identity/**     @nexus-exchange/senior-reviewers
+/packages/core/money/**               @nexus-exchange/senior-reviewers
+/supabase/migrations/**               @nexus-exchange/senior-reviewers
+/supabase/config.toml                 @nexus-exchange/senior-reviewers
+/.github/**                           @nexus-exchange/senior-reviewers
+**/vercel.json                        @nexus-exchange/senior-reviewers
+/CLAUDE.md                            @nexus-exchange/senior-reviewers
+/docs/specs/**                        @nexus-exchange/senior-reviewers
