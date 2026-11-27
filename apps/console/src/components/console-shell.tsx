@@ -3,7 +3,7 @@
 // in the menu; each screen PR adds its own entry. The badge reads "Admin console" as in the mockup.
 import { t } from '@nexus/i18n';
 import { AccountChip, AppShell, TopbarSpacer, type LinkProps, type NavSection } from '@nexus/ui';
-import { ArrowLeftRight, House } from 'lucide-react';
+import { ArrowLeftRight, ArrowRightLeft, House } from 'lucide-react';
 import NextLink from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
@@ -26,11 +26,14 @@ export function ConsoleShell({
   tenantSlug,
   brandName,
   person,
+  needsActionCount,
   children,
 }: {
   tenantSlug: string;
   brandName: string;
   person: { name: string; initials: string; role: string };
+  /** Transfers that need a person (T02 "Needs action"), shown as the nav badge. */
+  needsActionCount: number;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -45,6 +48,14 @@ export function ConsoleShell({
           label: t('console.nav.overview'),
           href: `${base}/overview`,
           icon: <House />,
+        },
+        {
+          id: 'transactions',
+          label: t('console.nav.transactions'),
+          href: `${base}/transactions`,
+          icon: <ArrowRightLeft />,
+          count: needsActionCount,
+          countLabel: t('console.nav.needsActionCount', { count: String(needsActionCount) }),
         },
       ],
     },

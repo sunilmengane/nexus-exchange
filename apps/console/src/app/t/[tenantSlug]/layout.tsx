@@ -24,10 +24,11 @@ export default async function TenantLayout({
   params: Promise<{ tenantSlug: string }>;
 }) {
   const api = getTenantApi();
-  const [{ tenantSlug }, tenant, staff] = await Promise.all([
+  const [{ tenantSlug }, tenant, staff, needsAction] = await Promise.all([
     params,
     api.getTenant(),
     api.getStaffProfile(),
+    api.listTransfers({ limit: 200, filter: 'NEEDS_ACTION' }),
   ]);
   if (tenantSlug !== tenant.slug) notFound();
   const initials = staff.name
@@ -41,6 +42,7 @@ export default async function TenantLayout({
       tenantSlug={tenant.slug}
       brandName={tenant.brandName}
       person={{ name: staff.name, initials, role: t(ROLE[staff.role]) }}
+      needsActionCount={needsAction.data.length}
     >
       {children}
     </ConsoleShell>
