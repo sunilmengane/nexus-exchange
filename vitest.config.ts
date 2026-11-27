@@ -1,5 +1,7 @@
 // One Vitest run for the whole repo. Single test: pnpm test <file> -t "<name>".
 // `unit` runs *.test.ts in Node; `dom` runs *.test.tsx (React components) in jsdom.
+// `integration` (*.integration.test.ts) needs the local Supabase stack and runs only through
+// `pnpm test:integration` (CI job test-integration), never in `pnpm test`.
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -9,7 +11,19 @@ export default defineConfig({
         test: {
           name: 'unit',
           include: ['{apps,packages}/*/src/**/*.test.ts'],
+          exclude: ['**/*.integration.test.ts', '**/node_modules/**'],
           environment: 'node',
+        },
+      },
+      {
+        test: {
+          name: 'integration',
+          include: ['{apps,packages}/*/src/**/*.integration.test.ts'],
+          environment: 'node',
+          // One file at a time: tests share the local database.
+          fileParallelism: false,
+          testTimeout: 30_000,
+          hookTimeout: 30_000,
         },
       },
       {
