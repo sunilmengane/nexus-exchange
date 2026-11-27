@@ -6,6 +6,7 @@
 import { formatWhen, hasMessage, t, type MessageKey } from '@nexus/i18n';
 import { Alert, Card, InitialsAvatar, MoneyText, RateDisplay, StatusChip, cn } from '@nexus/ui';
 import { Check, CircleAlert, X } from 'lucide-react';
+import NextLink from 'next/link';
 import type { ReactNode } from 'react';
 import type { TenantTransferDetail } from '../../lib/api/schemas';
 import { PAY_IN } from './transactions-table';
@@ -62,7 +63,16 @@ function Row({ label, children }: { label: ReactNode; children: ReactNode }) {
   );
 }
 
-export function TransferDetail({ detail, now }: { detail: TenantTransferDetail; now: Date }) {
+export function TransferDetail({
+  detail,
+  now,
+  customerHref,
+}: {
+  detail: TenantTransferDetail;
+  now: Date;
+  /** Customer 360 link (T2-02); without it the name is plain text. */
+  customerHref?: string;
+}) {
   const { quote, recipient, compliance } = detail;
   const rejected = detail.payoutAttempts.find((a) => a.result === 'REJECTED');
   return (
@@ -86,7 +96,13 @@ export function TransferDetail({ detail, now }: { detail: TenantTransferDetail; 
               tone="warning"
               className="size-7 text-[11px]"
             />
-            <b>{detail.customer.name}</b>
+            {customerHref ? (
+              <NextLink href={customerHref} className="text-primary font-bold hover:underline">
+                {detail.customer.name}
+              </NextLink>
+            ) : (
+              <b>{detail.customer.name}</b>
+            )}
             <span className="text-muted-foreground text-xs font-semibold">
               ({detail.customer.country})
             </span>

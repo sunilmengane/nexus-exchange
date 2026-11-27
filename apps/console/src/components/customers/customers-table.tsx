@@ -1,6 +1,7 @@
-// story: T2-01 · screen: T03 (docs/mockups/screens/T03-customers.png)
+// story: T2-01, T2-02 · screen: T03 (docs/mockups/screens/T03-customers.png)
 // Customer, masked email (rule 11), reference, type, tier, staff status (07 §5, OQ-61), risk band,
-// lifetime sent and when they joined. Rows link to the customer 360 once T2-02 exists.
+// lifetime sent and when they joined. The name links to the customer 360 (T2-02) and stretches over
+// the row, so the whole row is clickable while keyboard users tab one link per row.
 import { hasMessage, t, type MessageKey } from '@nexus/i18n';
 import {
   InitialsAvatar,
@@ -13,6 +14,7 @@ import {
   TableHeader,
   TableRow,
 } from '@nexus/ui';
+import NextLink from 'next/link';
 import type { TenantCustomer } from '../../lib/api/schemas';
 
 export const TYPE: Record<TenantCustomer['type'], MessageKey> = {
@@ -47,9 +49,12 @@ export function formatJoined(iso: string, now: Date): string {
 export function CustomersTable({
   customers,
   now,
+  hrefFor,
 }: {
   customers: readonly TenantCustomer[];
   now: Date;
+  /** The customer 360 URL for a customer id. */
+  hrefFor: (id: string) => string;
 }) {
   const none = <span aria-label={t('console.cust.none')}>–</span>;
   return (
@@ -68,12 +73,17 @@ export function CustomersTable({
       </TableHeader>
       <TableBody>
         {customers.map((c) => (
-          <TableRow key={c.id}>
+          <TableRow key={c.id} className="hover:bg-muted/60 relative">
             <TableCell className="min-w-52 whitespace-normal">
               <div className="flex items-center gap-2.5">
                 <InitialsAvatar name={c.name} tone="warning" />
                 <div>
-                  <p className="font-semibold">{c.name}</p>
+                  <NextLink
+                    href={hrefFor(c.id)}
+                    className="focus-visible:ring-ring block rounded-sm font-semibold after:absolute after:inset-0 focus-visible:ring-2 focus-visible:outline-none"
+                  >
+                    {c.name}
+                  </NextLink>
                   <p className="text-muted-foreground text-xs">{c.emailMasked}</p>
                 </div>
               </div>

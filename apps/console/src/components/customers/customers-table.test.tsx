@@ -17,14 +17,18 @@ function rowWith(text: string): HTMLElement {
 describe('CustomersTable (T03)', () => {
   it('shows masked emails only, never the full address (rule 11)', async () => {
     const { data } = await createMockTenantApi({ now: () => NOW }).listCustomers();
-    const { container } = render(<CustomersTable customers={data} now={NOW} />);
+    const { container } = render(
+      <CustomersTable customers={data} now={NOW} hrefFor={(id) => `/t/nexus/customers/${id}`} />,
+    );
     expect(within(rowWith('Tunde Adebayo')).getByText('t•••@mail.co.uk')).toBeTruthy();
     expect(container.textContent).not.toContain('tunde.a@');
   });
 
   it('shows staff status, tier, risk, exact lifetime total and join date', async () => {
     const { data } = await createMockTenantApi({ now: () => NOW }).listCustomers();
-    render(<CustomersTable customers={data} now={NOW} />);
+    render(
+      <CustomersTable customers={data} now={NOW} hrefFor={(id) => `/t/nexus/customers/${id}`} />,
+    );
     const okon = rowWith('Okon Ventures Ltd');
     expect(within(okon).getByText('Business')).toBeTruthy();
     expect(within(okon).getByText('B2')).toBeTruthy();
@@ -35,6 +39,17 @@ describe('CustomersTable (T03)', () => {
     expect(within(kemi).getByText('KYC review')).toBeTruthy();
     expect(within(kemi).getByText('Today')).toBeTruthy();
     expect(within(kemi).getByLabelText('None yet')).toBeTruthy(); // no risk band yet, read aloud
+  });
+
+  it('T2-02: each name links to the customer 360', async () => {
+    const { data } = await createMockTenantApi({ now: () => NOW }).listCustomers();
+    render(
+      <CustomersTable customers={data} now={NOW} hrefFor={(id) => `/t/nexus/customers/${id}`} />,
+    );
+    expect(screen.getByRole('link', { name: 'Tunde Adebayo' }).getAttribute('href')).toBe(
+      '/t/nexus/customers/c1000000-0000-4000-8000-000000000001',
+    );
+    expect(screen.getAllByRole('link')).toHaveLength(data.length);
   });
 
   it('formats the joined column like the mockup', () => {

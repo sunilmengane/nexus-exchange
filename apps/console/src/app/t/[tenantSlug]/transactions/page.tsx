@@ -126,7 +126,13 @@ export default async function TransactionsPage({
               : undefined
           }
         >
-          {detail ? <TransferDetail detail={detail} now={now} /> : null}
+          {detail ? (
+            <TransferDetail
+              detail={detail}
+              now={now}
+              customerHref={`/t/${tenantSlug}/customers/${detail.customer.id}`}
+            />
+          ) : null}
         </TransferDrawer>
       ) : null}
     </>
