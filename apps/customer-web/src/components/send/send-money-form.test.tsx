@@ -9,7 +9,9 @@ import { corridorSchema, createTransferRequestSchema, moneySchema } from '../../
 import { createdTransferToWire, customerTransferToWire, quoteToWire } from '../../lib/api/wire';
 import { SendMoneyForm } from './send-money-form';
 
-const api = createMockCustomerApi({ now: () => new Date('2026-11-26T14:27:00Z') });
+// Real clock: the lock countdown compares lockExpiresAt with Date.now, so a fixed mock clock
+// would make every lock look expired.
+const api = createMockCustomerApi();
 let recipients: Awaited<ReturnType<typeof api.listRecipients>> = [];
 const corridor = corridorSchema.parse(corridors[0]);
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -89,7 +91,9 @@ describe('SendMoneyForm (W02)', () => {
     expect(screen.getByText('Arrives in minutes')).toBeTruthy();
     expect(screen.getByText(/acts as an agent of/)).toBeTruthy();
     expect(screen.getByText(/could be a scam/)).toBeTruthy();
-    expect(screen.getByRole('radio', { name: /Debit card No card fee/ })).toBeTruthy(); // rule 12
+    expect(
+      screen.getByRole('radio', { name: 'Debit card', description: 'No card fee' }),
+    ).toBeTruthy(); // rule 12
   });
 
   it('explains every missing choice instead of submitting', async () => {
