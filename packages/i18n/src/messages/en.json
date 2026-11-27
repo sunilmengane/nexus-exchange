@@ -150,5 +150,20 @@
   "recipient.relationship.BUSINESS": "Business",
   "recipient.relationship.SELF": "My own account",
   "recipient.relationship.OTHER": "Other",
-  "send.error.recipientNotReady": "We can't send to this recipient yet. Choose someone else or try again later."
+  "send.error.recipientNotReady": "We can't send to this recipient yet. Choose someone else or try again later.",
+  "customer.nav.recipients": "Recipients",
+  "recipients.description": "{count} people in Nigeria",
+  "recipients.search.label": "Search by name, bank or last digits",
+  "recipients.search.results": "Showing {shown} of {total} recipients",
+  "recipients.search.none": "No recipients match \"{query}\"",
+  "recipients.empty.title": "No recipients yet",
+  "recipients.empty.body": "People you send money to will appear here.",
+  "recipients.column.name": "Name",
+  "recipients.column.bank": "Bank",
+  "recipients.column.account": "Account",
+  "recipients.column.relationship": "Relationship",
+  "recipients.column.action": "Action",
+  "recipients.account.endingIn": "ending in",
+  "recipients.send": "Send",
+  "recipients.sendTo": "Send money to {name}"
 }
