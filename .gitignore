@@ -44,3 +44,6 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 *.log
+
+# Local-only reference material (client commercial docs: proposal, decks, research). Kept on disk, not in git.
+docs/reference/
