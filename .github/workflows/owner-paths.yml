@@ -1,9 +1,11 @@
 # G-GH-06 on GitHub Free (ADR-021): CODEOWNERS is not enforced on private repos, so label PRs that
 # touch code-owner paths and list them. Patterns are read from .github/CODEOWNERS on the base branch.
+# pull_request_target so Dependabot PRs get a write token. Never check out or run PR code here.
+# `unlabeled` re-adds the label if someone removes it while protected paths are still touched.
 name: owner-paths
 on:
-  pull_request:
-    types: [opened, reopened, synchronize]
+  pull_request_target:
+    types: [opened, reopened, synchronize, unlabeled]
 permissions:
   contents: read
   pull-requests: write

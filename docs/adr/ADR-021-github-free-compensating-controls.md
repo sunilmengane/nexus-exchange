@@ -19,10 +19,10 @@ Keep every guardrail and every check. Move enforcement to the layers we control.
 
 | Guardrail | Control on GitHub Free | Strength |
 |---|---|---|
-| G-GH-02/10 no push to `main`, no force push, no rewritten history | `.claude/settings.json` deny-list (Claude). Tracked `.githooks/pre-push`, which refuses any push to or deletion of `main` (force included) and any `v*` tag (humans, enabled with `git config core.hooksPath .githooks`, automated by a `prepare` script in P19-01-T1). `main-guard.yml` fails on any push to `main` whose commit has no merged PR | Prevents (Claude), local prevention (humans, bypassable), detects |
+| G-GH-02/10 no push to `main`, no force push, no rewritten history | `.claude/settings.json` deny-list (Claude). Tracked `.githooks/pre-push`, which refuses any push to or deletion of `main` (force included) and any `v*` tag (humans, enabled with `git config core.hooksPath .githooks`, automated by a `prepare` script in P19-01-T1). `main-guard.yml` fails, and opens an issue, on any push to `main` whose commit is not the merge commit of a merged PR (so PRs are squash-merged only, as G-GH-02 already says) | Prevents (Claude), local prevention (humans, bypassable), detects |
 | G-GH-03 human approval; Claude never approves or merges | Claude's deny-list blocks `gh pr merge`. CLAUDE.md rule. Only the repo admin merges | Discipline |
 | G-GH-05 required checks | CI runs on every PR (P19-01-T2). The PR template box "all CI checks green". Merge only when green | Discipline |
-| G-GH-06 CODEOWNERS | `.github/CODEOWNERS` kept (ready for an upgrade). `owner-paths.yml` labels PRs `needs-senior-review` and lists the protected paths touched | Advisory, visible |
+| G-GH-06 CODEOWNERS | `.github/CODEOWNERS` kept (ready for an upgrade). `owner-paths.yml` labels PRs `needs-senior-review`, lists the protected paths touched, and puts the label back if it is removed. It runs on `pull_request_target`, with no checkout of PR code, so Dependabot PRs work and the PR cannot edit the check | Advisory, visible |
 | G-GH-07 protected `v*` tags | The pre-push hook refuses `v*` tags. Claude's deny-list blocks `git tag v*`. `release.yml` will re-check that the tag commit is on `main` | Local prevention + CI check |
 | G-GH-09 push protection | gitleaks on every PR and push (`security.yml`, P19-01-T2). `.gitignore` covers `.env*` | Detects at PR time |
 | SET-12 CodeQL, dependency review | `pnpm audit --audit-level=high` in CI. Dependabot alerts and security updates (free; the admin enables them) | Partial |

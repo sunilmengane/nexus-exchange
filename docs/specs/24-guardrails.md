@@ -18,14 +18,15 @@
 | G-GH-11 | PR template checklist (below) must be completed; unchecked boxes need a reason | Template + check |
 | G-GH-12 | Small PRs: target < 400 changed lines excluding generated files; > 800 needs a split or a reason | `size-label.yml` (warning) |
 
-**PR template (`.github/pull_request_template.md`):**
+**PR template** (summary; the file [`.github/pull_request_template.md`](../../.github/pull_request_template.md) is the source of truth):
 ```
-Story / spec: C7-03 · BR-FX-01 · EC-QT-04          Screens: M11, W02
+Story / spec: C7-03 · BR-FX-01 · EC-QT-04 (title must start with the story id)          Screens: M11, W02
 What changed and why (2–5 lines):
 Risk: [ ] touches money  [ ] touches auth/permissions  [ ] migration  [ ] new dependency  [ ] new setting
 Checklist: [ ] tests (unit/integration/EC ids) [ ] RLS + isolation test for new tenant tables/endpoints
 [ ] OpenAPI regenerated  [ ] permissions + audit events  [ ] i18n keys  [ ] a11y  [ ] feature flag / setting registered
 [ ] migration is expand/contract and backward compatible  [ ] docs/specs updated if behaviour changed
+Before merge (GitHub Free, ADR-021): [ ] all CI checks green  [ ] needs-senior-review: senior review done, or label absent
 Claude review addressed: [ ] yes
 ```
 

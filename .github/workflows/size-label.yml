@@ -1,7 +1,8 @@
 # G-GH-12: label PRs by changed lines, excluding generated files. Warning only.
+# pull_request_target so Dependabot PRs get a write token. Never check out or run PR code here.
 name: size-label
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, reopened, synchronize]
 permissions:
   pull-requests: write

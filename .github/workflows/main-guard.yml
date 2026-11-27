@@ -17,12 +17,23 @@ jobs:
           script: |
             const problems = [];
             if (context.payload.forced) problems.push('history on `main` was rewritten (force push)');
+            // A commit counts only if it IS the merge commit of a merged PR into main (squash merges,
+            // G-GH-02). Being linked to a PR is not enough: pre-squash branch commits are linked too.
+            // The PR link can lag right after a merge, so retry before calling it a direct push.
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const fromMergedPr = async sha => {
+              for (let attempt = 0; attempt < 4; attempt++) {
+                if (attempt) await sleep(15000);
+                const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                  ...context.repo, commit_sha: sha,
+                });
+                if (prs.some(p => p.merged_at && p.base.ref === 'main' && p.merge_commit_sha === sha)) return true;
+              }
+              return false;
+            };
             for (const c of context.payload.commits ?? []) {
-              const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
-                ...context.repo, commit_sha: c.id,
-              });
-              if (!prs.some(p => p.merged_at && p.base.ref === 'main')) {
-                problems.push(`commit ${c.id.slice(0, 7)} has no merged PR into main`);
+              if (!(await fromMergedPr(c.id))) {
+                problems.push(`commit ${c.id.slice(0, 7)} is not the merge commit of a merged PR into main`);
               }
             }
             if (!problems.length) { core.info('Every commit came from a merged PR.'); return; }
