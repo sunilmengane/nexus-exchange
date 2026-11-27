@@ -2,7 +2,13 @@
 // part: raw states stay here and leave only as customerStatus (rule 12), amounts are serialised as
 // strings (11 §1) and parsed back through the wire schemas, quotes are immutable snapshots and
 // money-moving POSTs honour Idempotency-Key (rule 5). State lives in memory per instance.
-import { convertFloor, customerStatusView, type Money, type TransferStatus } from '@nexus/core';
+import {
+  convertFloor,
+  customerRecipientView,
+  customerStatusView,
+  type Money,
+  type TransferStatus,
+} from '@nexus/core';
 import { ApiError, type CustomerApi, type TransferFilter } from '../customer-api-contract';
 import {
   corridorSchema,
@@ -151,7 +157,17 @@ export function createMockCustomerApi(options: { now?: () => Date } = {}): Custo
     },
 
     async listRecipients() {
-      return fx.recipients.map((r) => recipientSchema.parse(r));
+      return fx.recipients.map((r) =>
+        recipientSchema.parse({
+          id: r.id,
+          name: r.name,
+          country: r.country,
+          bankName: r.bankName,
+          accountLast4: r.accountLast4,
+          relationship: r.relationship,
+          customerStatus: customerRecipientView(r.status),
+        }),
+      );
     },
 
     async listTransfers({ limit = 50, cursor = null, filter = 'ALL' } = {}): Promise<
@@ -198,7 +214,9 @@ export function createMockCustomerApi(options: { now?: () => Date } = {}): Custo
       if (new Date(indicative.expiresAt).getTime() <= at.getTime()) {
         throw new ApiError('QUOTE_EXPIRED', 409, 'Quote expired: get a new quote');
       }
-      recipientOf(input.recipientId);
+      if (!customerRecipientView(recipientOf(input.recipientId).status).canSend) {
+        throw new ApiError('RECIPIENT_NOT_READY', 422, 'Recipient is not verified yet (C7-05)');
+      }
       if (indicative.send.minor > BigInt(fx.limits.remaining.amountMinor)) {
         throw new ApiError('LIMIT_EXCEEDED', 422, 'Over the remaining monthly allowance');
       }

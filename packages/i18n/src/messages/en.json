@@ -137,5 +137,18 @@
   "send.pay.card": "Pay by card · {amount}",
   "send.pay.wallet": "Pay from wallet · {amount}",
   "home.actions.send": "Send",
-  "home.calculator.send": "Send"
+  "home.calculator.send": "Send",
+  "recipient.status.draft": "Draft",
+  "recipient.status.beingChecked": "Being checked",
+  "recipient.status.verified": "Verified",
+  "recipient.status.notVerified": "Not verified",
+  "recipient.status.nameMismatch": "Name doesn't match",
+  "recipient.status.awaitingApproval": "Awaiting approval",
+  "recipient.status.unavailable": "Unavailable",
+  "recipient.relationship.FAMILY": "Family",
+  "recipient.relationship.FRIEND": "Friend",
+  "recipient.relationship.BUSINESS": "Business",
+  "recipient.relationship.SELF": "My own account",
+  "recipient.relationship.OTHER": "Other",
+  "send.error.recipientNotReady": "We can't send to this recipient yet. Choose someone else or try again later."
 }

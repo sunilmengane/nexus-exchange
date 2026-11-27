@@ -2,24 +2,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockCustomerApi } from '../../lib/api/mock/mock-customer-api';
-import {
-  corridors,
-  recipients as recipientFixtures,
-  tenantConfig,
-} from '../../lib/api/mock/fixtures';
-import {
-  corridorSchema,
-  createTransferRequestSchema,
-  moneySchema,
-  recipientSchema,
-} from '../../lib/api/schemas';
+import { corridors, tenantConfig } from '../../lib/api/mock/fixtures';
+import { corridorSchema, createTransferRequestSchema, moneySchema } from '../../lib/api/schemas';
 import { createdTransferToWire, customerTransferToWire, quoteToWire } from '../../lib/api/wire';
 import { SendMoneyForm } from './send-money-form';
 
 const api = createMockCustomerApi({ now: () => new Date('2026-11-26T14:27:00Z') });
-const recipients = recipientFixtures.map((r) => recipientSchema.parse(r));
+let recipients: Awaited<ReturnType<typeof api.listRecipients>> = [];
 const corridor = corridorSchema.parse(corridors[0]);
 let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -73,6 +64,10 @@ async function fillValidForm(method: RegExp = /Pay by bank/) {
     expect(screen.getByRole('button', { name: /Confirm and pay · £302.40/ })).toBeTruthy(),
   );
 }
+
+beforeAll(async () => {
+  recipients = (await api.listRecipients()).filter((r) => r.customerStatus.canSend);
+});
 
 beforeEach(() => {
   fetchMock = routeLikeFetch();

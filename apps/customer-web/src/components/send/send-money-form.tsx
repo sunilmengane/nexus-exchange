@@ -138,9 +138,11 @@ export function SendMoneyForm({
       setSubmitError(
         code === 'QUOTE_EXPIRED'
           ? t('send.error.quoteExpired')
-          : code === 'LIMIT_EXCEEDED'
-            ? t('home.calculator.overLimit', { amount: formatMoney(remaining) })
-            : t('state.error.body'),
+          : code === 'RECIPIENT_NOT_READY'
+            ? t('send.error.recipientNotReady')
+            : code === 'LIMIT_EXCEEDED'
+              ? t('home.calculator.overLimit', { amount: formatMoney(remaining) })
+              : t('state.error.body'),
       );
     }
   }

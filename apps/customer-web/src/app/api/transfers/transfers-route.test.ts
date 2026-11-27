@@ -1,7 +1,7 @@
 // story: C7-07 · route handlers: Idempotency-Key required (rule 5), RFC 7807 errors (11 §4)
 import { describe, expect, it } from 'vitest';
 import { getCustomerApi } from '../../../lib/api/customer-api';
-import { recipients } from '../../../lib/api/mock/fixtures';
+import { RECIPIENT_IDS } from '../../../lib/api/mock/fixtures';
 import { POST as createTransfer } from './route';
 import { POST as cancelTransfer } from './[id]/cancel/route';
 
@@ -23,7 +23,7 @@ function post(body: unknown, key?: string) {
 
 const validBody = async () => ({
   indicativeQuoteId: await freshQuoteId(),
-  recipientId: recipients[1].id,
+  recipientId: RECIPIENT_IDS.chinedu,
   purpose: 'EDUCATION',
   payInMethod: 'CARD',
 });

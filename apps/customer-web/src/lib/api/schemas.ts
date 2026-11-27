@@ -40,6 +40,9 @@ export const walletSchema = z.object({
   balance: moneySchema,
 });
 
+export const RELATIONSHIPS = ['FAMILY', 'FRIEND', 'BUSINESS', 'SELF', 'OTHER'] as const;
+
+/** Customer view of a recipient (C6-01). Raw 07 §7 state stays on the server (rule 12). */
 export const recipientSchema = z.object({
   id: z.uuid(),
   name: z.string().min(1),
@@ -47,6 +50,12 @@ export const recipientSchema = z.object({
   bankName: z.string().min(1),
   /** Only the last 4 digits ever reach the browser (BR-SE-03 masking). */
   accountLast4: z.string().regex(/^\d{4}$/),
+  relationship: z.enum(RELATIONSHIPS),
+  customerStatus: z.object({
+    label: z.string(),
+    tone: z.enum(['success', 'info', 'danger', 'warning', 'neutral']),
+    canSend: z.boolean(),
+  }),
 });
 
 /** Quote (11 §5). Indicative quotes carry expiresAt; locked quotes also carry lockedAt. */
