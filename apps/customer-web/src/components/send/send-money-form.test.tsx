@@ -112,7 +112,8 @@ describe('SendMoneyForm (W02)', () => {
     renderForm();
     await fillValidForm();
     await userEvent.click(screen.getByRole('button', { name: /Confirm and pay/ }));
-    expect(await screen.findByText(/Rate locked for 15:00/)).toBeTruthy();
+    // The countdown may render the text twice (visible + live region); its a11y is tested in ui.
+    expect((await screen.findAllByText(/Rate locked for 15:00/)).length).toBeGreaterThan(0);
     const call = fetchMock.mock.calls.find(([url]) => url === '/api/transfers');
     expect(new Headers((call?.[1] as RequestInit).headers).get('idempotency-key')).toMatch(
       /^[0-9a-f-]{36}$/,
@@ -120,10 +121,9 @@ describe('SendMoneyForm (W02)', () => {
     expect(screen.getByRole('button', { name: 'Continue to your bank · £302.40' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Cancel transfer' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Confirm and pay/ })).toBeNull();
-    // the form is locked while the quote is locked
-    expect((screen.getByRole('radio', { name: /Kunle Bello/ }) as HTMLInputElement).disabled).toBe(
-      true,
-    );
+    // The form is locked while the quote is locked. The fields are disabled by their <fieldset>, which
+    // the `disabled` property does not reflect, so check the :disabled state instead.
+    expect(screen.getByRole('radio', { name: /Kunle Bello/ }).matches(':disabled')).toBe(true);
   });
 
   it('cancel uses the CANCEL action and then offers to start again', async () => {
@@ -164,6 +164,6 @@ describe('SendMoneyForm (W02)', () => {
     expect(await screen.findByText('Tell us what the money is for.')).toBeTruthy();
     await userEvent.type(screen.getByLabelText('What is the money for?'), 'School uniform');
     await userEvent.click(screen.getByRole('button', { name: /Confirm and pay/ }));
-    expect(await screen.findByText(/Rate locked for/)).toBeTruthy();
+    expect((await screen.findAllByText(/Rate locked for/)).length).toBeGreaterThan(0);
   });
 });
