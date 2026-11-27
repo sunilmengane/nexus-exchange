@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nexus Customer App Mock-ups</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design review board for a money app, calm, exact, trustworthy
+   IDEA the shipped app itself, running on a phone, with the designer's notes laid beside it
+   PICTURE a real-size live phone: push transitions, bottom sheets, slide to pay, live tracking
+   COLOUR shell white with OnPoint deep teal ink; app in tenant blue #1f6bff to cyan, green for money arrived, amber for wait, red for trouble
+   TYPE Inter, platform sizes (30 large title, 15-17 body, 13 caption)
+   LAYOUT laptop: screen list | phone | notes. Phone: the app fills the screen, a slim reviewer bar on top opens list and notes */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1519);--panel:light-dark(#f3f7f8,#12212a);--ink:light-dark(#0d2f3c,#e3eef2);--mute:light-dark(#557280,#93aab4);--line:light-dark(#dbe6ea,#1f3540);--teal:light-dark(#0a7f93,#3cc3d6)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,-apple-system,Segoe UI,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit;cursor:pointer}
+input{font:inherit}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:16px max(3vw,16px);border-bottom:1px solid var(--line)}
+.top h1{font-size:clamp(22px,2.4vw,28px);line-height:1.1;letter-spacing:-.02em;margin:0;flex:1 1 380px}
+.top p{margin:4px 0 0;color:var(--mute);font-size:14px;font-weight:400;letter-spacing:0}
+.nav{display:flex;gap:8px;flex-wrap:wrap}
+.nb{height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-weight:600}
+.nb:hover{border-color:var(--teal)}
+.nb:focus-visible,.lk:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+.wrap{display:grid;grid-template-columns:240px minmax(0,1fr) 330px;align-items:start}
+.list{padding:14px 10px 24px max(1.2vw,10px);border-right:1px solid var(--line);position:sticky;top:0;max-height:100vh;overflow:auto}
+.list h2{font-size:13px;color:var(--mute);font-weight:600;margin:14px 10px 4px}
+.lk{display:flex;gap:10px;align-items:center;width:100%;text-align:left;border:0;background:none;padding:7px 10px;border-radius:8px;font-size:14px;min-height:38px}
+.lk b{flex:none;width:24px;height:24px;border-radius:7px;background:var(--panel);display:grid;place-items:center;font-size:12px;color:var(--mute)}
+.lk:hover{background:var(--panel)}
+.lk.on{background:var(--teal);color:#fff;font-weight:600}.lk.on b{background:rgba(255,255,255,.22);color:#fff}
+.stage{display:flex;justify-content:center;padding:22px 16px 30px;background:radial-gradient(ellipse at 50% 30%,color-mix(in srgb,var(--teal) 10%,transparent),transparent 70%)}
+.pw{flex:none}
+.notes{padding:22px max(2vw,16px) 30px 22px;border-left:1px solid var(--line);min-height:100%}
+.notes .n{font-size:13px;color:var(--teal);font-weight:700}
+.notes h3{font-size:24px;line-height:1.15;letter-spacing:-.02em;margin:4px 0 10px}
+.notes p{margin:0 0 12px}
+.notes h4{font-size:13px;color:var(--mute);margin:16px 0 6px;font-weight:600}
+.notes ul{margin:0;padding-left:18px}.notes li{margin:0 0 6px}
+.try{background:color-mix(in srgb,var(--teal) 10%,var(--bg));border-radius:10px;padding:10px 12px;font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:7px 14px;font-size:13px;font-weight:600;min-height:38px}
+.ref{font-size:13px;color:var(--mute)}
+.sample{font-size:13px;color:var(--mute);border-top:1px solid var(--line);margin-top:20px;padding-top:12px}
+.rv,.rvs{display:none}
+.phone{width:390px;height:844px;border-radius:54px;background:#0e1620;padding:11px;box-shadow:0 30px 60px -30px rgba(10,40,60,.45),inset 0 0 0 2px #2a3644;transform-origin:top left}
+.scr{--b:#1f6bff;--c:#19b4e6;--t:#0f1b2d;--m:#66768c;--l:#e4e9f1;--s:#f5f7fb;--ok:#12a160;--bad:#e5484d;--warn:#d98a00;color-scheme:light;position:relative;height:100%;border-radius:43px;overflow:hidden;background:var(--s);color:var(--t);font-size:15px;line-height:1.4;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.view{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--s)}
+.in-f{animation:inF .34s cubic-bezier(.2,.8,.2,1);z-index:3;box-shadow:-10px 0 30px rgba(0,0,0,.12)}.out-f{animation:outF .34s cubic-bezier(.2,.8,.2,1) forwards}
+.in-b{animation:inB .34s cubic-bezier(.2,.8,.2,1)}.out-b{animation:outB .34s cubic-bezier(.2,.8,.2,1) forwards;z-index:3;box-shadow:-10px 0 30px rgba(0,0,0,.12)}
+.in-x{animation:fade .22s}
+.pv{transform:translateX(-28%);filter:brightness(.92)}
+@keyframes inF{from{transform:translateX(100%)}}@keyframes outF{to{transform:translateX(-28%);filter:brightness(.92)}}
+@keyframes inB{from{transform:translateX(-28%);filter:brightness(.92)}}@keyframes outB{to{transform:translateX(100%)}}
+@keyframes inU{from{transform:translateY(100%)}}@keyframes fade{from{opacity:0}}
+.sb{flex:none;height:50px;display:flex;justify-content:space-between;align-items:flex-end;padding:0 30px 8px;font-weight:600;font-size:15px;position:relative}
+.sb::after{content:"";position:absolute;left:50%;top:10px;width:118px;height:33px;border-radius:20px;background:#0e1620;transform:translateX(-50%)}
+.sb i{display:flex;gap:5px;align-items:center}
+.bd{flex:1;overflow:auto;padding:4px 18px 20px;scrollbar-width:none;overscroll-behavior:contain}
+.bd::-webkit-scrollbar{display:none}
+.ft{flex:none;padding:10px 18px calc(22px + env(safe-area-inset-bottom,0px))}
+.ab{display:flex;align-items:center;gap:10px;padding:4px 14px 8px;flex:none;min-height:52px}
+.ab h5{flex:1;margin:0;text-align:center;font-size:17px;font-weight:700}
+.ab .sp{width:40px}
+.wm{display:inline-flex;align-items:center;gap:8px;font-weight:800;font-size:16px;letter-spacing:-.01em;color:#0f1b2d}.wm i{width:28px;height:28px;border-radius:9px;background:linear-gradient(135deg,#1f6bff 0%,#1a9cf0 100%);display:grid;place-items:center;color:#fff;font-style:normal}.wm i svg{width:17px;height:17px}.wm em{font-style:normal;color:#1f6bff}
+.wmt{font-size:24px;font-weight:800;letter-spacing:-.02em;color:#0f1b2d;line-height:1.1}.wmt em{font-style:normal;color:#1f6bff}
+.lt{font-size:30px;font-weight:800;letter-spacing:-.025em;margin:2px 0 6px;line-height:1.1}
+.ib{width:40px;height:40px;border-radius:50%;border:0;background:#fff;display:grid;place-items:center;box-shadow:0 1px 2px rgba(15,27,45,.08);flex:none}
+.ib svg{width:20px;height:20px}
+button{transition:transform .12s}
+button:active:not(:disabled){transform:scale(.96)}
+.card{background:#fff;border-radius:20px;padding:14px 16px;box-shadow:0 1px 2px rgba(15,27,45,.05);margin-bottom:12px}
+.btn{width:100%;height:54px;border-radius:16px;border:0;font-weight:700;font-size:16.5px;background:linear-gradient(90deg,var(--b),var(--c));color:#fff;display:flex;align-items:center;justify-content:center;gap:8px}
+.btn svg{width:19px;height:19px}
+.btn.sec{background:#fff;color:var(--b);box-shadow:inset 0 0 0 1.5px var(--l)}
+.btn.ghost{background:none;color:var(--b);height:46px}
+.btn:disabled{background:#cdd6e2;color:#fff;cursor:not-allowed}
+.btn+.btn{margin-top:8px}
+.av{flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:13px}
+.row{display:flex;align-items:center;gap:12px}
+.g{flex:1}
+small{font-size:13px}
+.mu{color:var(--m)}
+.lab{font-size:13px;color:var(--m);margin:0 0 6px;font-weight:500;display:block}
+.inp{width:100%;height:54px;border-radius:14px;border:1.5px solid var(--l);background:#fff;padding:0 14px;font-size:17px;color:var(--t);display:flex;align-items:center;gap:10px;text-align:left}
+input.inp{outline:none;user-select:text;-webkit-user-select:text}
+input.inp:focus{border-color:var(--b);box-shadow:0 0 0 4px #e3edff}
+.inp.ok{border-color:var(--ok)}.inp.err{border-color:var(--bad);box-shadow:0 0 0 4px #fde6e6}
+.fld{margin-bottom:14px}
+.chip{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 9px;font-size:12px;font-weight:700;white-space:nowrap}
+.chip svg{width:12px;height:12px}
+.c-ok{background:#e3f6ec;color:#0c7a48}.c-pr{background:#e6efff;color:#1f55d0}.c-bad{background:#fde8e8;color:#c22b30}.c-wn{background:#fff3dc;color:#9a6200}.c-mu{background:#eef1f5;color:#5b6b80}
+.alert{border-radius:16px;padding:12px 14px;display:flex;gap:10px;font-size:14px;margin-bottom:12px;text-align:left;width:100%;border:0;align-items:flex-start}
+.alert>svg{flex:none;width:20px;height:20px;margin-top:1px}
+.a-bad{background:#fdecec;color:#8c1d21}.a-wn{background:#fff5e0;color:#7a4c00}.a-in{background:#e8f0ff;color:#1c3f8f}.a-ok{background:#e4f7ee;color:#0b5e38}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:11px 0;border-bottom:1px solid #eef1f5;font-size:15px}
+.kv:last-child{border:0}.kv span{color:var(--m)}.kv b{text-align:right;font-weight:600;white-space:nowrap}
+.kv.tot b{font-size:17px;font-weight:800}
+.tb{flex:none;display:flex;justify-content:space-around;align-items:center;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);padding:6px 6px calc(22px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--l)}
+.tb button{border:0;background:none;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;color:var(--m);min-width:58px;min-height:46px;justify-content:center}
+.tb button.on{color:var(--b);font-weight:700}
+.tb svg{width:23px;height:23px}
+.tb .fab{width:56px;height:56px;border-radius:50%;background:linear-gradient(135deg,var(--b),var(--c));color:#fff;margin-top:-24px;box-shadow:0 10px 20px -8px rgba(31,107,255,.7);min-width:0}
+.hero{border-radius:24px;padding:18px;color:#fff;background:linear-gradient(135deg,#1f6bff,#19b4e6);position:relative;overflow:hidden;margin-bottom:14px}
+.hero::after{content:"";position:absolute;right:-40px;top:-50px;width:170px;height:170px;border-radius:50%;background:rgba(255,255,255,.12);pointer-events:none}
+.hero>*{position:relative;z-index:1}
+.qa{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:16px}
+.qa button{border:0;background:none;color:#fff;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;font-weight:500}
+.qa span{width:46px;height:46px;border-radius:15px;background:rgba(255,255,255,.2);display:grid;place-items:center}
+.qa svg{width:21px;height:21px}
+.qa button:disabled{opacity:.45;cursor:not-allowed}
+.sh-h{display:flex;justify-content:space-between;align-items:center;margin:18px 2px 8px;font-weight:700;font-size:16px}
+.sh-h button{border:0;background:none;font-size:14px;color:var(--b);font-weight:600;padding:6px 0}
+.li{display:flex;align-items:center;gap:12px;padding:12px 0;border:0;border-bottom:1px solid #eef1f5;width:100%;background:none;text-align:left;font-size:15px}
+.li:last-child{border-bottom:0}
+.li small{display:block;color:var(--m)}
+.amt{text-align:right;font-weight:700;white-space:nowrap}
+.amt .chip{margin-top:3px}
+.kp{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.kp button{height:50px;border-radius:14px;border:0;background:none;font-size:24px;font-weight:500;display:grid;place-items:center}
+.kp button:active{background:#e6ecf5}
+.kp svg{width:24px;height:24px}
+.big{font-weight:800;letter-spacing:-.03em;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ccy{display:inline-flex;align-items:center;gap:6px;background:#f1f4f9;border-radius:999px;padding:5px 10px 5px 5px;font-weight:700;font-size:14px;flex:none}
+.fl{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:9px;font-weight:800;color:#fff;flex:none}
+.fl svg{width:13px;height:13px}
+.f-gb{background:#1d3f8f}.f-ng{background:#0f8a4f}
+.prog{height:6px;border-radius:9px;background:#e3e9f2;overflow:hidden;margin:8px 0}
+.prog i{display:block;height:100%;background:linear-gradient(90deg,var(--b),var(--c));border-radius:9px;transition:width .6s}
+.opt{display:flex;align-items:center;gap:12px;background:#fff;border-radius:16px;padding:13px 14px;margin-bottom:10px;border:1.5px solid transparent;width:100%;text-align:left;box-shadow:0 1px 2px rgba(15,27,45,.05);font-size:15px}
+.opt.on{border-color:var(--b);background:#f3f7ff}
+.opt small{display:block;color:var(--m)}
+.rd{flex:none;width:22px;height:22px;border-radius:50%;border:2px solid #c4cfdd;transition:border .15s}
+.opt.on .rd{border:7px solid var(--b)}
+.ico{flex:none;width:42px;height:42px;border-radius:13px;background:#eef3ff;color:var(--b);display:grid;place-items:center}
+.ico svg{width:21px;height:21px}
+.pills{display:flex;gap:8px;flex-wrap:wrap}
+.pill{border:1.5px solid var(--l);background:#fff;border-radius:999px;height:40px;padding:0 14px;font-weight:600;font-size:14px;white-space:nowrap}
+.pill.on{border-color:var(--b);background:#eef3ff;color:var(--b)}
+.tl{position:relative;padding-left:32px}
+.tl>div{position:relative;padding-bottom:18px}
+.tl>div::before{content:"";position:absolute;left:-22px;top:22px;bottom:0;width:2px;background:#dfe6ef}
+.tl>div:last-child{padding-bottom:0}.tl>div:last-child::before{display:none}
+.tl>div.d::before{background:var(--ok)}
+.tl i{position:absolute;left:-32px;top:0;width:22px;height:22px;border-radius:50%;background:#dfe6ef;display:grid;place-items:center;color:#fff;transition:background .3s}
+.tl i svg{width:12px;height:12px}
+.tl .d i{background:var(--ok)}.tl .a i{background:var(--b);animation:ping 1.6s infinite}.tl .x i{background:var(--bad)}.tl .r i{background:var(--warn)}
+@keyframes ping{0%{box-shadow:0 0 0 0 rgba(31,107,255,.5)}70%{box-shadow:0 0 0 9px rgba(31,107,255,0)}}
+.tl b{display:block;font-weight:600}.tl small{color:var(--m)}
+.tl .w b{color:#98a4b5;font-weight:500}
+.ov{position:absolute;inset:0;z-index:30;background:rgba(8,16,30,.42);animation:fade .22s}
+.ov.closing{opacity:0;transition:opacity .22s}
+.sh{position:absolute;left:0;right:0;bottom:0;background:#fff;border-radius:26px 26px 0 0;padding:4px 18px calc(26px + env(safe-area-inset-bottom,0px));max-height:86%;overflow:auto;animation:inU .32s cubic-bezier(.2,.8,.2,1)}
+.ov.closing .sh{transform:translateY(100%);transition:transform .22s}
+.grab{width:100%;height:26px;display:grid;place-items:center;cursor:grab;touch-action:none}
+.grab::before{content:"";width:40px;height:5px;border-radius:3px;background:#d4dbe5}
+.sh h6{font-size:20px;margin:2px 0 4px;font-weight:800;letter-spacing:-.01em}
+.toast{position:absolute;left:16px;right:16px;top:58px;background:#0f1b2d;color:#fff;border-radius:14px;padding:12px 14px;font-size:14px;z-index:40;opacity:0;transform:translateY(-10px);transition:.25s;pointer-events:none;display:flex;gap:10px;align-items:center}
+.toast.on{opacity:1;transform:none}
+.seg{display:flex;background:#e8edf4;border-radius:12px;padding:3px;margin:4px 0 14px}
+.seg button{flex:1;border:0;background:none;height:38px;border-radius:9px;font-weight:600;font-size:14px;color:var(--m)}
+.seg button.on{background:#fff;color:var(--t);box-shadow:0 1px 3px rgba(15,27,45,.12)}
+.otp{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:20px 0 14px}
+.otp span{height:58px;border-radius:14px;background:#fff;border:1.5px solid var(--l);display:grid;place-items:center;font-size:26px;font-weight:700;transition:border .15s}
+.otp span.on{border-color:var(--b);box-shadow:0 0 0 4px #e3edff}
+.otp.ok span{border-color:var(--ok);color:var(--ok)}
+.shake{animation:shake .4s}
+@keyframes shake{20%,60%{transform:translateX(-7px)}40%,80%{transform:translateX(7px)}}
+.logo{width:60px;height:60px;border-radius:18px;background:linear-gradient(135deg,#1f6bff 0%,#1a9cf0 100%);display:grid;place-items:center;color:#fff;box-shadow:0 12px 24px -10px rgba(31,107,255,.7)}
+.logo svg{width:36px;height:36px}
+.stp{display:flex;gap:5px;margin:0 0 14px}.stp i{flex:1;height:4px;border-radius:4px;background:#dfe6ef;transition:background .3s}.stp i.on{background:var(--b)}
+.pulse{animation:pulse 1.4s infinite}@keyframes pulse{50%{opacity:.35}}
+.spin{width:20px;height:20px;border-radius:50%;border:2.5px solid #cfdcf5;border-top-color:var(--b);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.slide{position:relative;height:62px;border-radius:31px;background:linear-gradient(90deg,var(--b),var(--c));color:#fff;display:grid;place-items:center;font-weight:700;font-size:16.5px;overflow:hidden;touch-action:none}
+.slide .lbl{padding-left:40px;background:linear-gradient(90deg,rgba(255,255,255,.6),#fff,rgba(255,255,255,.6));background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shim 2.4s linear infinite}
+@keyframes shim{to{background-position:-200% 0}}
+.slide .fill{position:absolute;left:0;top:0;bottom:0;background:rgba(255,255,255,.18);width:62px;border-radius:31px}
+.thumb{position:absolute;left:5px;top:5px;width:52px;height:52px;border-radius:50%;background:#fff;color:var(--b);display:grid;place-items:center;box-shadow:0 4px 12px rgba(0,0,0,.18);cursor:grab;border:0;touch-action:none}
+.thumb svg{width:22px;height:22px}
+.slide.dis{background:#cdd6e2}.slide.dis .lbl{animation:none;color:#fff;background:none;-webkit-background-clip:border-box;background-clip:border-box}.slide.dis .thumb{color:#9aa8ba;cursor:not-allowed}
+.nudge .thumb{animation:nudge .6s}@keyframes nudge{40%{transform:translateX(44px)}}
+.ring{transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:4}
+.ring .bgc{stroke:#e3e9f2}.ring .fg{stroke:var(--b);stroke-linecap:round;transition:stroke-dashoffset 1s linear}
+.cam{background:#0b1220;color:#fff;display:flex;flex-direction:column;height:100%}
+.cam .ab .ib{background:rgba(255,255,255,.14);color:#fff;box-shadow:none}
+.cam .sb{color:#fff}
+.vf{position:relative;margin:10px auto;width:100%;aspect-ratio:1.42;border-radius:18px;overflow:hidden;background:radial-gradient(ellipse at 40% 40%,#2a3a52,#0f1828)}
+.vf .doc{position:absolute;inset:16% 12%;border-radius:10px;background:linear-gradient(135deg,#5c6f8f,#3d4c66);box-shadow:0 10px 30px rgba(0,0,0,.4);display:grid;grid-template-columns:30% 1fr;gap:10px;padding:12px;transform:rotate(-2deg)}
+.vf .doc i{border-radius:6px;background:rgba(255,255,255,.18)}
+.vf .doc p{margin:0;display:flex;flex-direction:column;gap:7px;padding-top:4px}.vf .doc p span{height:7px;border-radius:4px;background:rgba(255,255,255,.22)}
+.corner{position:absolute;width:28px;height:28px;border:3px solid #fff;transition:border-color .3s}
+.c1{left:8%;top:12%;border-right:0;border-bottom:0;border-radius:10px 0 0 0}.c2{right:8%;top:12%;border-left:0;border-bottom:0;border-radius:0 10px 0 0}.c3{left:8%;bottom:12%;border-right:0;border-top:0;border-radius:0 0 0 10px}.c4{right:8%;bottom:12%;border-left:0;border-top:0;border-radius:0 0 10px 0}
+.vf.ok .corner{border-color:#3be38f}
+.scan{position:absolute;left:8%;right:8%;height:2px;background:linear-gradient(90deg,transparent,#5fd0ff,transparent);box-shadow:0 0 12px #5fd0ff;animation:scan 1.6s ease-in-out infinite alternate}
+@keyframes scan{from{top:14%}to{top:86%}}
+.flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}.flash.go{animation:flash .35s}
+@keyframes flash{30%{opacity:.9}}
+.oval{position:relative;margin:8px auto;width:210px;height:270px;border-radius:50%;border:4px solid rgba(255,255,255,.35);background:radial-gradient(ellipse at 50% 40%,#36475f,#121b2b);overflow:hidden;transition:border-color .3s}
+.oval.ok{border-color:#3be38f}
+.oval svg{position:absolute;left:50%;bottom:-6px;transform:translateX(-50%);width:170px;opacity:.55}
+.capst{text-align:center;font-weight:600;font-size:18px;min-height:26px;margin:14px 0 4px}
+.fid{width:96px;height:96px;margin:6px auto 14px;position:relative;color:var(--b);display:block;padding:0}
+.fid>svg{width:96px;height:96px}
+.fid .ln{position:absolute;left:10px;right:10px;height:2px;background:var(--b);box-shadow:0 0 10px var(--b);animation:scan2 1s ease-in-out infinite alternate}
+@keyframes scan2{from{top:16px}to{top:78px}}
+.fid.ok{color:var(--ok)}.fid.ok .ln{display:none}
+.pop{animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
+@keyframes pop{from{transform:scale(.3);opacity:0}}
+.tick{width:84px;height:84px;border-radius:50%;background:var(--ok);color:#fff;display:grid;place-items:center;margin:0 auto 12px;box-shadow:0 0 0 12px #dff5ea;animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
+.tick svg{width:42px;height:42px}
+.tick path{stroke-dasharray:30;stroke-dashoffset:30;animation:draw .45s .25s forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+.dots{position:absolute;left:0;right:0;top:0;height:0;pointer-events:none;overflow:visible;z-index:5}
+.dots i{position:absolute;top:-10px;width:8px;height:12px;border-radius:2px;animation:fall 1.7s ease-in forwards}
+@keyframes fall{to{transform:translateY(560px) rotate(540deg);opacity:0}}
+.hand{position:absolute;inset:0;z-index:35;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;animation:fade .2s;text-align:center;padding:30px}
+.hide-amt{filter:blur(9px)}
+.spark{width:100%;height:44px;display:block;margin-top:6px}
+.tg{width:48px;height:30px;border-radius:15px;background:#cdd6e2;position:relative;border:0;flex:none;transition:background .2s}
+.tg::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:left .2s}
+.tg.on{background:var(--ok)}.tg.on::after{left:21px}
+.fx{background:#fff;border-radius:22px;box-shadow:0 1px 2px rgba(15,27,45,.05);margin-bottom:10px;position:relative}
+.fx>button{border:0;background:none;text-align:left;padding:13px 16px;display:flex;align-items:center;gap:10px;width:100%;border-radius:22px}
+.fx>button.act{background:#f6f9ff;box-shadow:inset 3px 0 0 var(--b)}
+.fx .v{font-size:32px}
+.fx .mid{height:1px;background:#eef1f5;margin:0 16px;position:relative}
+.sw{position:absolute;right:62px;top:-20px;width:40px;height:40px;border-radius:50%;background:#fff;border:1.5px solid var(--l);display:grid;place-items:center;color:var(--b);z-index:2}
+.sw svg{width:18px;height:18px;transform:rotate(90deg)}
+.caret{display:inline-block;width:2px;height:28px;background:var(--b);margin-left:2px;vertical-align:-3px;animation:pulse 1s steps(1) infinite}
+.meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13.5px;color:var(--m);margin:0 4px 10px;align-items:center}
+.meta b{color:var(--t);font-weight:600}
+.linkb{border:0;background:none;color:var(--b);font-weight:600;padding:0;font-size:inherit}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+@media(max-width:1180px){.wrap{grid-template-columns:220px minmax(0,1fr)}.notes{grid-column:2;border-left:0;border-top:1px solid var(--line)}}
+@media(max-width:860px){.wrap{grid-template-columns:minmax(0,1fr)}.list{display:none}.notes{grid-column:1}}
+@media(max-width:600px){
+ body{overflow:hidden;background:#0e1620}
+ .top,.wrap>.notes,.wrap>.list{display:none}
+ .rv{display:flex;position:fixed;left:0;right:0;top:0;height:calc(46px + env(safe-area-inset-top,0px));padding:env(safe-area-inset-top,0px) 8px 0;align-items:center;gap:6px;background:#0e1620;color:#fff;z-index:50;font-size:14px}
+ .rv button{background:rgba(255,255,255,.12);border:0;color:#fff;height:36px;min-width:40px;border-radius:9px;padding:0 10px;font-weight:600}
+ .rv .rt{flex:1;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ .stage{padding:0;background:none}
+ .pw{position:fixed;left:0;right:0;bottom:0;top:calc(46px + env(safe-area-inset-top,0px));width:auto!important;height:auto!important}
+ .phone{width:100%;height:100%;border-radius:0;padding:0;box-shadow:none;transform:none!important}
+ .scr{border-radius:16px 16px 0 0}
+ .scr .sb{display:none}
+ .scr .ab{padding-top:10px}
+ .toast{top:12px}
+ .rvs.on{display:block;position:fixed;inset:0;z-index:60;background:var(--bg);overflow:auto;padding:calc(6px + env(safe-area-inset-top,0px)) 16px 40px}
+ .rvs .cl{position:sticky;top:0;display:flex;justify-content:space-between;align-items:center;background:var(--bg);padding:8px 0 10px;z-index:1}
+ .rvs .cl button{height:42px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:0 14px;font-weight:600}
+ .rvs .notes{display:block;border:0;padding:6px 0 18px}
+ .rvs .list{display:block;position:static;max-height:none;border:0;padding:0}
+}
+.wcar{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;margin:0 -18px;padding:2px 18px}.wcar::-webkit-scrollbar{display:none}
+.wcard{flex:0 0 86%;scroll-snap-align:center;border:0;border-radius:24px;padding:18px;color:#fff;text-align:left;background:linear-gradient(135deg,#1f6bff,#19b4e6);opacity:.55;transition:opacity .2s}.wcard.on{opacity:1}.wcard+.wcard{background:linear-gradient(135deg,#2a3f8f,#5b6fd6)}
+.pg{display:flex;justify-content:center;gap:6px;margin:10px 0 2px}.pg i{width:6px;height:6px;border-radius:3px;background:#cdd6e2;transition:width .2s}.pg i.on{width:18px;background:var(--b)}
+.qa2{margin-top:8px}.qa2 button{color:var(--t)}.qa2 span{background:#eef3ff;color:var(--b)}
+.cmini{flex:none;width:44px;height:30px;border-radius:6px;background:linear-gradient(135deg,#1a1f71,#2d3a9e);color:#fff;font-size:10px;font-weight:800;font-style:italic;display:grid;place-items:center;letter-spacing:.04em}
+.tbig{height:64px}
+.udot{width:9px;height:9px;border-radius:50%;background:var(--b);flex:none}
+.nrow{align-items:flex-start}.nrow .ico{margin-top:2px}.nrow small{line-height:1.35}
+.faq .fa{padding:0 0 14px;font-size:14.5px;color:#334155}.faq .fa p{margin:0 0 10px;line-height:1.5}.faq.on>.li{border-bottom:0}.faq.on>.li svg{transform:rotate(180deg)}.faq{border-bottom:1px solid #eef1f5}.faq:last-child{border-bottom:0}.faq .li{border-bottom:0}
+.chatb{display:flex;flex-direction:column;gap:8px;padding-top:10px;background:#f4f6fa}
+.cbub{max-width:82%;background:#fff;border-radius:18px 18px 18px 6px;padding:10px 13px;font-size:15px;line-height:1.4;box-shadow:0 1px 2px rgba(15,27,45,.06);align-self:flex-start}
+.cbub.me{align-self:flex-end;background:var(--b);color:#fff;border-radius:18px 18px 6px 18px}
+.cbub small{display:block;font-size:11px;opacity:.6;margin-top:4px}
+.cbub.typing{display:flex;gap:4px;padding:13px 14px}.cbub.typing i{width:7px;height:7px;border-radius:50%;background:#94a3b8;animation:tp 1s infinite}.cbub.typing i:nth-child(2){animation-delay:.15s}.cbub.typing i:nth-child(3){animation-delay:.3s}@keyframes tp{0%,60%,100%{opacity:.3;transform:none}30%{opacity:1;transform:translateY(-3px)}}
+.sysm{align-self:center;font-size:12px;color:var(--m);background:#e8edf4;border-radius:999px;padding:4px 10px;text-align:center}
+.trx{display:flex;gap:8px;align-items:center;width:100%;margin-top:8px;border:1px solid #f5c2c2;background:#fff5f5;border-radius:12px;padding:8px 10px;text-align:left;color:#b42345}.trx small{display:block;color:#66768c;font-size:12px}.trx b{font-size:13.5px;color:#0f1b2d}
+.qr{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin-top:4px}.qr .pill{height:36px;background:#fff;border-color:var(--b);color:var(--b)}
+.cft{background:#fff;border-top:1px solid #eef1f5;padding-top:10px}.cft .pill{height:46px}
+.sendb{background:var(--b);color:#fff;border-radius:50%;flex:none}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Customer app mock-ups, batches 1 and 4<p>Mobile-first redesign of the Nexus Exchange app for iOS and Android. Everything in the phone works: tap, type, slide to pay, pull sheets down, and drag from the left edge to go back.</p></h1>
+  <div class="nav"><button class="nb" id="reset">Reset demo</button><button class="nb" id="prev" aria-label="Previous screen">‹ Previous</button><button class="nb" id="next" aria-label="Next screen">Next ›</button></div>
+</header>
+<div class="rv"><button id="mprev" aria-label="Previous screen">‹</button><button class="rt" id="mopen">Screens ▾</button><button id="mnext" aria-label="Next screen">›</button></div>
+<div class="rvs" id="rvs"><div class="cl"><b>Screens and notes</b><button id="mclose">Back to app</button></div><div class="notes" id="mnotes"></div><div class="list" id="mlist"></div></div>
+<div class="wrap">
+  <nav class="list" id="list" aria-label="Screens"></nav>
+  <main class="stage"><div class="pw" id="pw"><div class="phone" id="phone"><div class="scr" id="scr"></div></div></div></main>
+  <aside class="notes" id="notes"></aside>
+</div>
+<script>
+{
+const P={send:'M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z',plus:'M12 5v14M5 12h14',conv:'M7 7h13l-4-4M17 17H4l4 4',req:'M12 5v14M19 12l-7 7-7-7',bell:'M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',back:'M15 18l-6-6 6-6',srch:'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',chk:'M20 6 9 17l-5-5',bank:'M3 21h18M5 21V10M19 21V10M9 21V10M15 21V10M12 3l9 5H3z',shield:'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',sc:'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4',face:'M7 3H5a2 2 0 0 0-2 2v2M17 3h2a2 2 0 0 1 2 2v2M7 21H5a2 2 0 0 1-2-2v-2M17 21h2a2 2 0 0 0 2-2v-2M9 9v1M15 9v1M12 9v4h-1M9 16c1.6 1.3 4.4 1.3 6 0',clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',alert:'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',home:'M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',act:'M22 12h-4l-3 9L9 3l-3 9H2',wal:'M20 7H5a2 2 0 0 1 0-4h13v4M20 7v13H5a2 2 0 0 1-2-2V5M16 14h.01',user:'M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10z',chev:'M9 18l6-6-6-6',down:'M6 9l6 6 6-6',eye:'M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',eyex:'M17.9 17.9A10 10 0 0 1 12 20c-7 0-11-8-11-8a18 18 0 0 1 5.1-5.9M9.9 4.2A9 9 0 0 1 12 4c7 0 11 8 11 8a18 18 0 0 1-2.2 3.2M1 1l22 22',lock:'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',doc:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h6',card:'M2 5h20v14H2zM2 10h20',x:'M18 6 6 18M6 6l12 12',info:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01',share:'M4 12v8h16v-8M16 6l-4-4-4 4M12 2v13',dl:'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',help:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01',ref:'M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15',cam:'M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',zap:'M13 2 3 14h9l-1 8 10-12h-9z',del:'M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM18 9l-6 6M12 9l6 6',arr:'M5 12h14M13 6l6 6-6 6',sms:'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',gift:'M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z'};
+const ic=(n,a='')=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${a}><path d="${P[n]}"/></svg>`;
+const RATE=1937.12,MID=1954.71,FEE=2.40,LEFT=4700,MIN=10;
+const R={ngozi:{n:'Ngozi Adeyemi',f:'Ngozi',i:'NA',bank:'Access Bank',l:'3456',c:'#dff4ec',t:'#0d7a5a'},chinedu:{n:'Chinedu Okafor',f:'Chinedu',i:'CO',bank:'GTBank',l:'7781',c:'#fff0d2',t:'#946000'},amaka:{n:'Amaka Eze',f:'Amaka',i:'AE',bank:'Zenith Bank',l:'0912',c:'#efe6ff',t:'#6a3fc7',pend:1},kunle:{n:'Kunle Bello',f:'Kunle',i:'KB',bank:'First Bank',l:'2207',c:'#e3edff',t:'#1f55d0'},tobi:{n:'Tobi Oladipo',f:'Tobi',i:'TO',bank:'UBA',l:'5560',c:'#ffe4ea',t:'#b42345'}};
+const BANKS=[['Access Bank','#e46c0a'],['GTBank','#dd4f05'],['Zenith Bank','#d6001c'],['First Bank','#003b71'],['UBA','#c8102e'],['Opay','#1dcf9f'],['Kuda','#40196d'],['Moniepoint','#0357ee'],['Fidelity Bank','#1b2a6b'],['Stanbic IBTC','#0033a1'],['Union Bank','#00aeef'],['Wema Bank','#7b1c64']];
+const PURP=['Family support','School fees','Medical bills','Gift','Rent or bills','Business or supplier','Savings'];
+const UKB=[['Monzo','#ff4f40','Last used'],['Barclays','#00aeef',''],['HSBC','#db0011',''],['Lloyds','#006a4d',''],['NatWest','#5a287d',''],['Santander','#ec0000',''],['Starling','#6935d3',''],['Revolut','#191c1f','']];
+const NOTE0=[['tx','alert','#fdecec','#e5484d','£150 to Chinedu needs you','GTBank couldn\'t pay this account. Your money is safe.','09:21','payout-failed',0],['tx','send','#e6efff','#1f55d0','£300 to Ngozi is on its way','Expected by 14:08','14:03','track',0],['acc','sc','#e3f6ec','#0c7a48','Your new device is set up','iPhone 15, London. Not you? Tap to secure your account.','Today 08:10','',1],['tx','chk','#e3f6ec','#0c7a48','Kunle has your money','₦154,969.60 arrived in First Bank','21 Nov','delivered',1],['rate','zap','#fff3dc','#9a6200','The rate is up','1 GBP = 1,937.12 NGN, best this week','20 Nov','amount',1],['acc','doc','#f0e9ff','#6a3fc7','Your driving licence expires on 14 December','Add a new ID to keep sending without a pause','18 Nov','!id',1]];
+const FAQ=[['Sending money','How long does a transfer take?','Most transfers arrive in Nigerian bank accounts within minutes. Some banks take up to an hour. We\'ll tell you the moment it lands.'],['Sending money','What does it cost to send money?','You see the fee and the rate before you pay. The fee is £2.40 for most amounts, and there is no fee above £1,000.'],['Wallet and cards','Is there a fee for paying by card?','No. We never add a fee for paying by debit card. Credit cards are not accepted, because your card company may treat it as a cash withdrawal and charge you.'],['Wallet and cards','How do I add money to my wallet?','Open Wallet and tap Add money. Pay by bank is instant and free. Debit cards are free too.'],['Wallet and cards','Is my wallet money protected?','Yes. We keep it in a separate safeguarded account at Barclays, away from our own money. It isn\'t covered by the FSCS.'],['Problems','My transfer failed. Is my money safe?','Yes. If the bank can\'t pay the account, the money stays with us. You can fix the details or get a full refund.'],['Your account','How do I raise my monthly limit?','Go to Profile, then Limits, and upload proof of where your money comes from, such as payslips. Most checks take a day.'],['Your account','How do I make a complaint?','Tell us in chat or by email. We reply within 15 business days. If you\'re not happy, you can go to the Financial Ombudsman Service.']];
+const CHAT0=()=>[['b','Hi Tunde, I\'m the Nexus Exchange assistant. I can see your transfer to Chinedu failed. Is that what you need help with?','09:30']];
+const X0=()=>({topped:0,wspent:0,wcur:'GBP',tamt:'200',tmeth:'bank',wshort:false,cardFor:'send',cnew:false,cnum:'',cexp:'',ccvc:'',csave:false,cards:[['Visa','2291','08/28']],nf:'all',notes:NOTE0.map(n=>[...n]),nprefs:[['Transfer updates','Paid, on its way, delivered',true,0],['Problems with a transfer','Failed, held or refunded',true,1],['Security','New device, password and limit changes',true,1],['Rate alerts','When the rate passes your target',true,0],['News and offers','Occasional, never more than twice a month',false,0]],hq:'',hopen:-1,hv:{},chat:CHAT0(),cstage:0,ctyp:0});
+const D0=()=>({field:'send',inp:'300',recip:'ngozi',purpose:'Family support',pay:'bank',lockEnd:0,newRecip:false,scam:null,rname:'',bank:null,acct:'',check:'idle',rel:'Family',ts:4,refund:false,hide:false,from:'login',otp:'',otpState:'',tab:'all',q:'',aq:'',kyc:'pending',cap:'doc',pwOpen:false,pwErr:false,alert:false,calc:'300',...X0()});
+let st=D0();
+const m2=n=>n.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2});
+const m0=n=>n.toLocaleString('en-GB',{maximumFractionDigits:0});
+const gbp=n=>'£'+m2(n),ngn=n=>'₦'+m2(n);
+const gb=()=>{const v=parseFloat(st.inp)||0;return st.field==='send'?v:v/RATE};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const av=(k,z=40)=>{const r=R[k];return `<span class="av" style="width:${z}px;height:${z}px;background:${r.c};color:${r.t};font-size:${z>44?15:13}px">${r.i}</span>`};
+const bl=(n,z=36)=>{const b=BANKS.find(x=>x[0]===n)||UKB.find(x=>x[0]===n)||[n,'#888'];return `<span class="av" style="width:${z}px;height:${z}px;background:${b[1]};color:#fff;font-size:${z>50?20:12}px">${n.split(' ').map(w=>w[0]).join('').slice(0,2)}</span>`};
+const vchip=`<span class="chip c-ok">${ic('chk')} Name checked</span>`;
+const sb=`<div class="sb"><span>9:41</span><i><svg width="18" height="11" viewBox="0 0 18 11"><rect x="0" y="7" width="3" height="4" rx="1" fill="currentColor"/><rect x="5" y="5" width="3" height="6" rx="1" fill="currentColor"/><rect x="10" y="2" width="3" height="9" rx="1" fill="currentColor"/><rect x="15" y="0" width="3" height="11" rx="1" fill="currentColor"/></svg><svg width="25" height="12" viewBox="0 0 25 12"><rect x=".5" y=".5" width="21" height="11" rx="3" fill="none" stroke="currentColor" opacity=".5"/><rect x="2" y="2" width="16" height="8" rx="2" fill="currentColor"/></svg></i></div>`;
+const NXI=`<svg viewBox="0 0 24 24" width="60%" height="60%" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5.5 5.5 9 9 12.5M5.5 9H16M15 11.5l3.5 3.5-3.5 3.5M18.5 15H8"/></svg>`;
+const WM=()=>`<span class="wm"><i>${NXI}</i>Nexus Exchange</span>`;
+const ab=(t,right='')=>`<div class="ab"><button class="ib" data-back aria-label="Back">${ic('back')}</button><h5>${t}</h5>${right||'<span class="sp"></span>'}</div>`;
+const tb=on=>`<nav class="tb">${[['home','Home','home'],['act','Activity','activity'],['send','',''],['wal','Wallet','wallet'],['user','Profile','!p']].map(([i,l,g])=>i==='send'?`<button class="fab" data-go="recipients" aria-label="Send money">${ic('send')}</button>`:`<button class="${on===g?'on':''}" ${g[0]==='!'?`data-toast="${g==='!w'?'Wallet screens come in a later round.':'Profile and security come in a later round.'}"`:`data-go="${g}" data-root`}>${ic(i)}${l}</button>`).join('')}</nav>`;
+const stp=n=>`<div class="stp">${[1,2,3].map(i=>`<i class="${i<=n?'on':''}"></i>`).join('')}</div>`;
+const spark=()=>{const v=[1921.4,1925.1,1923.8,1929.6,1931.2,1934.9,1937.12],W=300,H=44,mn=1918,mx=1940;const d=v.map((y,i)=>(i?'L':'M')+(i*W/6).toFixed(1)+' '+(H-4-(y-mn)/(mx-mn)*(H-10)).toFixed(1)).join(' ');return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="Rate over the last 7 days, rising"><defs><linearGradient id="sg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#12a160" stop-opacity=".25"/><stop offset="1" stop-color="#12a160" stop-opacity="0"/></linearGradient></defs><path d="${d} L${W} ${H} L0 ${H}Z" fill="url(#sg)"/><path d="${d}" fill="none" stroke="#12a160" stroke-width="2.2" vector-effect="non-scaling-stroke"/></svg>`};
+const slide=(label,dis)=>`<div class="slide ${dis?'dis':''}" id="sl"><div class="fill"></div><span class="lbl">${label}</span><button class="thumb" aria-label="${label}" ${dis?'aria-disabled="true"':''}>${ic('arr')}</button></div>`;
+const ring=()=>`<svg class="ring" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><circle class="bgc" cx="22" cy="22" r="19"/><circle class="fg" id="rg" cx="22" cy="22" r="19" stroke-dasharray="119.4" stroke-dashoffset="0"/></svg>`;
+function pwRules(v){const r=[[v.length>=12,'At least 12 characters'],[/\d/.test(v),'Includes a number'],[v.length>0&&!/^(password|12345)/i.test(v),'Not a common password']];return `<div style="font-size:14px">${r.map(([ok,t])=>`<div class="row" style="gap:8px;margin:4px 2px;color:${ok?'#0c7a48':'#66768c'}">${ok?`<span class="fl pop" style="width:18px;height:18px;background:#12a160">${ic('chk','width="11" height="11"')}</span>`:'<span class="fl" style="width:18px;height:18px;background:#e3e9f2"></span>'}${t}</div>`).join('')}</div>`}
+const amtTop=()=>{const a=gb(),over=a>LEFT,low=a>0&&a<MIN,r=R[st.recip],sa=st.field==='send';
+ const sv=sa?(st.inp||'0'):m2(a),gv=!sa?m0(parseFloat(st.inp)||0):m2(a*RATE);
+ const err=over?'That\'s more than your £4,700 left this month.':low?'The smallest amount is £10.':'';
+ return `<div class="fx"><button class="${sa?'act':''}" data-act="field" data-arg="send"><span class="g"><small class="mu">You send</small><br><span class="big v" style="${err?'color:#e5484d':''}">£${sv}${sa?'<span class="caret"></span>':''}</span></span><span class="ccy"><span class="fl f-gb">GB</span>GBP</span></button>
+ <div class="mid"><button class="sw" data-act="swap" aria-label="Switch which amount you type">${ic('conv')}</button></div>
+ <button class="${!sa?'act':''}" data-act="field" data-arg="get"><span class="g"><small class="mu">${r.f} gets</small><br><span class="big v" style="color:#0c7a48">₦${gv}${!sa?'<span class="caret"></span>':''}</span></span><span class="ccy"><span class="fl f-ng">NG</span>NGN</span></button></div>
+ ${err?`<div class="alert a-bad shake" style="margin-bottom:8px">${ic('alert')}<div>${err} ${over?'<button class="linkb" data-toast="Raise my limit opens the document upload.">Raise my limit</button>':''}</div></div>`:`<div class="meta"><span>${ic('lock','width="13" height="13" style="vertical-align:-2px"')} <b>1 GBP = ${m2(RATE)}</b></span><span>Fee <b>${gbp(FEE)}</b></span><span>${ic('zap','width="13" height="13" style="vertical-align:-2px;color:#d98a00"')} <b>Minutes</b></span><button class="linkb" data-act="breakdown">Full cost</button></div>`}`};
+const amtCta=()=>{const a=gb(),bad=a>LEFT||a<MIN;return `<button class="btn" data-go="review" ${bad?'disabled':''}>${bad?'Review':'Review · total '+gbp(a+FEE)}</button>`};
+const nameCheck=()=>{if(st.check==='loading')return `<div class="card row" style="padding:14px"><span class="spin"></span><span class="g">Checking the name with ${esc(st.bank)}…</span></div>`;
+ if(st.check==='ok')return `<div class="alert a-ok pop">${ic('sc')}<div class="g"><small>${esc(st.bank)} says this account belongs to</small><br><b style="font-size:16px">ADEYEMI NGOZI CHIOMA</b><br><small>Matches the name you gave us</small></div></div>`;
+ if(st.check==='bad')return `<div class="alert a-bad pop">${ic('alert')}<div><b>This account is in a different name</b><br>${esc(st.bank)} says it belongs to <b>OKONKWO EMEKA</b>, not ${esc(st.rname||'the name you entered')}. Check the number with them. Money paid to the wrong account may not come back.</div></div>`;
+ if(st.check==='nobank')return `<div class="alert a-in">${ic('info')}<div>Choose the bank first so we can check the name.</div></div>`;
+ return `<p class="mu" style="font-size:13px;margin:-4px 2px 14px">${st.acct.length} of 10 digits · we'll check the name automatically</p>`};
+const recipList=()=>{const q=st.q.toLowerCase();const ks=Object.keys(R).filter(k=>!q||(R[k].n+R[k].bank+R[k].l).toLowerCase().includes(q));
+ if(!ks.length)return `<div class="card" style="text-align:center;padding:26px 16px"><b>No one called "${esc(st.q)}"</b><p class="mu" style="margin:4px 0 14px">Add them as a new recipient. It takes about a minute.</p><button class="btn sec" data-go="new-recipient">${ic('plus')} New recipient</button></div>`;
+ return `<div class="card" style="padding:2px 16px">${ks.map(k=>{const r=R[k];return `<button class="li" ${r.pend?'data-act="pending"':`data-act="pickRecip" data-arg="${k}"`}>${av(k,44)}<span class="g"><b>${r.n}</b><small>${r.bank} · ••••${r.l}</small></span>${r.pend?'<span class="chip c-wn">Being checked</span>':ic('chev','width="18" height="18" style="color:#a3afbf"')}</button>`}).join('')}</div>`};
+const TRK=[['Transfer set up','14:02 · NX-48213'],['Payment received','14:03 · from Monzo'],['Security checks done','14:03'],['Changed to naira','14:04 · 1 GBP = 1,937.12 NGN'],['Sending to Access Bank','Usually 2 to 5 minutes'],['Delivered','14:06 · in Ngozi\'s account']];
+const trk=()=>{const s=st.ts,a=gb(),done=s>=5,pct=[8,25,45,62,82,100][Math.min(s,5)];
+ return `<div class="card" style="text-align:center;padding:18px 16px">${done?`<div class="tick" style="width:60px;height:60px;box-shadow:0 0 0 8px #dff5ea">${ic('chk','width="30" height="30"')}</div>`:`<span class="chip c-pr"><span class="pulse">●</span> ${['Waiting for payment','Payment received','Checking','Processing','Sending to bank'][s]}</span>`}
+ <div class="big" style="font-size:30px;margin:8px 0 0">${ngn(a*RATE)}</div><small class="mu">${done?'Delivered to':'to'} Ngozi Adeyemi · Access Bank ••••3456</small>
+ <div class="prog" style="margin-top:14px"><i style="width:${pct}%;${done?'background:#12a160':''}"></i></div><small class="mu">${done?'Delivered at 14:06, 4 minutes after you paid':'Expected by <b style="color:#0f1b2d">14:08</b> · we\'ll notify you'}</small></div>
+ <div class="card"><div class="tl">${TRK.map(([t,d],i)=>{const c=done||i<s?'d':i===s?'a':'w';return `<div class="${c}"><i>${c==='d'?ic('chk'):''}</i><b>${t}</b>${c==='d'?`<small>${d}</small>`:c==='a'?`<small>${i===4?'Usually 2 to 5 minutes':'In progress'}</small>`:''}</div>`}).join('')}</div></div>`};
+
+const S=[
+{id:'welcome',g:'Get started',t:'Welcome',
+ note:'The first screen. It answers the only question a new sender has, "how much will they get?", before asking for any details.',
+ why:['A working calculator replaces a slogan: rate and fee are visible before sign-up, which builds trust.','One main action (Create account) in thumb reach at the bottom; log in is secondary.','One sentence answers "is my money safe?"'],
+ tryit:'Type a different amount in the calculator.',
+ rules:['Live indicative quote for GBP to NGN, refreshed every 30 seconds.','Tenant logo and colours load here in the shared app.'],refs:'C1, C2-01, C16-01, BR-QT-01',alt:[],
+ h:()=>`${sb}<div class="bd" style="padding-top:20px"><div class="row" style="gap:14px"><div class="logo">${NXI}</div><div class="wmt">Nexus Exchange</div></div><div class="lt" style="font-size:34px;margin-top:18px">Send money to Nigeria in minutes</div><p class="mu" style="margin:0 0 18px;font-size:16px">See exactly what arrives before you sign up.</p>
+ <div class="card" style="padding:16px"><label class="lab" for="calc">You send</label><div class="row" style="gap:6px"><span class="big" style="font-size:30px">£</span><input id="calc" class="big" inputmode="decimal" value="${esc(st.calc)}" style="border:0;outline:0;font-size:30px;width:100%;padding:0;background:none;color:inherit;user-select:text;-webkit-user-select:text" aria-label="Amount to send in pounds"><span class="ccy"><span class="fl f-gb">GB</span>GBP</span></div>
+ <div style="border-top:1px dashed #dfe6ef;margin:12px 0"></div><p class="lab">They get</p><div class="row"><span class="big g" id="calcOut" style="font-size:30px;color:#0c7a48">${ngn((parseFloat(st.calc)||0)*RATE)}</span><span class="ccy"><span class="fl f-ng">NG</span>NGN</span></div>
+ <p class="mu" style="margin:10px 0 0;font-size:13px">1 GBP = 1,937.12 NGN · fee £2.40 · arrives in minutes</p></div>
+ <div class="row" style="gap:8px;color:#0b5e38;font-size:14px;margin:4px 4px 0">${ic('sc','width="18" height="18" style="flex:none"')}<span>Your money is held in a protected account until it arrives.</span></div></div>
+ <div class="ft"><button class="btn" data-go="signup">Create account</button><button class="btn ghost" data-go="login">I already have an account</button></div>`},
+{id:'signup',g:'Get started',t:'Create account',
+ note:'One short form. Personal or business is chosen at the top; business customers continue to company checks on the web.',
+ why:['Password rules tick green as you type, so nobody hits a wall after pressing Continue.','Continue stays disabled until the form is valid.','Marketing consent is a separate switch, off by default, as UK rules require.'],
+ tryit:'Type a password (for example nexus-send-2026) and watch the checklist.',
+ rules:['Password at least 12 characters and not on a breached list.','The same email can exist in another tenant as a separate customer.'],refs:'C2-01, C2-02',alt:[],
+ h:()=>`${sb}${ab(WM())}<div class="bd"><div class="lt">Create your account</div><div class="seg"><button class="on">Personal</button><button data-toast="Business accounts continue to company checks on the web dashboard.">Business</button></div>
+ <div class="fld"><label class="lab" for="em">Email</label><input class="inp" id="em" type="email" value="tunde.adebayo@mail.co.uk"></div>
+ <div class="fld"><label class="lab" for="ph">Mobile number</label><div class="inp" style="padding:0 6px 0 8px"><span class="ccy"><span class="fl f-gb">GB</span>+44</span><input id="ph" value="7700 904471" inputmode="tel" style="border:0;outline:0;font-size:17px;width:100%;background:none;color:inherit;user-select:text;-webkit-user-select:text"></div></div>
+ <div class="fld"><label class="lab" for="pw">Create a password</label><input class="inp" id="pw" type="password" placeholder="At least 12 characters" autocomplete="new-password"></div>
+ <div id="pwr">${pwRules('')}</div>
+ <div class="row" style="margin-top:14px;font-size:14px"><span class="g">Send me offers and rate alerts</span><button class="tg" data-act="tog" aria-label="Marketing consent"></button></div></div>
+ <div class="ft"><button class="btn" id="sgo" data-act="signup" disabled>Continue</button><p class="mu" style="text-align:center;font-size:12.5px;margin:8px 0 0">By continuing you accept the Terms and Privacy notice</p></div>`},
+{id:'otp',g:'Get started',t:'Code check',
+ note:'Confirms the phone number (or a new device at log in). The code is offered straight from Messages, so most people never type it.',
+ why:['One tap fills the code from the text message (iOS and Android both support this).','It verifies by itself when the sixth digit lands: no extra button.','A wrong code shakes and clears, with tries left shown.'],
+ tryit:'Tap "From Messages", or type 000000 to see a wrong code.',
+ rules:['6 digits, valid 10 minutes, 5 tries, resend after 60 seconds.','A new device sign-in also sends an email alert with "This wasn\'t me".'],refs:'C2-01 AC2, C2-07',alt:[],
+ h:()=>`${sb}${ab(WM())}<div class="bd"><div class="lt">Enter the code</div><p class="mu" style="margin:0;font-size:16px">We texted it to +44 7700 ••• 471.</p>
+ <div class="otp ${st.otpState==='ok'?'ok':''} ${st.otpState==='bad'?'shake':''}" id="otpb">${[0,1,2,3,4,5].map(i=>`<span class="${i===st.otp.length&&!st.otpState?'on':''}">${st.otp[i]||''}</span>`).join('')}</div>
+ ${st.otpState==='bad'?`<p style="color:#e5484d;margin:0 0 10px;font-size:14px;font-weight:600">That code isn't right. 4 tries left.</p>`:st.otpState==='ok'?`<p class="row" style="color:#0c7a48;margin:0 0 10px;font-weight:600;gap:8px"><span class="spin" style="border-color:#bfe8d3;border-top-color:#12a160"></span>Verifying…</p>`:`<p class="mu" style="font-size:14px;margin:0 0 10px">Resend code in <b style="color:#0f1b2d">0:42</b></p>`}</div>
+ <div class="ft" style="padding-bottom:12px"><button class="pill" style="width:100%;height:44px;margin-bottom:8px;display:flex;align-items:center;justify-content:center;gap:8px" data-act="otpFill">${ic('sms','width="16" height="16"')} From Messages: <b>482913</b></button>
+ <div class="kp">${['1','2','3','4','5','6','7','8','9','','0','del'].map(k=>k?`<button data-act="otpKey" data-arg="${k}" aria-label="${k==='del'?'Delete':k}">${k==='del'?ic('del'):k}</button>`:'<span></span>').join('')}</div></div>`},
+{id:'login',g:'Get started',t:'Log in (returning)',
+ note:'Returning customers are greeted by name and unlock with Face ID or fingerprint. Password is the fallback.',
+ why:['Biometric first: one tap instead of typing an email and password on a phone.','Errors never say whether the email exists, and tries left are shown before any lock.'],
+ tryit:'Tap Face ID. Or "Use password instead", then Log in with a short password to see the error.',
+ rules:['After 3 failures a CAPTCHA; after 5 a 15-minute lock.','New device: code check follows.'],refs:'C2-03, C2-04, C2-06',alt:[['Code check','otp']],
+ h:()=>`${sb}<div class="bd" style="padding-top:22px;text-align:center"><div style="margin-bottom:22px">${WM()}</div><span class="av" style="width:76px;height:76px;background:#1f6bff;color:#fff;font-size:24px;margin:0 auto">TA</span><div class="lt" style="margin-top:14px">Welcome back, Tunde</div><p class="mu" style="margin:0 0 18px">tunde.adebayo@mail.co.uk</p>
+ ${st.pwOpen?`<div style="text-align:left"><label class="lab" for="lpw">Password</label><input class="inp ${st.pwErr?'err shake':''}" id="lpw" type="password" placeholder="Your password">${st.pwErr?`<p style="color:#e5484d;font-size:14px;margin:8px 2px 0"><b>That didn't work.</b> Check your password and try again. 2 tries left before a short lock.</p>`:''}<p style="margin:12px 2px"><button class="linkb" data-toast="Reset link sent by email, plus a code by text.">Forgot password?</button></p></div>`:`<button class="fid" data-act="faceLogin" aria-label="Log in with Face ID" style="border:0;background:none">${ic('face','stroke-width="1.4"')}</button><p class="mu" style="margin:0">Tap to unlock with Face ID</p>`}</div>
+ <div class="ft">${st.pwOpen?`<button class="btn" data-act="login">Log in</button><button class="btn ghost" data-act="pwToggle">Use Face ID instead</button>`:`<button class="btn" data-act="faceLogin">${ic('face')} Unlock with Face ID</button><button class="btn ghost" data-act="pwToggle">Use password instead</button>`}</div>`},
+{id:'kyc-doc',g:'Get started',t:'ID check: choose document',
+ note:'Start of the identity check, after name, address and reason for the account. Most people finish it in under 2 minutes.',
+ why:['Sets expectations first: what you need and how long it takes.','Progress is saved, so customers can stop and carry on later, on any device.'],
+ tryit:'Pick a document, then Continue to the camera.',
+ rules:['Passport, UK driving licence, or national ID / residence permit.','The name must match what the customer entered.'],refs:'C3-01',alt:[],
+ h:()=>`${sb}${ab('Verify your identity','<span class="mu" style="width:40px;font-size:14px;text-align:right">4 of 6</span>')}<div class="bd"><div class="stp">${'<i class="on"></i>'.repeat(4)}<i></i><i></i></div>
+ <div class="lt" style="font-size:26px">Which ID will you use?</div><p class="mu" style="margin:0 0 16px">It takes about 2 minutes. Have it with you now.</p>
+ ${[['Passport','Any country'],['Driving licence','UK photocard'],['National ID or residence permit','EU, EEA or UK BRP']].map(([a,b],i)=>`<button class="opt ${i===0?'on':''}" data-act="pick"><span class="ico">${ic('doc')}</span><span class="g"><b>${a}</b><small>${b}</small></span><span class="rd"></span></button>`).join('')}
+ <div class="card" style="font-size:14px"><b>Next you'll</b><div class="row" style="margin-top:8px">${ic('cam','width="18" height="18" style="color:#1f6bff"')}<span class="g">Take a photo of your ID</span></div><div class="row" style="margin-top:6px">${ic('face','width="18" height="18" style="color:#1f6bff"')}<span class="g">Take a 5-second selfie video</span></div></div></div>
+ <div class="ft"><button class="btn" data-go="kyc-capture">Continue</button></div>`},
+{id:'kyc-capture',g:'Get started',t:'ID check: camera',
+ note:'The identity provider\'s camera, in the tenant\'s colours. It finds the document and takes the photo by itself, then guides the selfie.',
+ why:['Auto-capture: no shutter button to fumble, so fewer blurry photos and retries.','Large live guidance ("Hold still"); corners turn green when it\'s right.','A dark screen keeps attention on the camera, like the phone\'s own camera app.'],
+ tryit:'Watch it capture the passport, then tap "Next: selfie".',
+ rules:['Results arrive automatically from the identity provider.','Rejections say only "try again with a clear photo", never compliance reasons.'],refs:'C3-01 AC2/AC4, 12 (Sumsub SDK)',alt:[],
+ h:()=>`<div class="cam">${sb}${ab('<span style="color:#fff">'+(st.cap==='doc'?'Photo of passport':'Selfie video')+'</span>')}<div class="bd">
+ ${st.cap==='doc'?`<div class="vf" id="vf"><div class="doc"><i></i><p><span style="width:70%"></span><span></span><span style="width:55%"></span><span style="width:80%"></span></p></div><span class="corner c1"></span><span class="corner c2"></span><span class="corner c3"></span><span class="corner c4"></span><div class="scan" id="scn"></div><div class="flash" id="fl"></div></div>`:`<div class="oval" id="ov"><svg viewBox="0 0 100 100"><circle cx="50" cy="38" r="22" fill="#8fa0b8"/><path d="M8 100c4-26 22-36 42-36s38 10 42 36z" fill="#8fa0b8"/></svg></div>`}
+ <p class="capst" id="cs" aria-live="polite">${st.cap==='doc'?'Place your passport in the frame':'Look straight at the camera'}</p><p style="text-align:center;opacity:.7;margin:0;font-size:14px" id="cs2">${st.cap==='doc'?'We\'ll take the photo automatically':'Then slowly turn your head left and right'}</p></div>
+ <div class="ft"><button class="btn" id="capb" disabled>${st.cap==='doc'?'Capturing…':'Recording…'}</button></div></div>`},
+{id:'kyc-pending',g:'Get started',t:'Home while ID is checked',
+ note:'Straight after submitting. The customer can look around, but sending is off until the check passes. Here it passes after a few seconds, as most do.',
+ why:['An honest wait time ("usually under 10 minutes") and a notification promise, so nobody sits staring at the screen.','A setup checklist turns waiting into progress (add a recipient now).','Approval changes the screen in place, with one clear next step.'],
+ tryit:'Wait about 6 seconds for the approval to arrive.',
+ rules:['Send, Add money and Convert are disabled until the customer is approved.','If a person must review, the banner says "within 24 hours".'],refs:'C5-01, C5-02, C3-01, state KYC_PENDING_REVIEW',alt:[['Approved home','home']],
+ h:()=>{const ok=st.kyc==='ok';return `${sb}<div class="bd"><div style="margin:2px 0 6px">${WM()}</div><div class="row" style="margin:6px 0 14px"><span class="av" style="background:#1f6bff;color:#fff">TA</span><div class="g"><small class="mu">Welcome</small><br><b style="font-size:17px">Tunde</b></div><button class="ib" aria-label="Notifications">${ic('bell')}</button></div>
+ ${ok?`<div class="alert a-ok pop">${ic('sc')}<div><b>You're verified</b><br>You can now send up to £5,000 a month.</div></div>`:`<div class="alert a-wn">${ic('clock','class="pulse"')}<div><b>We're checking your ID</b><br>Usually under 10 minutes. We'll send you a notification.</div></div>`}
+ <div class="hero"><small style="opacity:.85">Total balance</small><div class="big" style="font-size:32px">£0.00</div><div class="qa">${[['send','Send','recipients'],['plus','Add money',''],['conv','Convert',''],['req','Request','']].map(([i,l,g])=>`<button ${ok&&g?`data-go="${g}"`:ok?'data-toast="Comes in a later round."':'disabled'}><span>${ic(i)}</span>${l}</button>`).join('')}</div></div>
+ <div class="sh-h">Get set up <span class="mu" style="font-size:13px;font-weight:500">${ok?3:2} of 5 done</span></div>
+ <div class="card" style="padding:2px 16px">${[['Verify email and phone','d'],['Personal details and address','d'],['ID and selfie',ok?'d':'p'],['Add your first recipient','o','new-recipient'],['Turn on Face ID','o']].map(([a,s,g])=>`<button class="li" ${g?`data-go="${g}"`:''}>${s==='d'?`<span class="fl" style="background:#12a160">${ic('chk')}</span>`:s==='p'?'<span class="spin" style="width:24px;height:24px"></span>':'<span class="fl" style="background:#e3e9f2"></span>'}<span class="g" style="${s==='d'?'color:#66768c;text-decoration:line-through':''}">${a}${s==='p'?'<small>Checking…</small>':''}</span>${s==='o'?ic('chev','width="18" height="18" style="color:#a3afbf"'):''}</button>`).join('')}</div></div>
+ ${ok?`<div class="ft" style="padding-bottom:12px"><button class="btn pop" data-go="recipients">${ic('send')} Send your first transfer</button></div>`:''}${tb('home')}`}},
+{id:'home',g:'Send money',t:'Home',
+ note:'The approved customer\'s home, built around the one job they open the app for: sending to the same few people again.',
+ why:['"Send again" faces go straight to the amount with everything pre-filled: two taps to a repeat transfer.','Anything that needs the customer sits at the very top, before the balance.','A rate card with a 7-day trend and a rate alert switch answers "is today a good day to send?"','The balance can be hidden with the eye, for privacy in public.'],
+ tryit:'Tap the eye, tap Ngozi\'s face, or switch on the rate alert.',
+ rules:['Wallets appear only if the tenant has wallets switched on.','Monthly limit meter with a link to raise it.'],refs:'C5-01, C9-01, C13-02, C7-10',alt:[['While ID is checked','kyc-pending'],['Action needed','payout-failed']],
+ h:()=>`${sb}<div class="bd"><div style="margin:2px 0 6px">${WM()}</div><div class="row" style="margin:6px 0 14px"><span class="av" style="background:#1f6bff;color:#fff">TA</span><div class="g"><small class="mu">Good afternoon</small><br><b style="font-size:17px">Tunde</b></div><button class="ib" aria-label="Notifications" data-go="notifications" style="position:relative">${ic('bell')}<span style="position:absolute;top:8px;right:9px;width:9px;height:9px;border-radius:50%;background:#e5484d;border:2px solid #fff"></span></button></div>
+ <button class="alert a-bad" data-go="payout-failed">${ic('alert')}<div class="g"><b>£150 to Chinedu needs you</b><br>The bank couldn't pay this account.</div>${ic('chev','width="18" height="18" style="align-self:center;flex:none"')}</button>
+ <div class="hero"><div class="row"><small class="g" style="opacity:.85">Total balance</small><button data-act="eye" aria-label="${st.hide?'Show':'Hide'} balance" style="border:0;background:none;color:#fff;padding:4px;display:grid">${ic(st.hide?'eyex':'eye','width="20" height="20"')}</button></div><div class="big ${st.hide?'hide-amt':''}" style="font-size:34px;margin-top:2px">£5,908.05</div><small style="opacity:.85" class="${st.hide?'hide-amt':''}">GBP £4,820.55 · EUR €1,250.00</small>
+ <div class="qa"><button data-go="recipients"><span>${ic('send')}</span>Send</button><button data-go="topup"><span>${ic('plus')}</span>Add money</button><button data-toast="Convert comes in a later round."><span>${ic('conv')}</span>Convert</button><button data-toast="Payment requests come after launch."><span>${ic('req')}</span>Request</button></div></div>
+ <div class="sh-h">Send again<button data-go="recipients">All recipients</button></div>
+ <div class="row" style="gap:14px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none">${['ngozi','chinedu','kunle','tobi'].map(k=>`<button data-act="pickRecip" data-arg="${k}" style="border:0;background:none;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:13px;padding:0;flex:none">${av(k,56)}${R[k].f}</button>`).join('')}<button data-go="new-recipient" style="border:0;background:none;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:13px;padding:0;flex:none"><span class="av" style="width:56px;height:56px;border:1.5px dashed #9aa8ba;color:#66768c">${ic('plus','width="20" height="20"')}</span>New</button></div>
+ <div class="card" style="margin-top:14px;padding-bottom:10px"><div class="row" style="align-items:flex-start"><div class="g"><small class="mu">Today's rate</small><br><b style="font-size:18px">1 GBP = 1,937.12 NGN</b><br><small style="color:#0c7a48;font-weight:600">▲ 0.8% better than last week</small></div><button class="pill" data-go="recipients" style="background:#1f6bff;color:#fff;border:0">Send</button></div>${spark()}<div class="row" style="border-top:1px solid #eef1f5;padding-top:10px;font-size:14px"><span class="g">Tell me when it's above 1,950</span><button class="tg ${st.alert?'on':''}" data-act="alertTog" aria-label="Rate alert"></button></div></div>
+ <div class="card"><div class="row"><small class="g mu">Sent this month</small><small><b style="color:#0f1b2d">£300</b> of £5,000</small></div><div class="prog"><i style="width:6%"></i></div><small class="mu">£4,700 left · resets 1 December · <button class="linkb" data-toast="Raise my limit opens the document upload.">Raise limit</button></small></div>
+ <div class="sh-h">Recent<button data-go="activity" data-root>See all</button></div>
+ <div class="card" style="padding:2px 16px"><button class="li" data-act="trackNow">${av('ngozi')}<span class="g"><b>Ngozi Adeyemi</b><small>Today, 14:02</small></span><span class="amt">£300.00<br><span class="chip c-pr">Sending</span></span></button><button class="li" data-go="delivered">${av('kunle')}<span class="g"><b>Kunle Bello</b><small>21 Nov</small></span><span class="amt">£80.00<br><span class="chip c-ok">Delivered</span></span></button></div></div>${tb('home')}`},
+{id:'recipients',g:'Send money',t:'Choose recipient',
+ note:'Step 1 of 3. Pick a saved person or add a new one. Search works as you type.',
+ why:['Three steps instead of five: country, currency and bank are already known for saved recipients, so they jump straight to the amount.','The masked account number and a "name checked" mark help people pick the right Ngozi.','A search with no results turns into an "Add them" shortcut instead of a dead end.'],
+ tryit:'Search "zen" or "xyz", or tap Amaka (being checked).',
+ rules:['Recipients under compliance review cannot be paid yet.','Adding a recipient asks for Face ID or PIN.'],refs:'C7-01, C6-01, C6-02 AC3',alt:[['New recipient','new-recipient']],
+ h:()=>`${sb}${ab('Send money')}<div class="bd">${stp(1)}<div class="lt" style="font-size:26px">Who are you sending to?</div>
+ <div class="inp" style="margin:10px 0 12px;padding-right:6px"><span class="mu" style="display:grid">${ic('srch','width="19" height="19"')}</span><input id="q" value="${esc(st.q)}" placeholder="Name, bank or last 4 digits" style="border:0;outline:0;font-size:16px;width:100%;background:none;color:inherit;user-select:text;-webkit-user-select:text" aria-label="Search recipients"></div>
+ <button class="opt" data-go="new-recipient"><span class="ico">${ic('plus')}</span><span class="g"><b>New recipient</b><small>Any Nigerian bank account</small></span>${ic('chev','width="18" height="18"')}</button>
+ <div class="sh-h" style="margin-top:10px">Your recipients</div><div id="rl">${recipList()}</div></div>`},
+{id:'new-recipient',g:'Send money',t:'New recipient and bank',
+ note:'Country, currency, bank and account on one screen (steps 2, 4 and 5 of the agreed flow). The bank is asked for the account name as soon as 10 digits are in, before anything is saved.',
+ why:['The name check runs by itself: no "Verify" button, and the answer appears right under the number.','The bank list is a searchable sheet, most-used banks first.','Relationship is one tap on a chip, not a dropdown.','Saving asks for Face ID (the strong authentication the regulator needs) without leaving the screen.'],
+ tryit:'Choose a bank, then type any 10 digits. Start with 2 to see a name that does not match.',
+ rules:['10-digit NUBAN with check-digit test.','Name match of 85% or more passes; 60 to 85% asks the customer; under 60% blocks.','If the bank can\'t be reached, it saves as unverified and is checked again before payout.'],refs:'C6-02, C7-02, C7-04, C7-05, BR-RC-01..04, BR-NG-03',alt:[['Name does not match','name-mismatch']],
+ h:()=>{const ok=st.check==='ok';return `${sb}${ab('New recipient')}<div class="bd">${stp(1)}
+ <div class="fld"><p class="lab">Sending to</p><button class="inp" data-act="countrySheet"><span class="fl f-ng">NG</span><span class="g">Nigeria · Naira (NGN)</span>${ic('down','width="18" height="18" style="color:#66768c"')}</button></div>
+ <div class="fld"><label class="lab" for="rname">Their full name, as on their bank account</label><input class="inp" id="rname" value="${esc(st.rname)}" placeholder="For example Ngozi Adeyemi"></div>
+ <div class="fld"><p class="lab">Bank</p><button class="inp" data-act="bankSheet" id="bankb">${st.bank?bl(st.bank,28)+`<span class="g">${esc(st.bank)}</span>`:'<span class="g mu">Choose bank</span>'}${ic('down','width="18" height="18" style="color:#66768c"')}</button></div>
+ <div class="fld" style="margin-bottom:10px"><label class="lab" for="acct">Account number</label><input class="inp ${ok?'ok':st.check==='bad'?'err':''}" id="acct" inputmode="numeric" maxlength="10" value="${esc(st.acct)}" placeholder="10 digits" style="letter-spacing:.08em"></div>
+ <div id="chk">${nameCheck()}</div>
+ <p class="lab" style="margin-top:4px">Who are they to you?</p><div class="pills" id="rels">${['Family','Friend','Business','Myself'].map(r=>`<button class="pill ${st.rel===r?'on':''}" data-act="rel" data-arg="${r}">${r}</button>`).join('')}</div></div>
+ <div class="ft"><button class="btn" id="saveR" data-act="saveRecip" ${ok?'':'disabled'}>Save and continue</button></div>`}},
+{id:'amount',g:'Send money',t:'Amount',
+ note:'Step 2 of 3. The heart of the app: type what you send or what they get, and every figure updates as you type. Reason for sending is one chip on the same screen.',
+ why:['Two linked fields with a swap button: diaspora senders often think "she needs ₦500,000", not "£258".','Quick amounts (£100, £200, £500) save typing on repeat sends.','Rate, fee and delivery time sit right under the number; "Full cost" opens the complete breakdown, including the exchange-rate margin.','Errors appear the moment the amount goes over the limit, not after pressing Continue.','The main button shows the total to pay, so Review holds no surprises.'],
+ tryit:'Use the keypad, tap the swap button, type 5000, or tap "Full cost".',
+ rules:['Quote is indicative here; it locks on Review.','Minimum £10; remaining monthly allowance enforced.','Reason for sending required by law; source of funds asked above a threshold.'],refs:'C7-03, C7-06, BR-FX-01..05, BR-QT-01, BR-TR-02',alt:[],
+ h:()=>{const r=R[st.recip];return `${sb}<div class="ab"><button class="ib" data-back aria-label="Back">${ic('back')}</button><button data-go="recipients" style="flex:1;border:0;background:none;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:700;font-size:16px">${av(st.recip,30)}${r.f}${ic('down','width="16" height="16" style="color:#66768c"')}</button><span class="sp"></span></div>
+ <div class="bd" style="padding-bottom:6px">${stp(2)}<div id="at">${amtTop()}</div>
+ <div class="row" style="gap:8px;overflow-x:auto;scrollbar-width:none"><button class="pill" data-act="purposeSheet" id="purp" style="display:flex;align-items:center;gap:6px;flex:none">${ic('gift','width="15" height="15"')} ${esc(st.purpose)} ${ic('down','width="14" height="14"')}</button>${[100,200,500].map(v=>`<button class="pill" data-act="quick" data-arg="${v}" style="flex:none">£${v}</button>`).join('')}</div></div>
+ <div class="ft" style="padding-top:4px"><div class="kp" style="margin-bottom:8px">${['1','2','3','4','5','6','7','8','9','.','0','del'].map(k=>`<button data-act="key" data-arg="${k}" aria-label="${k==='del'?'Delete':k}">${k==='del'?ic('del'):k}</button>`).join('')}</div><div id="ac">${amtCta()}</div></div>`}},
+{id:'review',g:'Send money',t:'Review and pay',
+ note:'Step 3 of 3. One last look, then slide to pay. The rate is locked for 15 minutes from here, shown as a ring that runs down.',
+ why:['What the recipient gets is the biggest thing on screen, because that is what the sender cares about.','Slide to pay prevents accidental taps on a money movement and feels deliberate.','For a new recipient, one honest scam question appears; answering "Yes" stops the payment with advice.','Payment method is one compact row that opens a sheet, so the screen stays short.','If the lock runs out here, the app moves to the new-rate screen by itself.'],
+ tryit:'Change "Pay with", then drag the slider to the right. Add a new recipient first to see the safety question.',
+ rules:['Quote lock 15 minutes (configurable per corridor and payment method, max 30).','Rate, fees, total and delivery time disclosed before payment.','First transfer asks the customer to accept the terms.'],refs:'C7-07, C7-08, BR-TX-01, BR-QT-02, BR-QT-06',alt:[['Rate lock ran out','rate-expired']],
+ h:()=>{const a=gb(),r=R[st.recip],pm={bank:['bank','Pay by bank','Monzo · instant'],card:['card','Debit card','Visa ••••2291'],wallet:['wal','GBP wallet',gbp(WB())]}[st.pay];const need=st.newRecip&&st.scam!=='no';return `${sb}${ab('Review')}<div class="bd">${stp(3)}
+ <div class="hero" style="text-align:center;padding:18px"><small style="opacity:.9">${r.f} gets exactly</small><div class="big" style="font-size:34px">${ngn(a*RATE)}</div><small style="opacity:.9">${ic('zap','width="13" height="13" style="vertical-align:-2px"')} Arrives in minutes, by about 14:08</small></div>
+ <div class="card row" style="padding:12px 16px">${av(st.recip,40)}<div class="g"><b>${r.n}</b><br><small class="mu">${r.bank} · ••••${r.l}</small></div>${vchip}</div>
+ <div class="card" style="padding:4px 16px"><div class="kv"><span>You send</span><b>${gbp(a)}</b></div><div class="kv"><span>Fee</span><b>${gbp(FEE)}</b></div><div class="kv"><span>Rate</span><b>1 GBP = ${m2(RATE)} NGN</b></div><div class="kv"><span>Reason</span><b>${esc(st.purpose)}</b></div><div class="kv tot"><span>Total to pay</span><b>${gbp(a+FEE)}</b></div></div>
+ <button class="opt" data-act="paySheet" style="margin-bottom:12px"><span class="ico">${ic(pm[0])}</span><span class="g"><small>Pay with</small><b>${pm[1]}</b> <small style="display:inline">· ${pm[2]}</small></span><span class="linkb">Change</span></button>
+ ${st.newRecip?`<div class="card" style="border:1.5px solid ${st.scam==='no'?'#bfe8d3':'#ffd9a0'}"><div class="row" style="align-items:flex-start;gap:10px">${ic(st.scam==='no'?'sc':'shield','width="20" height="20" style="color:'+(st.scam==='no'?'#12a160':'#d98a00')+';flex:none"')}<div class="g"><b>Quick safety check</b><p style="margin:4px 0 10px;font-size:14px" class="mu">Has anyone asked you to send this money urgently, or told you what to say to us?</p><div class="row" style="gap:8px"><button class="pill ${st.scam==='no'?'on':''}" data-act="scam" data-arg="no" style="flex:1">No, it's my choice</button><button class="pill" data-act="scam" data-arg="yes" style="flex:1">Yes</button></div></div></div></div>`:''}
+ <div class="row" style="justify-content:center;gap:10px;margin:6px 0 2px">${ring()}<div><b id="cd">15:00</b><br><small class="mu">Rate locked for you</small></div></div></div>
+ <div class="ft">${slide(need?'Answer the safety check above':'Slide to pay '+gbp(a+FEE),need)}</div>`}},
+{id:'pay-bank',g:'Send money',t:'Pay by bank',
+ note:'If paying by bank, the customer picks their UK bank and approves in their own banking app (Open Banking), then lands on tracking.',
+ why:['Last-used bank first, so most people tap once.','A clear hand-off screen ("Opening Monzo") explains the app switch, which otherwise feels like something broke.','Says plainly that we never see their bank login.'],
+ tryit:'Tap any bank.',
+ rules:['Cancelling in the bank app returns to Review with the rate lock still running.','EU customers see EU banks.'],refs:'C8-01, C8-04',alt:[],
+ h:()=>`${sb}${ab('Choose your bank')}<div class="bd"><div class="card row"><div class="g"><small class="mu">You'll pay Nexus Exchange</small><br><b style="font-size:22px">${gbp(gb()+FEE)}</b></div><span class="chip c-pr">${ic('lock')} Rate locked</span></div>
+ <div class="card" style="padding:2px 16px">${UKB.map(([n,c,t])=>`<button class="li" data-act="bankPay" data-arg="${n}">${bl(n,38)}<span class="g"><b>${n}</b>${t?`<small>${t}</small>`:''}</span>${ic('chev','width="18" height="18" style="color:#a3afbf"')}</button>`).join('')}</div>
+ <p class="mu row" style="font-size:13px;justify-content:center;gap:6px">${ic('sc','width="15" height="15"')} We never see your bank login. Secured by TrueLayer.</p></div>`},
+{id:'faceid',g:'Send money',t:'Confirm with Face ID',
+ note:'Paying from the wallet is approved with Face ID or fingerprint (strong customer authentication). PIN is the fallback.',
+ why:['Starts scanning by itself; the customer just looks at the phone.','Shows exactly what is being approved: the amount and the person.'],
+ tryit:'Watch it confirm; you land on tracking.',
+ rules:['6-digit app PIN after a failed biometric check.','Unusual payments may also ask for a text code.'],refs:'C7-08, 13 §3 (SCA)',alt:[],
+ h:()=>`${sb}${ab('Confirm payment')}<div class="bd" style="text-align:center;padding-top:40px"><div class="fid" id="fid">${ic('face','stroke-width="1.4"')}<span class="ln"></span></div><div class="lt" style="font-size:24px" id="fidt">Confirm with Face ID</div><p class="mu" style="font-size:16px">Pay <b style="color:#0f1b2d">${gbp(gb()+FEE)}</b> from your GBP wallet<br>to Ngozi Adeyemi via Nexus Exchange</p></div>
+ <div class="ft"><button class="btn ghost" data-toast="The 6-digit PIN pad opens here.">Use PIN instead</button></div>`},
+{id:'track',g:'Send money',t:'Track transfer',
+ note:'Opens straight after paying. Steps tick off live, in plain words, with an expected time. Here it plays through to "Delivered" in about 10 seconds.',
+ why:['Answers "where is my money?" without calling support, the biggest cause of support tickets in remittance.','An expected time ("by 14:08") reassures more than a spinner.','The moment it is delivered, the screen celebrates and offers the receipt and a way to tell the recipient.'],
+ tryit:'Pay through Review, or just wait on this screen.',
+ rules:['Customer labels map to transfer states: Payment received, Checking, Processing, Sending to bank, Delivered.','A compliance hold shows only "Under review", never the reason.','After 24 hours a "taking longer than usual" message is sent.'],refs:'C11-02, C14-01, 07 §1',alt:[['Delivered','delivered'],['Failed at the bank','payout-failed']],
+ jinit:()=>{st.ts=1},
+ h:()=>`${sb}${ab('Transfer',`<button class="ib" aria-label="Help with this transfer" data-toast="Opens support with this transfer attached.">${ic('help')}</button>`)}<div class="bd"><div id="trk">${trk()}</div>
+ <div class="row" style="gap:8px"><button class="btn sec" style="height:48px;font-size:15px" data-toast="Shares a tracking link Ngozi can open.">${ic('share')} Tell Ngozi</button><button class="btn sec" style="height:48px;font-size:15px;margin:0" data-go="delivered">${ic('doc')} Receipt</button></div></div>${tb('activity')}`},
+{id:'delivered',g:'Send money',t:'Delivered and receipt',
+ note:'The finished transfer and its receipt. The PDF receipt is also emailed.',
+ why:['A clear finish moment: people screenshot this screen to show the recipient.','"Send again" pre-fills everything with a fresh rate, the fastest repeat send.'],
+ tryit:'Tap "Send again" for a two-tap repeat.',
+ rules:['Bank reference shown once delivered, so the recipient can find it.','Receipt carries the required disclosures.'],refs:'C11-03, C7-10, BR-TX-02',alt:[],
+ h:()=>{const a=gb();return `${sb}${ab('Receipt',`<button class="ib" aria-label="Share" data-toast="Share sheet opens here.">${ic('share')}</button>`)}<div class="bd" style="position:relative"><div style="text-align:center;margin:10px 0 18px"><div class="tick">${ic('chk')}</div><div class="lt" style="font-size:26px">${ngn(a*RATE)} delivered</div><small class="mu">In Ngozi's Access Bank account at 14:06</small><div style="margin-top:10px">${WM()}</div></div>
+ <div class="card" style="padding:4px 16px"><div class="kv"><span>You sent</span><b>${gbp(a)}</b></div><div class="kv"><span>Fee</span><b>${gbp(FEE)}</b></div><div class="kv"><span>Rate</span><b>1 GBP = ${m2(RATE)} NGN</b></div><div class="kv"><span>Paid with</span><b>Monzo</b></div><div class="kv"><span>Reference</span><b>NX-48213</b></div><div class="kv"><span>Bank reference</span><b>000013251126140612</b></div><div class="kv tot"><span>Total paid</span><b>${gbp(a+FEE)}</b></div></div></div>
+ <div class="ft"><button class="btn" data-act="sendAgain">${ic('ref')} Send again</button><button class="btn ghost" data-toast="PDF receipt downloads here. It was also emailed to you.">${ic('dl')} Download receipt</button></div>`}},
+{id:'activity',g:'Send money',t:'Activity',
+ note:'Every transfer, newest first, with filters for what is moving, what needs you, and what is done.',
+ why:['A "Needs you" filter with a count, so problems are never buried.','Status chips use the customer\'s words, colour-coded the same way across the app.','Search by name, amount or reference.'],
+ tryit:'Switch filters, or search "tobi".',
+ rules:['Endless scrolling; export to CSV comes later.','Tapping opens tracking, the receipt or the action screen, depending on status.'],refs:'C11-01',alt:[],
+ h:()=>{const L=[['Today',[['ngozi','14:02 · NX-48213','£300.00','c-pr','Sending','track','p'],['chinedu','09:15 · NX-48190','£150.00','c-bad','Needs you','payout-failed','a']]],['This week',[['amaka','24 Nov · NX-47902','£500.00','c-wn','Under review','!rev','p'],['kunle','21 Nov · NX-47551','£80.00','c-ok','Delivered','delivered','d']]],['Earlier',[['ngozi','2 Nov · NX-45210','£250.00','c-ok','Delivered','delivered','d'],['tobi','28 Oct · NX-44876','£120.00','c-mu','Refunded','!ref','d'],['tobi','27 Oct · NX-44870','£120.00','c-mu','Expired','!exp','d']]]];
+ const f=st.tab,q=st.aq.toLowerCase();let any=0;
+ const tmsg={'!rev':'Under review: a routine check. Most finish within a day.','!ref':'Refunded to Barclays on 29 Oct.','!exp':'Expired: no payment arrived within 24 hours. Nothing was taken.'};
+ const body=L.map(([h,r])=>{const v=r.filter(x=>(f==='all'||x[6]===f)&&(!q||(R[x[0]].n+x[1]+x[2]).toLowerCase().includes(q)));any+=v.length;return v.length?`<div class="sh-h" style="font-size:13px;color:#66768c;margin-top:14px">${h}</div><div class="card" style="padding:2px 16px">${v.map(([k,d,m,c,s,g])=>`<button class="li" ${g[0]==='!'?`data-toast="${tmsg[g]}"`:g==='track'?'data-act="trackNow"':`data-go="${g}"`}>${av(k)}<span class="g"><b>${R[k].n}</b><small>${d}</small></span><span class="amt">−${m}<br><span class="chip ${c}">${s}</span></span></button>`).join('')}</div>`:''}).join('');
+ return `${sb}<div class="ab" style="padding-left:18px"><h5 style="text-align:left;font-size:30px;font-weight:800;letter-spacing:-.02em">Activity</h5></div><div class="bd">
+ <div class="inp" style="margin-bottom:10px;height:46px"><span class="mu" style="display:grid">${ic('srch','width="18" height="18"')}</span><input id="aq" value="${esc(st.aq)}" placeholder="Search name, amount or reference" style="border:0;outline:0;font-size:16px;width:100%;background:none;color:inherit;user-select:text;-webkit-user-select:text" aria-label="Search activity"></div>
+ <div class="pills" style="flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none">${[['all','All'],['a','Needs you · 1'],['p','In progress'],['d','Done']].map(([k,l])=>`<button class="pill ${f===k?'on':''}" data-act="tab" data-arg="${k}" style="flex:none">${l}</button>`).join('')}</div>
+ <div id="al">${any?body:'<div style="text-align:center;padding:40px 10px" class="mu">Nothing matches. Try another name or filter.</div>'}</div></div>${tb('activity')}`}},
+{id:'name-mismatch',g:'When things go wrong',t:'Account name does not match',
+ note:'The bank says the account belongs to someone else. The customer cannot save until it is fixed, because money sent to the wrong account is often gone for good.',
+ why:['Both names side by side in plain words, so the customer understands why they are blocked.','The field turns red and the message says exactly what to do next.','Save stays disabled; editing the number re-runs the check by itself.'],
+ tryit:'Change the account number to one that does not start with 2.',
+ rules:['Name match under 60% blocks (BR-RC-03).','Close matches (initials, swapped names) pass or ask the customer to confirm.'],refs:'BR-RC-03, C6-02 AC2, C7-05',alt:[['Correct account','new-recipient']],
+ init:()=>{st.rname='Ngozi Adeyemi';st.bank='Access Bank';st.acct='2034567810';st.check='bad'},
+ h:()=>S.find(s=>s.id==='new-recipient').h()},
+{id:'rate-expired',g:'When things go wrong',t:'Rate lock ran out',
+ note:'The customer stayed on Review for more than 15 minutes without paying. Rates move, so old and new figures are shown side by side, with one tap to accept.',
+ why:['Before and after at a glance, with the difference in naira, so it never feels like a trick.','"Nothing has been taken from your account" removes the worry.','One tap locks the new rate for another 15 minutes.'],
+ tryit:'Tap "Use new rate".',
+ rules:['If money arrives after the lock and the rate moved more than 0.25%, a similar screen offers "Accept new rate" or "Refund" for 48 hours.'],refs:'C7-09, C11-04, BR-QT-06, BR-TR-12',alt:[['Back to Review','review']],
+ h:()=>{const a=gb(),nr=1934.80,d=a*(RATE-nr);return `${sb}${ab('New rate')}<div class="bd"><div style="text-align:center;margin:8px 0 16px"><div class="ico" style="width:64px;height:64px;border-radius:20px;margin:0 auto 10px;background:#fff3dc;color:#d98a00">${ic('clock','width="30" height="30"')}</div><div class="lt" style="font-size:24px">Your 15 minutes are up</div><p class="mu" style="margin:0">Rates change through the day, so here's the latest.</p></div>
+ <div class="card"><div class="row"><div class="g"><small class="mu">Before</small><br><b style="text-decoration:line-through;color:#8a97a8">${ngn(a*RATE)}</b></div>${ic('arr','width="20" height="20" style="color:#a3afbf;flex:none"')}<div class="g" style="text-align:right"><small class="mu">Ngozi gets now</small><br><b style="font-size:18px">${ngn(a*nr)}</b></div></div><p class="mu" style="font-size:13px;margin:10px 0 0;text-align:center">${ngn(d)} less · 1 GBP = ${m2(nr)} NGN</p></div>
+ <div class="alert a-ok">${ic('sc')}<div>Nothing has been taken from your account.</div></div></div>
+ <div class="ft"><button class="btn" data-act="relock">${ic('lock')} Use new rate and continue</button><button class="btn ghost" data-go="home" data-root>Cancel transfer</button></div>`}},
+{id:'payout-failed',g:'When things go wrong',t:'Transfer failed at the bank',
+ note:'The Nigerian bank rejected the payment (here, a closed account). The customer is told plainly that the money is safe, then chooses: fix the details, or get a full refund.',
+ why:['Leads with reassurance ("Your money is safe") before explaining the problem.','Two clear choices, each saying what happens next and how long it takes.','Choosing a refund updates the timeline in place, so the customer sees it happening.'],
+ tryit:'Tap "Get a full refund" and confirm. Pull the sheet down to close it without choosing.',
+ rules:['Fixing details re-checks the name, re-screens and resends at the same rate.','Refund goes back to the original payment method.','Support sees the same case in the tenant console.'],refs:'C11-04, state PAYOUT_FAILED, BR-RF-02',alt:[['Activity','activity']],
+ h:()=>`${sb}${ab('Transfer')}<div class="bd">
+ <div class="card" style="text-align:center"><span class="chip ${st.refund?'c-wn':'c-bad'}">${st.refund?ic('ref')+' Refund on its way':ic('alert')+' Needs you'}</span><div class="big" style="font-size:30px;margin:8px 0 0">£150.00</div><small class="mu">to Chinedu Okafor · GTBank ••••7781</small></div>
+ ${st.refund?`<div class="alert a-ok pop">${ic('sc')}<div><b>£152.40 is on its way back</b><br>To Barclays ••••8830 by Friday 28 November. We've emailed you.</div></div>`:`<div class="alert a-in">${ic('sc')}<div><b>Your money is safe with us.</b> GTBank couldn't pay this account. It may be closed.</div></div>`}
+ <div class="card"><div class="tl"><div class="d"><i>${ic('chk')}</i><b>Payment received</b><small>Today 09:16</small></div><div class="d"><i>${ic('chk')}</i><b>Changed to naira</b><small>09:17 · ₦290,568.00</small></div><div class="x"><i>${ic('x')}</i><b>GTBank rejected it</b><small>09:21 · account closed</small></div>${st.refund?`<div class="r"><i>${ic('ref')}</i><b>Refund started</b><small>Just now · arrives by 28 Nov</small></div>`:''}</div></div>
+ ${st.refund?'':`<p class="lab">What would you like to do?</p><button class="opt" data-go="new-recipient"><span class="ico">${ic('user')}</span><span class="g"><b>Fix the account details</b><small>We'll resend at the same rate</small></span>${ic('chev','width="18" height="18"')}</button>
+ <button class="opt" data-act="refundSheet"><span class="ico" style="background:#fff1f1;color:#e5484d">${ic('ref')}</span><span class="g"><b>Get a full refund</b><small>£152.40 back in 1 to 3 working days</small></span>${ic('chev','width="18" height="18"')}</button>`}</div>${tb('activity')}`}
+];
+/* ---------- batch 4: wallet, cards, notifications, help, support chat ---------- */
+Object.assign(P,{gear:'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',chat:'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',up2:'M12 19V5M5 12l7-7 7 7',stmt:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h6'});
+const WB=()=>4820.55+st.topped-st.wspent;
+const tot=()=>gb()+FEE;
+const brand=n=>{const d=n.replace(/\D/g,'');return d[0]==='4'?'Visa':/^5[1-5]/.test(d)?'Mastercard':d?'Card':''};
+const fmtCard=v=>v.replace(/\D/g,'').slice(0,16).replace(/(\d{4})(?=\d)/g,'$1 ');
+const isCredit=n=>n.replace(/\D/g,'').startsWith('400005');
+S.push(
+{id:'wallet',g:'Wallet and cards',t:'Wallet',
+ note:'The customer\'s money held with Nexus Exchange, by currency, with what happened to it. Reached from the Wallet tab.',
+ why:['One balance card per currency, swipeable, with the four things people do with a wallet right under it.','A plain "how your money is protected" line, because people ask whether a wallet is a bank account.','Saved cards live here, so they can be removed in one place.','Wallet activity shows top-ups, payments and refunds, separate from transfers.'],
+ tryit:'Swipe to the EUR card, then tap Add money.',
+ rules:['Only shown when the tenant has wallets switched on (feature flag).','Wallet money is safeguarded, not FSCS protected; the app must say so.','Maximum wallet balance £10,000 at Tier 1.'],refs:'New in this batch · C9-01, C9-02 (wallet) · EMR 2011 safeguarding',alt:[['Add money','topup']],
+ h:()=>{const c=st.wcur;return `${sb}<div class="ab" style="padding-left:18px"><h5 style="text-align:left;font-size:30px;font-weight:800;letter-spacing:-.02em">Wallet</h5><button class="ib" data-toast="Statement for November emailed as a PDF." aria-label="Download statement">${ic('stmt')}</button></div><div class="bd">
+ <div class="wcar" id="wcar">${[['GBP','gb','GB','British pound',gbp(WB())],['EUR','eu','EU','Euro','€1,250.00']].map(([k,f,t,n,v])=>`<button class="wcard ${c===k?'on':''}" data-act="wcur" data-arg="${k}"><div class="row"><span class="fl f-${f==='gb'?'gb':'ng'}" style="${f==='eu'?'background:#1f3fae;color:#ffd84d':''}">${t}</span><small class="g">${n}</small>${k==='GBP'?'<span class="chip" style="background:rgba(255,255,255,.2);color:#fff">Main</span>':''}</div><div class="big" style="font-size:32px;margin-top:14px">${v}</div><small style="opacity:.85">Available to send now</small></button>`).join('')}</div>
+ <div class="pg">${['GBP','EUR'].map(k=>`<i class="${c===k?'on':''}"></i>`).join('')}</div>
+ <div class="qa qa2">${[['plus','Add money','data-go="topup"'],['send','Send','data-go="recipients"'],['conv','Convert','data-toast="Convert between GBP and EUR at the mid-market rate plus 0.3%."'],['dl','Statement','data-toast="Statement for November emailed as a PDF."']].map(([i,l,a])=>`<button ${a}><span>${ic(i)}</span>${l}</button>`).join('')}</div>
+ <div class="alert a-in" style="margin-top:14px">${ic('shield')}<div><b>How your money is protected</b><br>We keep it in a separate safeguarded account at Barclays, away from our own money. It isn't a bank account and isn't covered by the FSCS. <button class="linkb" data-go="help">Learn more</button></div></div>
+ <div class="sh-h">Cards<button data-act="cardNew">Add card</button></div>
+ <div class="card" style="padding:2px 16px">${st.cards.map((k,i)=>`<div class="li"><span class="cmini">${k[0]==='Visa'?'VISA':'MC'}</span><span class="g"><b>${k[0]} debit ••••${k[1]}</b><small>Expires ${k[2]}${i===0?' · used last':''}</small></span><button class="linkb" style="color:#e5484d" data-act="cardDel" data-arg="${i}">Remove</button></div>`).join('')||'<p class="mu" style="margin:12px 0">No saved cards.</p>'}</div>
+ <div class="sh-h">Wallet activity</div>
+ <div class="card" style="padding:2px 16px">${[...(st.topped?[['plus','#e3f6ec','#0c7a48','Added money','Just now · '+(st.tmeth==='card'?'Visa ••••2291':'Monzo'),'+'+gbp(st.topped)]]:[]),...(st.wspent?[['send','#e6efff','#1f55d0','Paid Ngozi Adeyemi','Just now · NX-48214','−'+gbp(st.wspent)]]:[]),['ref','#e3f6ec','#0c7a48','Refund from Tobi\'s transfer','29 Oct · NX-44876','+£122.40'],['plus','#e3f6ec','#0c7a48','Added money','12 Oct · Monzo','+£1,000.00'],['conv','#fff3dc','#9a6200','Converted to EUR','2 Oct · rate 1.1404','−£1,096.11']].map(([i,b,f,t,d,a])=>`<div class="li"><span class="ico" style="width:38px;height:38px;background:${b};color:${f}">${ic(i)}</span><span class="g"><b>${t}</b><small>${d}</small></span><span class="amt" style="${a[0]==='+'?'color:#0c7a48':''}">${a}</span></div>`).join('')}</div></div>${tb('wallet')}`}},
+{id:'topup',g:'Wallet and cards',t:'Add money',
+ note:'Top up the wallet by bank or debit card. Both are free, and the screen says so.',
+ why:['Quick amounts cover most top-ups in one tap.','Pay by bank is first and marked free and instant; the debit card is free too, with no surcharge.','The new balance is shown before paying, so there are no surprises.','The wallet limit is checked as you type.'],
+ tryit:'Tap £200, choose Debit card and continue to the card screen. Or keep Pay by bank and add the money.',
+ rules:['No fee for top-ups by bank or debit card. Consumer card surcharges are banned in the UK and EU.','Credit cards are not accepted.','Wallet balance cannot go above £10,000 at Tier 1.','The top-up name must match the customer\'s name (first-party funding).'],refs:'New in this batch · C9-03 · C8-01, C8-02 · Consumer Rights (Payment Surcharges) Regulations 2012',alt:[['Pay by card','card']],
+ h:()=>{const a=parseFloat(st.tamt)||0,over=WB()+a>10000;return `${sb}${ab('Add money')}<div class="bd"><div class="lt" style="font-size:26px">How much?</div><p class="mu" style="margin:0 0 12px">To your GBP wallet · balance ${gbp(WB())}</p>
+ <div class="inp tbig ${over?'err':''}"><span style="font-size:30px;font-weight:800">£</span><input id="tamt" inputmode="decimal" value="${esc(st.tamt)}" aria-label="Amount to add" style="border:0;outline:0;font-size:30px;font-weight:800;width:100%;background:none;color:inherit;user-select:text;-webkit-user-select:text"></div>
+ <div class="pills" style="margin:10px 0 4px">${[50,100,200,500].map(v=>`<button class="pill ${+st.tamt===v?'on':''}" data-act="tq" data-arg="${v}">£${v}</button>`).join('')}</div>
+ <p id="tnew" class="mu" style="font-size:13px;margin:6px 2px 14px;${over?'color:#e5484d':''}">${over?'That would take you over the £10,000 wallet limit.':'New balance '+gbp(WB()+a)}</p>
+ <p class="lab">Pay with</p>${[['bank','bank','Pay by bank','Instant · free · from Monzo'],['card','card','Debit card','Visa ••••2291 · free, no card fee']].map(([k,i,t,s])=>`<button class="opt ${st.tmeth===k?'on':''}" data-act="tmeth" data-arg="${k}"><span class="ico">${ic(i)}</span><span class="g"><b>${t}</b><small>${s}</small></span><span class="rd"></span></button>`).join('')}
+ <div class="card" style="padding:4px 16px"><div class="kv"><span>You add</span><b id="ta1">${gbp(a)}</b></div><div class="kv"><span>Fee</span><b style="color:#0c7a48">Free</b></div><div class="kv tot"><span>You pay</span><b id="ta2">${gbp(a)}</b></div></div></div>
+ <div class="ft"><button class="btn" id="tgo" data-act="topGo" ${!a||over?'disabled':''}>${st.tmeth==='card'?'Continue to card':'Add '+gbp(a)}</button></div>`}},
+{id:'wallet-pay',g:'Wallet and cards',t:'Pay from wallet',
+ note:'Shown after "Slide to pay" when the customer chose the wallet. It shows the balance before and after, and handles the case where the wallet is short.',
+ why:['Before and after balances make it obvious where the money comes from.','If the wallet is short, the app offers to top up just the difference instead of failing.','Face ID approves it, the same as any other payment.'],
+ tryit:'Tap "Pay with Face ID". Or switch on "Show a short wallet" to see the top-up offer.',
+ rules:['Strong customer authentication (Face ID or PIN) on every wallet payment.','Money is reserved in the wallet the moment the customer approves.','A shortfall top-up uses Pay by bank or debit card, never credit.'],refs:'New in this batch · C7-08, C9-04',alt:[['Review','review']],
+ h:()=>{const t=tot(),bal=st.wshort?180.55:WB(),short=bal<t,after=bal-t;return `${sb}${ab('Pay from wallet')}<div class="bd">
+ <div class="hero" style="text-align:center;padding:18px"><small style="opacity:.9">Ngozi gets</small><div class="big" style="font-size:32px">${ngn(gb()*RATE)}</div><small style="opacity:.9">You pay ${gbp(t)} including the ${gbp(FEE)} fee</small></div>
+ <div class="card" style="padding:4px 16px"><div class="kv"><span>GBP wallet now</span><b>${gbp(bal)}</b></div><div class="kv"><span>This transfer</span><b>−${gbp(t)}</b></div><div class="kv tot"><span>${short?'Short by':'Left after'}</span><b style="${short?'color:#e5484d':''}">${gbp(Math.abs(after))}</b></div></div>
+ ${short?`<div class="alert a-wn">${ic('info')}<div><b>Your wallet is ${gbp(-after)} short.</b> Top up just the difference and we'll pay straight after.</div></div><button class="opt on"><span class="ico">${ic('bank')}</span><span class="g"><b>Top up ${gbp(-after)} by bank</b><small>Monzo · instant · free</small></span><span class="rd"></span></button><button class="opt" data-act="payCardInstead"><span class="ico">${ic('card')}</span><span class="g"><b>Pay all ${gbp(t)} by debit card</b><small>Visa ••••2291 · no card fee</small></span>${ic('chev','width="18" height="18"')}</button>`:''}
+ <div class="row" style="margin-top:6px;font-size:14px"><span class="g mu">Show a short wallet (demo)</span><button class="tg ${st.wshort?'on':''}" data-act="wshort" aria-label="Show a short wallet"></button></div></div>
+ <div class="ft"><button class="btn" data-act="wpay">${ic('face')} ${short?'Top up and pay':'Pay '+gbp(t)+' with Face ID'}</button></div>`}},
+{id:'card',g:'Wallet and cards',t:'Pay by debit card',
+ note:'Card payment for a transfer or a top-up. A saved card needs only the 3-digit code; a new card is checked as you type. There is never a card fee.',
+ why:['"No card fee" is shown next to the total, because surprise surcharges are the main worry with card payments.','The card number is formatted and the brand shown as you type; a credit card is caught before paying, not after.','The bank\'s own approval (3-D Secure) opens in a sheet so the customer doesn\'t lose their place.','Saving the card is optional and off by default.'],
+ tryit:'Pay with the saved Visa: type any 3 digits and Pay. Or choose "New card" and type 4000 05 to see the credit card message.',
+ rules:['No surcharge for consumer cards (UK and EU law); the fee is the same as Pay by bank.','Debit cards only; credit cards blocked by card type check.','3-D Secure on every card payment (strong customer authentication).','Card details go straight to the card processor; Nexus never stores the full number (PCI DSS).'],refs:'New in this batch · C8-02 · Payment Surcharges Regulations 2012 · PSD2 SCA',alt:[['Card declined','card-declined']],init:()=>{st.ccvc=''},
+ h:()=>{const a=st.cardFor==='topup'?(parseFloat(st.tamt)||0):tot();const nc=st.cnew;const cr=isCredit(st.cnum);const ok=nc?(st.cnum.replace(/\D/g,'').length===16&&!cr&&/^\d\d\/\d\d$/.test(st.cexp)&&st.ccvc.length===3):st.ccvc.length===3;
+ return `${sb}${ab(st.cardFor==='topup'?'Add money by card':'Pay by card')}<div class="bd">
+ <div class="card row" style="padding:14px 16px"><div class="g"><small class="mu">${st.cardFor==='topup'?'Adding to your wallet':'Transfer to Ngozi Adeyemi'}</small><br><b style="font-size:24px">${gbp(a)}</b></div><span class="chip c-ok">${ic('chk')} No card fee</span></div>
+ <div class="seg" style="width:100%;margin-bottom:12px">${[['0','Saved card'],['1','New card']].map(([k,l])=>`<button class="${(+nc)===+k?'on':''}" data-act="cnew" data-arg="${k}" style="flex:1">${l}</button>`).join('')}</div>
+ ${nc?`<label class="lab" for="cnum">Card number</label><div class="inp ${cr?'err':''}" style="margin-bottom:10px"><input id="cnum" inputmode="numeric" autocomplete="cc-number" value="${esc(st.cnum)}" placeholder="1234 5678 9012 3456" style="border:0;outline:0;font-size:17px;width:100%;background:none;color:inherit;user-select:text;-webkit-user-select:text"><span id="cbr" class="mu" style="font-weight:700;font-size:13px">${brand(st.cnum)}</span></div>
+ <div id="cerr">${cr?`<div class="alert a-bad" style="margin-top:-2px">${ic('alert')}<div>This is a credit card. We only take debit cards, because your card company may charge you a cash withdrawal fee.</div></div>`:''}</div>
+ <div class="row" style="gap:10px"><div class="g"><label class="lab" for="cexp">Expiry</label><input class="inp" id="cexp" inputmode="numeric" placeholder="MM/YY" value="${esc(st.cexp)}" autocomplete="cc-exp" style="user-select:text;-webkit-user-select:text"></div><div class="g"><label class="lab" for="ccvc">Security code</label><input class="inp" id="ccvc" inputmode="numeric" placeholder="3 digits" value="${esc(st.ccvc)}" autocomplete="cc-csc" style="user-select:text;-webkit-user-select:text"></div></div>
+ <div class="row" style="margin:14px 2px;font-size:14px"><span class="g">Save this card for next time</span><button class="tg ${st.csave?'on':''}" data-act="csave" aria-label="Save card"></button></div>`
+ :`<div class="opt on"><span class="cmini">VISA</span><span class="g"><b>Visa debit ••••2291</b><small>Tunde Adebayo · expires 08/28</small></span><span class="rd"></span></div><label class="lab" for="ccvc">Security code on the back</label><input class="inp" id="ccvc" inputmode="numeric" placeholder="3 digits" value="${esc(st.ccvc)}" style="max-width:150px;user-select:text;-webkit-user-select:text" autocomplete="cc-csc">`}
+ <p class="mu row" style="font-size:13px;gap:6px;margin-top:14px">${ic('lock','width="15" height="15"')} Your bank may ask you to approve this. Card details go straight to our card processor.</p></div>
+ <div class="ft"><button class="btn" id="cpay" data-act="cpay" ${ok?'':'disabled'}>${ic('lock')} Pay ${gbp(a)}</button><button class="btn ghost" data-act="toBank">Pay by bank instead</button></div>`}},
+{id:'card-declined',g:'Wallet and cards',t:'Card declined',
+ note:'The customer\'s bank declined the card. The screen says nothing was taken, gives the likely reasons in plain words, and offers Pay by bank as the easiest way through.',
+ why:['Starts with "nothing was taken", which is the first worry.','We can\'t know the bank\'s real reason, so likely reasons are listed without blaming the customer.','Pay by bank is offered first because it avoids card limits altogether.','The rate lock keeps running, so they don\'t lose the quoted rate.'],
+ tryit:'Tap "Pay by bank instead".',
+ rules:['Three declines in 24 hours on the same card blocks it for a day (fraud rule).','The decline code is logged for support but not shown to the customer.'],refs:'New in this batch · C8-05',alt:[['Pay by card','card']],
+ h:()=>`${sb}${ab('Payment')}<div class="bd"><div style="text-align:center;margin:10px 0 16px"><div class="ico" style="width:64px;height:64px;border-radius:20px;margin:0 auto 10px;background:#fdecec;color:#e5484d">${ic('card','width="30" height="30"')}</div><div class="lt" style="font-size:24px">Your bank declined the card</div><p class="mu" style="margin:0">Visa debit ••••2291</p></div>
+ <div class="alert a-ok">${ic('sc')}<div>Nothing has been taken. Your rate is still locked.</div></div>
+ <div class="card"><b>Common reasons</b><ul style="margin:8px 0 0;padding-left:18px;color:#475569;font-size:14px;line-height:1.6"><li>Your card's daily spending limit</li><li>Not enough money in the account</li><li>Your bank wanted to check it's you</li></ul></div>
+ <button class="opt" data-act="toBank"><span class="ico">${ic('bank')}</span><span class="g"><b>Pay by bank instead</b><small>No card limits · instant · free</small></span>${ic('chev','width="18" height="18"')}</button>
+ <button class="opt" data-act="cardRetry"><span class="ico">${ic('card')}</span><span class="g"><b>Try another card</b><small>Debit cards only</small></span>${ic('chev','width="18" height="18"')}</button></div>
+ <div class="ft"><button class="btn ghost" data-go="chat">${ic('chat')} Ask us in chat</button></div>`},
+{id:'notifications',g:'Help and updates',t:'Notifications',
+ note:'Everything the app has told the customer, in one place, opened from the bell on Home. Tapping an item takes them to the screen it is about.',
+ why:['Anything needing action is red and stays at the top until it is dealt with.','Filters for transfers, account and rates, because security messages should not get lost among rate alerts.','Settings show which messages can be turned off; security and transfer problems cannot.'],
+ tryit:'Tap the failed transfer, come back, then open settings with the gear and switch off rate alerts.',
+ rules:['Security and transfer problem messages are always on (push and email).','Marketing only with consent, off by default.','Kept for 12 months in the app.'],refs:'New in this batch · C13-01, C13-02',alt:[['Home','home']],
+ h:()=>{const f=st.nf;const L=st.notes.map((n,i)=>[n,i]).filter(([n])=>f==='all'||n[0]===f);const un=st.notes.filter(n=>!n[8]).length;
+ return `${sb}<div class="ab"><button class="ib" data-back aria-label="Back">${ic('back')}</button><h5>Notifications</h5><button class="ib" data-act="nset" aria-label="Notification settings">${ic('gear')}</button></div><div class="bd">
+ <div class="row" style="margin-bottom:10px"><div class="pills g" style="flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none">${[['all','All'],['tx','Transfers'],['acc','Account'],['rate','Rates']].map(([k,l])=>`<button class="pill ${f===k?'on':''}" data-act="nf" data-arg="${k}" style="flex:none">${l}</button>`).join('')}</div></div>
+ ${un?`<div class="row" style="margin:0 2px 8px"><small class="g mu">${un} unread</small><button class="linkb" style="font-size:14px" data-act="nread">Mark all as read</button></div>`:''}
+ <div class="card" style="padding:2px 14px">${L.map(([n,i])=>`<button class="li nrow" data-act="nopen" data-arg="${i}"><span class="ico" style="width:40px;height:40px;background:${n[2]};color:${n[3]}">${ic(n[1])}</span><span class="g"><b style="${n[8]?'font-weight:600':''}">${n[4]}</b><small>${n[5]}</small><small style="font-size:12px;margin-top:2px">${n[6]}</small></span>${n[8]?'':'<i class="udot" aria-label="Unread"></i>'}</button>`).join('')||'<p class="mu" style="text-align:center;padding:20px 0">Nothing here.</p>'}</div></div>`}},
+{id:'help',g:'Help and updates',t:'Help centre',
+ note:'Answers to common questions, searchable, with a way to a person at the bottom. Articles come from the tenant console help centre.',
+ why:['If something needs the customer, it is shown at the top before any article.','Search filters as you type and shows what matched.','Every answer asks "Was this helpful?", which feeds the tenant\'s help centre stats.','Chat is always one tap away, never hidden behind the articles.'],
+ tryit:'Search "card", open the answer and tap 👍. Then tap "Chat with us".',
+ rules:['Regulated articles (complaints, protection of funds) are written by Nexus and cannot be changed by tenants.','Help is available before login, from the Welcome screen.'],refs:'New in this batch · C14-01 · T14 in the tenant console',alt:[['Support chat','chat']],
+ h:()=>{const q=st.hq.toLowerCase();const items=FAQ.map((f,i)=>[f,i]).filter(([f])=>!q||(f[1]+f[2]).toLowerCase().includes(q));const cats=[...new Set(items.map(([f])=>f[0]))];
+ return `${sb}${ab('Help')}<div class="bd"><div class="lt" style="font-size:26px">How can we help?</div>
+ <div class="inp" style="margin:10px 0 12px;height:48px"><span class="mu" style="display:grid">${ic('srch','width="18" height="18"')}</span><input id="hq" value="${esc(st.hq)}" placeholder="Search, for example card fee" aria-label="Search help" style="border:0;outline:0;font-size:16px;width:100%;background:none;color:inherit;user-select:text;-webkit-user-select:text"></div>
+ ${!q?`<button class="alert a-bad" data-go="payout-failed">${ic('alert')}<div class="g"><b>About your £150 to Chinedu</b><br>Fix the details or get a refund</div>${ic('chev','width="18" height="18" style="align-self:center;flex:none"')}</button>`:''}
+ <div id="faq">${cats.map(c=>`<div class="sh-h" style="font-size:13px;color:#66768c;margin-top:12px">${c}</div><div class="card" style="padding:2px 16px">${items.filter(([f])=>f[0]===c).map(([f,i])=>`<div class="faq ${st.hopen===i?'on':''}"><button class="li" data-act="hopen" data-arg="${i}" aria-expanded="${st.hopen===i}"><span class="g"><b>${f[1]}</b></span>${ic('down','width="18" height="18" style="color:#a3afbf;flex:none"')}</button>${st.hopen===i?`<div class="fa"><p>${f[2]}</p><div class="row" style="gap:8px"><small class="g mu">Was this helpful?</small><button class="pill ${st.hv[i]==='y'?'on':''}" data-act="hvote" data-arg="${i}|y" style="height:34px">👍</button><button class="pill ${st.hv[i]==='n'?'on':''}" data-act="hvote" data-arg="${i}|n" style="height:34px">👎</button></div></div>`:''}</div>`).join('')}</div>`).join('')||`<div class="card" style="text-align:center;padding:22px"><b>No answer for "${esc(st.hq)}"</b><p class="mu" style="margin:4px 0 12px">Ask us in chat. We've noted the search so we can write an answer.</p><button class="btn sec" data-go="chat">${ic('chat')} Chat with us</button></div>`}</div>
+ <div class="card row" style="margin-top:14px;gap:12px"><span class="ico">${ic('chat')}</span><div class="g"><b>Still need help?</b><br><small class="mu">Chat with us, 8am to 10pm. Usually under 2 minutes.</small></div></div></div>
+ <div class="ft"><button class="btn" data-go="chat">${ic('chat')} Chat with us</button></div>`}},
+{id:'chat',g:'Help and updates',t:'Support chat',
+ note:'The assistant answers first, knowing the customer\'s open transfers. Asking for a person hands the chat to support in the tenant console, with the conversation so far.',
+ why:['The assistant starts with the customer\'s likely problem (here, the failed transfer) instead of "How can I help?".','Suggested replies make the first steps one tap.','"Talk to a person" is always visible; the customer is told the wait time.','Card numbers typed in chat are hidden before sending, with a warning.'],
+ tryit:'Tap "Yes, that one", then "Talk to a person", and send a message once Chloe joins. Try typing a 16-digit number.',
+ rules:['The assistant never gives financial advice or asks for passwords, PINs or full card numbers.','Hands over on request, or after two unhelpful answers.','Out of hours, the chat becomes a ticket with a reply time.','Chats are kept on the customer record for 5 years.'],refs:'New in this batch · C14-02 · T15 in the tenant console',alt:[['Help centre','help']],
+ h:()=>{const qr=st.cstage===0?['Yes, that one','Something else']:st.cstage===1?['Fix the account','Get a refund','Talk to a person']:[];
+ return `${sb}<div class="ab"><button class="ib" data-back aria-label="Back">${ic('back')}</button><h5 style="line-height:1.15">${st.cstage>=3?'Chloe · Support':'Nexus Exchange'}<br><small class="mu" style="font-weight:500;font-size:12px">${st.cstage>=3?'Usually replies in a minute':st.cstage===2?'Finding someone · about 1 min':'Assistant · a person is one tap away'}</small></h5><span class="sp"></span></div>
+ <div class="bd chatb" id="cb">${st.chat.map(m=>m[0]==='y'?`<div class="sysm">${esc(m[1])}</div>`:`<div class="cbub ${m[0]==='c'?'me':''}">${m[0]==='a'?'<b style="display:block;font-size:12px;color:#1f55d0">Chloe</b>':''}${esc(m[1])}${m[0]==='b'&&m[3]?`<button class="trx" data-go="payout-failed">${ic('alert','width="16" height="16"')}<span class="g"><b>£150 to Chinedu</b><small>Needs you · GTBank</small></span></button>`:''}<small>${m[2]}</small></div>`).join('')}${st.ctyp?'<div class="cbub typing" aria-label="Typing"><i></i><i></i><i></i></div>':''}
+ ${qr.length?`<div class="qr">${qr.map(r=>`<button class="pill" data-act="cqr" data-arg="${r}">${r}</button>`).join('')}</div>`:''}</div>
+ <div class="ft cft"><div class="row" style="gap:8px">${st.cstage===0?`<button class="pill" data-act="cqr" data-arg="Talk to a person" style="flex:none">Talk to a person</button>`:''}<input class="inp" id="cin" placeholder="Message" aria-label="Message" style="height:46px;font-size:16px;user-select:text;-webkit-user-select:text"><button class="ib sendb" data-act="csend" aria-label="Send">${ic('send')}</button></div></div>`}});
+
+
+const $=s=>document.querySelector(s);
+const scr=$('#scr');
+let cur=0,stack=[],timers=[],toastT;
+const later=(f,ms)=>{const t=setTimeout(f,ms);timers.push(t);return t};
+const clearT=()=>{timers.forEach(clearTimeout);timers=[]};
+const idx=id=>S.findIndex(s=>s.id===id);
+const view=()=>{const vs=scr.querySelectorAll('.view:not(.out-f):not(.out-b):not(.pv)');return vs[vs.length-1]};
+const V=s=>view()?.querySelector(s);
+function render(dir){const s=S[cur];const old=[...scr.querySelectorAll('.view')];const v=document.createElement('div');v.className='view';v.innerHTML=s.h();
+ scr.querySelectorAll('.toast,.ov,.hand').forEach(e=>e.remove());
+ if(dir==='b'&&old.length)scr.insertBefore(v,old[old.length-1]);else scr.appendChild(v);
+ const c={f:['in-f','out-f'],b:['in-b','out-b'],x:['in-x','']}[dir]||['',''];
+ if(c[0]){v.classList.add(c[0]);setTimeout(()=>v.classList.remove(c[0]),400)}
+ old.forEach(o=>{if(c[1]){o.classList.add(c[1]);setTimeout(()=>o.remove(),360)}else o.remove()});
+ const tt=document.createElement('div');tt.className='toast';tt.setAttribute('role','status');scr.appendChild(tt);
+ clearT();mount(s);shell()}
+function redraw(){const v=view();if(!v)return;const y=v.querySelector('.bd')?.scrollTop||0;v.innerHTML=S[cur].h();const b=v.querySelector('.bd');if(b)b.scrollTop=y}
+function go(id,dir='f',root=false){const i=idx(id);if(i<0)return;if(root){stack=[id];if(dir==='f')dir='x'}else stack.push(id);cur=i;S[i].init&&S[i].init();render(dir);setHash()}
+function back(){if(stack.length<2){go('home','x',true);return}stack.pop();cur=idx(stack[stack.length-1]);render('b');setHash()}
+function jump(i){cur=(i+S.length)%S.length;const s=S[cur];stack=['welcome','login','home'].includes(s.id)?[s.id]:['home',s.id];s.jinit&&s.jinit();s.init&&s.init();render('x');setHash()}
+function setHash(){const h='#'+S[cur].id;if(location.hash!==h)history.replaceState(null,'',h)}
+function toast(t,icon='info'){const e=scr.querySelector('.toast');if(!e)return;e.innerHTML=ic(icon,'width="18" height="18" style="flex:none"')+'<span></span>';e.lastChild.textContent=t;e.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('on'),2800)}
+function sheet(html){closeSheet(true);const o=document.createElement('div');o.className='ov';o.innerHTML=`<div class="sh" role="dialog" aria-modal="true"><div class="grab" aria-hidden="true"></div>${html}</div>`;scr.appendChild(o);o.addEventListener('click',e=>{if(e.target===o)closeSheet()})}
+function closeSheet(now){scr.querySelectorAll('.ov').forEach(o=>{if(now){o.remove();return}o.classList.add('closing');setTimeout(()=>o.remove(),230)})}
+function handoff(html,ms,next){scr.querySelectorAll('.hand').forEach(h=>h.remove());const h=document.createElement('div');h.className='hand';h.innerHTML=html;scr.appendChild(h);later(next,ms)}
+function mount(s){const id=s.id;
+ if(id==='review'){if(!st.lockEnd||st.lockEnd<Date.now())st.lockEnd=Date.now()+15*60e3;lockTick()}
+ if(id==='kyc-capture')capRun();
+ if(id==='kyc-pending'&&st.kyc!=='ok')later(()=>{st.kyc='ok';redraw();toast('Identity verified. You can send money now.','sc')},6000);
+ if(id==='faceid')later(()=>{const f=V('#fid');if(!f)return;f.classList.add('ok');f.innerHTML=ic('sc','stroke-width="1.4"');V('#fidt').textContent='Payment approved';later(()=>{st.ts=2;go('track')},800)},1700);
+ if(id==='track')trackRun();
+ if(id==='chat')later(chatEnd,30);
+ if(id==='delivered')later(()=>confettiIn(V('.bd')),200);
+}
+function trackRun(){if(st.ts>=5)return;later(()=>{st.ts++;const t=V('#trk');if(t)t.innerHTML=trk();if(st.ts>=5){toast('Delivered. Ngozi has the money.','sc');confettiIn(V('.bd'))}else trackRun()},2300)}
+function confettiIn(host){if(!host)return;host.style.position='relative';let d=host.querySelector('.dots');if(!d){d=document.createElement('div');d.className='dots';host.prepend(d)}const C=['#1f6bff','#19b4e6','#12a160','#ffb020','#e5484d'];let s=7;d.innerHTML=Array.from({length:36},(_,i)=>{s=s*16807%2147483647;const x=s%100;s=s*16807%2147483647;return `<i style="left:${x}%;background:${C[i%5]};animation-delay:${(s%600)/1000}s"></i>`}).join('')}
+function capRun(){const set=(a,b)=>{const x=V('#cs'),y=V('#cs2');if(x)x.textContent=a;if(y&&b!=null)y.textContent=b};
+ if(st.cap==='doc'){later(()=>set('Hold still…','Good light, no glare'),1300);later(()=>{V('#fl')?.classList.add('go');V('#vf')?.classList.add('ok');V('#scn')?.remove();set('Got it. All four corners are clear.','');const b=V('#capb');if(b){b.disabled=false;b.textContent='Next: selfie';b.dataset.act='capNext'}},2700)}
+ else{later(()=>set('Now turn your head slowly','Left, then right'),1400);later(()=>{V('#ov')?.classList.add('ok');set('Done. That\'s everything we need.','');const b=V('#capb');if(b){b.disabled=false;b.textContent='Submit for checking';b.dataset.act='capDone'}},3200)}}
+function lockTick(){if(S[cur].id!=='review')return;const r=Math.max(0,st.lockEnd-Date.now()),e=V('#cd'),g=V('#rg');if(e)e.textContent=Math.floor(r/60e3)+':'+String(Math.floor(r%60e3/1e3)).padStart(2,'0');if(g){g.style.strokeDashoffset=(119.4*(1-r/9e5)).toFixed(1);if(r<120e3)g.style.stroke='#d98a00'}if(r===0){st.lockEnd=0;go('rate-expired');return}later(lockTick,1000)}
+function check(){if(st.acct.length<10){st.check='idle';updRecip();return}if(!st.bank){st.check='nobank';updRecip();return}st.check='loading';updRecip();later(()=>{const id=S[cur].id;if(id!=='new-recipient'&&id!=='name-mismatch')return;st.check=st.acct[0]==='2'?'bad':'ok';if(st.check==='ok'&&!st.rname){st.rname='Ngozi Adeyemi';const n=V('#rname');if(n)n.value=st.rname}updRecip()},1200)}
+function updRecip(){const c=V('#chk');if(c)c.innerHTML=nameCheck();const a=V('#acct');if(a){a.classList.toggle('ok',st.check==='ok');a.classList.toggle('err',st.check==='bad')}const b=V('#saveR');if(b)b.disabled=st.check!=='ok'}
+function updAmt(){const a=V('#at');if(a)a.innerHTML=amtTop();const c=V('#ac');if(c)c.innerHTML=amtCta()}
+function payNow(){if(st.pay==='card'){st.cardFor='send';st.cnew=false;st.ccvc='';later(()=>go('card'),250);return}if(st.pay==='bank')later(()=>go('pay-bank'),250);
+ else if(st.pay==='wallet')later(()=>go('wallet-pay'),250);
+ else later(()=>{sheet(`<div style="text-align:center;padding:10px 0"><div class="ico" style="margin:0 auto 10px;width:56px;height:56px;border-radius:16px">${ic('card','width="26" height="26"')}</div><h6>Approve in your banking app</h6><p class="mu" style="margin:0 0 16px">Visa Secure sent a request to your Barclays app for ${gbp(gb()+FEE)}.</p><div class="row" style="justify-content:center;gap:10px"><span class="spin"></span>Waiting for approval…</div></div>`);later(()=>{st.ts=2;go('track')},2600)},250)}
+const ACT={
+ key(k){let v=st.inp;const dec=st.field==='send';if(k==='del')v=v.slice(0,-1);else if(k==='.'){if(!dec||v.includes('.'))return;v=(v||'0')+'.'}else{if(v.includes('.')&&v.split('.')[1].length>=2)return;if(v.replace('.','').length>=(dec?6:9))return;v=v==='0'?k:v+k}st.inp=v;updAmt()},
+ quick(v){st.field='send';st.inp=String(v);updAmt()},
+ field(f){if(st.field!==f)ACT.swap()},
+ swap(){const a=gb();if(st.field==='send'){st.field='get';st.inp=String(Math.round(a*RATE))}else{st.field='send';st.inp=String(Math.round(a*100)/100)}updAmt()},
+ breakdown(){const a=gb(),mg=a*(1-RATE/MID);sheet(`<h6>What this transfer costs</h6><p class="mu" style="margin:0 0 10px;font-size:14px">Everything you pay, with nothing hidden.</p><div class="kv"><span>You send</span><b>${gbp(a)}</b></div><div class="kv"><span>Our fee</span><b>${gbp(FEE)}</b></div><div class="kv tot"><span>Total to pay</span><b>${gbp(a+FEE)}</b></div><div style="height:12px"></div><div class="kv"><span>Mid-market rate</span><b>${m2(MID)}</b></div><div class="kv"><span>Our rate</span><b>${m2(RATE)}</b></div><div class="kv"><span>Margin in the rate</span><b>about ${gbp(mg)} (0.9%)</b></div><div class="kv tot"><span>${R[st.recip].f} gets</span><b style="color:#0c7a48">${ngn(a*RATE)}</b></div><button class="btn" style="margin-top:14px" data-act="close">Got it</button>`)},
+ purposeSheet(){sheet(`<h6>Why are you sending this?</h6><p class="mu" style="margin:0 0 12px;font-size:14px">We have to ask by law. ${R[st.recip].f} won't see it.</p>${PURP.map(p=>`<button class="opt ${st.purpose===p?'on':''}" data-act="setPurpose" data-arg="${p}"><span class="g"><b>${p}</b></span><span class="rd"></span></button>`).join('')}`)},
+ setPurpose(p){st.purpose=p;closeSheet();const b=V('#purp');if(b)b.innerHTML=`${ic('gift','width="15" height="15"')} ${esc(p)} ${ic('down','width="14" height="14"')}`},
+ paySheet(){sheet(`<h6>Pay with</h6>${[['bank','bank','Pay by bank','Instant from your UK bank app · no card fees'],['card','card','Debit card','Visa ••••2291 · approve in your bank app'],['wallet','wal','GBP wallet','£4,820.55 available · Face ID']].map(([k,i,a,b])=>`<button class="opt ${st.pay===k?'on':''}" data-act="setPay" data-arg="${k}"><span class="ico">${ic(i)}</span><span class="g"><b>${a}</b><small>${b}</small></span><span class="rd"></span></button>`).join('')}`)},
+ setPay(k){st.pay=k;closeSheet();redraw()},
+ scam(a){if(a==='no'){st.scam='no';redraw();return}sheet(`<div style="text-align:center"><div class="ico" style="margin:0 auto 10px;width:60px;height:60px;border-radius:18px;background:#fdecec;color:#e5484d">${ic('alert','width="28" height="28"')}</div><h6>Stop. This could be a scam.</h6><p class="mu" style="font-size:15px;margin:4px 0 16px">Criminals pretend to be family, banks, the police or HMRC, and push people to pay quickly. Once sent, money is hard to get back.</p><button class="btn" data-act="scamStop">Cancel this transfer</button><button class="btn ghost" data-act="scamTalk">Talk to our team first</button></div>`)},
+ scamStop(){closeSheet();toast('Transfer cancelled. Nothing was taken.','sc');later(()=>go('home','x',true),1000)},
+ scamTalk(){closeSheet();go('chat')},
+ pickRecip(k){st.recip=k;st.newRecip=false;st.scam=null;st.lockEnd=0;go('amount')},
+ pending(){toast('We\'re checking this recipient. You can pay them once it\'s done.','clock')},
+ bankSheet(){sheet(`<h6>Choose their bank</h6><div class="inp" style="height:48px;margin:8px 0 6px"><span class="mu" style="display:grid">${ic('srch','width="18" height="18"')}</span><input id="bq" placeholder="Search banks" aria-label="Search banks" style="border:0;outline:0;font-size:16px;width:100%;background:none;color:inherit;user-select:text;-webkit-user-select:text"></div><div id="bl">${bankRows('')}</div>`)},
+ setBank(n){st.bank=n;closeSheet();const b=V('#bankb');if(b)b.innerHTML=bl(n,28)+`<span class="g">${esc(n)}</span>`+ic('down','width="18" height="18" style="color:#66768c"');check()},
+ countrySheet(){sheet(`<h6>Sending to</h6><button class="opt on" data-act="close"><span class="fl f-ng" style="width:32px;height:32px">NG</span><span class="g"><b>Nigeria</b><small>Naira · bank account</small></span><span class="rd"></span></button>${[['GH','Ghana'],['KE','Kenya'],['ZA','South Africa']].map(([c,n])=>`<div class="opt" style="opacity:.5"><span class="fl" style="width:32px;height:32px;background:#8a97a8">${c}</span><span class="g"><b>${n}</b><small>Coming soon</small></span></div>`).join('')}`)},
+ rel(r){st.rel=r;V('#rels')?.querySelectorAll('.pill').forEach(p=>p.classList.toggle('on',p.textContent===r))},
+ saveRecip(){sheet(`<div style="text-align:center;padding:6px 0 4px"><div class="fid" id="sfid" style="width:72px;height:72px">${ic('face','stroke-width="1.4" style="width:72px;height:72px"')}<span class="ln" style="left:8px;right:8px"></span></div><h6 id="sft">Confirm with Face ID</h6><p class="mu" style="margin:0">Adding ${esc(st.rname||'Ngozi Adeyemi')} as a recipient</p></div>`);later(()=>{const f=scr.querySelector('#sfid');if(f){f.classList.add('ok');f.innerHTML=ic('sc','stroke-width="1.4" style="width:72px;height:72px"')}const t=scr.querySelector('#sft');if(t)t.textContent='Recipient saved'},1300);later(()=>{st.recip='ngozi';st.newRecip=true;st.scam=null;st.lockEnd=0;go('amount')},2000)},
+ eye(){st.hide=!st.hide;redraw()},
+ alertTog(){st.alert=!st.alert;redraw();toast(st.alert?'We\'ll tell you when 1 GBP is above 1,950 NGN.':'Rate alert off.','bell')},
+ tab(k){st.tab=k;redraw()},
+ trackNow(){st.ts=4;go('track')},
+ refundSheet(){sheet(`<h6>Get a full refund?</h6><p class="mu" style="margin:0 0 12px">We'll send back everything you paid, including our fee.</p><div class="kv"><span>Refund</span><b>£152.40</b></div><div class="kv"><span>To</span><b>Barclays ••••8830</b></div><div class="kv"><span>Arrives</span><b>by Fri 28 Nov</b></div><button class="btn" style="margin-top:14px" data-act="refundOk">Refund £152.40</button><button class="btn ghost" data-act="close">Not now</button>`)},
+ refundOk(){st.refund=true;closeSheet();redraw();toast('Refund started. We\'ve emailed you.','sc')},
+ relock(){st.lockEnd=Date.now()+15*60e3;stack.pop();if(stack[stack.length-1]==='review')stack.pop();go('review')},
+ sendAgain(){st.field='send';st.inp='300';st.lockEnd=0;st.recip='ngozi';st.newRecip=false;go('amount')},
+ bankPay(n){handoff(`${bl(n,72)}<div class="lt" style="font-size:22px">Opening ${esc(n)}…</div><p class="mu" style="margin:0">Approve ${gbp(gb()+FEE)} in your ${esc(n)} app, then you'll come straight back here.</p><span class="spin" style="width:28px;height:28px"></span>`,1700,()=>{handoff(`<div class="tick">${ic('chk')}</div><div class="lt" style="font-size:22px">Payment approved</div><p class="mu" style="margin:0">Back from ${esc(n)}. Your transfer is on its way.</p>`,1200,()=>{st.ts=1;go('track')})})},
+ tog(_,el){el.classList.toggle('on')},
+ pick(_,el){el.parentElement.querySelectorAll('[data-act="pick"]').forEach(x=>x.classList.toggle('on',x===el))},
+ close(){closeSheet()},
+ signup(){st.from='signup';st.otp='';st.otpState='';go('otp')},
+ otpKey(k){if(st.otpState)return;if(k==='del')st.otp=st.otp.slice(0,-1);else if(st.otp.length<6)st.otp+=k;otpUpd();if(st.otp.length===6)otpDone()},
+ otpFill(){if(st.otpState||st.otp.length===6)return;st.otp='';[...'482913'].forEach((d,i)=>later(()=>{st.otp+=d;otpUpd();if(st.otp.length===6)otpDone()},90*i))},
+ faceLogin(){const f=V('.fid');if(f){f.innerHTML=ic('face','stroke-width="1.4"')+'<span class="ln"></span>';later(()=>{f.classList.add('ok');f.innerHTML=ic('sc','stroke-width="1.4"')},1000);later(()=>go('home','x',true),1500)}else go('home','x',true)},
+ pwToggle(){st.pwOpen=!st.pwOpen;st.pwErr=false;redraw()},
+ login(){const v=V('#lpw')?.value||'';if(v.length<8){st.pwErr=true;redraw();return}st.pwErr=false;st.from='login';st.otp='';st.otpState='';go('otp')},
+ capNext(){st.cap='selfie';clearT();view().innerHTML=S[cur].h();capRun()},
+ capDone(){st.kyc='pending';st.cap='doc';go('kyc-pending','x',true)}
+};
+const nowt=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const chatEnd=()=>{const b=V('#cb');if(b)b.scrollTop=b.scrollHeight};
+const chatSay=(w,t,ms,extra)=>{st.ctyp=1;redraw();chatEnd();later(()=>{st.ctyp=0;st.chat.push([w,t,nowt(),extra]);redraw();chatEnd()},ms)};
+Object.assign(ACT,{
+ wcur(k){st.wcur=k;redraw()},
+ cardNew(){st.cnew=true;st.cardFor='topup';st.tamt=st.tamt||'100';go('card')},
+ cardDel(i){const c=st.cards[+i];sheet(`<h6>Remove ${c[0]} ••••${c[1]}?</h6><p class="mu" style="margin:0 0 14px">You can add it again any time.</p><button class="btn" style="background:#e5484d" data-act="cardDelOk" data-arg="${i}">Remove card</button><button class="btn ghost" data-act="close">Keep it</button>`)},
+ cardDelOk(i){st.cards.splice(+i,1);closeSheet();redraw();toast('Card removed.','chk')},
+ tq(v){st.tamt=String(v);redraw()},
+ tmeth(k){st.tmeth=k;redraw()},
+ topGo(){const a=parseFloat(st.tamt)||0;if(st.tmeth==='card'){st.cardFor='topup';st.cnew=false;st.ccvc='';go('card');return}
+  handoff(`${bl('Monzo',72)}<div class="lt" style="font-size:22px">Opening Monzo…</div><p class="mu" style="margin:0">Approve ${gbp(a)} in your Monzo app, then you'll come straight back.</p><span class="spin" style="width:28px;height:28px"></span>`,1500,()=>{handoff(`<div class="tick">${ic('chk')}</div><div class="lt" style="font-size:22px">${gbp(a)} added</div>`,1000,()=>{scr.querySelectorAll('.hand').forEach(h=>h.remove());st.topped+=a;go('wallet','x',true);toast('Added '+gbp(a)+' to your GBP wallet.','sc')})})},
+ wshort(){st.wshort=!st.wshort;redraw()},
+ wpay(){if(st.wshort){toast('Topping up the difference from Monzo…','bank');later(()=>{st.wshort=false;go('faceid')},900);return}st.wspent=tot();go('faceid')},
+ payCardInstead(){st.cardFor='send';st.cnew=false;st.ccvc='';go('card')},
+ cnew(k){st.cnew=k==='1';redraw()},
+ csave(){st.csave=!st.csave;redraw()},
+ cpay(){const a=st.cardFor==='topup'?(parseFloat(st.tamt)||0):tot();sheet(`<div style="text-align:center"><div class="ico" style="margin:6px auto 10px;width:60px;height:60px;border-radius:18px">${ic('lock','width="28" height="28"')}</div><h6>Approve in your banking app</h6><p class="mu" style="margin:0 0 14px">Your bank is asking you to confirm ${gbp(a)} to Nexus Exchange.</p><span class="spin" style="width:28px;height:28px;display:inline-block"></span><p class="mu" style="font-size:13px;margin:12px 0 0">Secured by your bank (3-D Secure)</p></div>`);
+  later(()=>{closeSheet(true);if(st.ccvc==='000'){go('card-declined');return}if(st.cnew&&st.csave){st.cards.unshift([brand(st.cnum),st.cnum.replace(/\D/g,'').slice(-4),st.cexp])}if(st.cardFor==='topup'){st.topped+=a;st.tmeth='card';go('wallet','x',true);toast('Added '+gbp(a)+' by card. No fee.','sc')}else{st.ts=2;go('track')}},2200)},
+ toBank(){if(st.cardFor==='topup'){st.tmeth='bank';go('topup')}else{st.pay='bank';go('pay-bank')}},
+ cardRetry(){st.cnew=true;st.ccvc='';back()},
+ nf(k){st.nf=k;redraw()},
+ nread(){st.notes.forEach(n=>n[8]=1);redraw();toast('All marked as read.','chk')},
+ nopen(i){const n=st.notes[+i];n[8]=1;if(n[7]==='!id'){redraw();toast('Adding a new ID opens the camera, like at sign-up.','doc');return}if(!n[7]){redraw();toast('Security settings open here.','shield');return}if(n[7]==='track'){st.ts=4}go(n[7])},
+ nset(){sheet(`<h6>What we tell you about</h6><p class="mu" style="margin:0 0 6px;font-size:14px">By push notification and email.</p>${st.nprefs.map((p,i)=>`<div class="row" style="padding:12px 0;border-bottom:1px solid #eef1f5"><span class="g"><b style="font-size:15px">${p[0]}</b><br><small class="mu">${p[1]}</small></span>${p[3]?`<span class="chip c-mu">${ic('lock')} Always on</span>`:`<button class="tg ${p[2]?'on':''}" data-act="npref" data-arg="${i}" aria-label="${p[0]}"></button>`}</div>`).join('')}`)},
+ npref(i,el){const p=st.nprefs[+i];p[2]=!p[2];el.classList.toggle('on',p[2]);toast(p[0]+(p[2]?' on.':' off.'),'bell')},
+ hopen(i){st.hopen=st.hopen===+i?-1:+i;redraw()},
+ hvote(v){const [i,a]=v.split('|');st.hv[i]=a;redraw();toast(a==='y'?'Thanks for telling us.':'Sorry. Chat with us and we\'ll sort it out.',a==='y'?'chk':'chat')},
+ cqr(r){st.chat.push(['c',r,nowt()]);
+  if(r==='Talk to a person'||r==='Something else'){st.cstage=2;redraw();chatEnd();later(()=>{st.chat.push(['y','Finding someone for you. About 1 minute.']);redraw();chatEnd();later(()=>{st.cstage=3;st.chat.push(['y','Chloe from Nexus Exchange support joined']);chatSay('a','Hi Tunde, I\'m Chloe. I can see your transfer to Chinedu. How can I help?',1200)},1800)},500);return}
+  if(r==='Yes, that one'){st.cstage=1;chatSay('b','Your money is safe. GTBank couldn\'t pay the account, which may be closed. You can fix the account details and we\'ll resend at the same rate, or get a full refund.',1100,1);return}
+  if(r==='Fix the account'){st.cstage=4;chatSay('b','Tap the transfer above, then "Fix the account details". We\'ll check the new name before resending.',900,1);return}
+  if(r==='Get a refund'){st.cstage=4;chatSay('b','Tap the transfer above, then "Get a full refund". £152.40 goes back to Barclays in 1 to 3 working days.',900,1);return}},
+ csend(){const e=V('#cin');const v=(e?.value||'').trim();if(!v)return;const m=v.replace(/\d(?:[ -]?\d){12,18}/g,x=>'•••• '+x.replace(/\D/g,'').slice(-4));st.chat.push(['c',m,nowt()]);if(m!==v)toast('We hid your card number. Never share it in chat.','shield');
+  if(st.cstage>=3)chatSay('a',/\d{4}/.test(v)?'Thanks. Please don\'t send card numbers here; I don\'t need them. Shall I set up the resend for you?':'Thanks, I\'ll sort that now. Give me one moment.',1500);else{st.cstage=Math.max(st.cstage,1);chatSay('b','I can help with transfers, payments and your account. Would you like to talk to a person?',900)}}
+});
+scr.addEventListener('input',e=>{const t=e.target;
+ if(t.id==='tamt'){st.tamt=t.value.replace(/[^\d.]/g,'');const a=parseFloat(st.tamt)||0,over=WB()+a>10000;const n=V('#tnew');if(n){n.textContent=over?'That would take you over the £10,000 wallet limit.':'New balance '+gbp(WB()+a);n.style.color=over?'#e5484d':''}V('#ta1').textContent=gbp(a);V('#ta2').textContent=gbp(a);const b=V('#tgo');b.disabled=!a||over;b.textContent=st.tmeth==='card'?'Continue to card':'Add '+gbp(a)}
+ if(t.id==='cnum'){const p=fmtCard(t.value);t.value=p;st.cnum=p;V('#cbr').textContent=brand(p);const cr=isCredit(p);t.parentElement.classList.toggle('err',cr);V('#cerr').innerHTML=cr?`<div class="alert a-bad" style="margin-top:-2px">${ic('alert')}<div>This is a credit card. We only take debit cards, because your card company may charge you a cash withdrawal fee.</div></div>`:'';cardOk()}
+ if(t.id==='cexp'){let v=t.value.replace(/\D/g,'').slice(0,4);if(v.length>2)v=v.slice(0,2)+'/'+v.slice(2);t.value=v;st.cexp=v;cardOk()}
+ if(t.id==='ccvc'){t.value=t.value.replace(/\D/g,'').slice(0,3);st.ccvc=t.value;cardOk()}
+ if(t.id==='hq'){st.hq=t.value;st.hopen=-1;const p=t.selectionStart;redraw();const n=V('#hq');n.focus();n.setSelectionRange(p,p)}});
+scr.addEventListener('keydown',e=>{if(e.target.id==='cin'&&e.key==='Enter'){e.preventDefault();ACT.csend()}});
+function cardOk(){const b=V('#cpay');if(!b)return;b.disabled=!(st.cnew?(st.cnum.replace(/\D/g,'').length===16&&!isCredit(st.cnum)&&/^\d\d\/\d\d$/.test(st.cexp)&&st.ccvc.length===3):st.ccvc.length===3)}
+
+function bankRows(f){const l=BANKS.filter(b=>b[0].toLowerCase().includes(f.toLowerCase()));return l.length?`<p class="lab" style="margin:8px 2px 0">${f?'Results':'Most used'}</p>`+l.map(([n])=>`<button class="li" data-act="setBank" data-arg="${n}">${bl(n,36)}<span class="g"><b>${n}</b></span>${st.bank===n?ic('chk','width="18" height="18" style="color:#1f6bff"'):''}</button>`).join(''):`<p class="mu" style="padding:20px 0;text-align:center">No bank called "${esc(f)}"</p>`}
+function otpUpd(){const b=V('#otpb');if(!b)return;[...b.children].forEach((s,i)=>{s.textContent=st.otp[i]||'';s.className=i===st.otp.length&&!st.otpState?'on':''})}
+function otpDone(){if(st.otp==='000000'){st.otpState='bad';redraw();later(()=>{st.otp='';st.otpState='';redraw()},1500);return}st.otpState='ok';redraw();later(()=>{const n=st.from==='signup';st.otp='';st.otpState='';if(n)go('kyc-doc');else go('home','x',true)},1100)}
+scr.addEventListener('click',e=>{const b=e.target.closest('button,[data-act]');if(!b||b.disabled||b.classList.contains('thumb'))return;
+ if(b.hasAttribute('data-back')){back();return}
+ const a=b.dataset.act;if(a&&ACT[a]){ACT[a](b.dataset.arg,b);return}
+ if(b.dataset.toast){toast(b.dataset.toast);return}
+ if(b.dataset.go){if(b.dataset.go==='new-recipient')Object.assign(st,{rname:'',bank:null,acct:'',check:'idle'});go(b.dataset.go,'f',b.hasAttribute('data-root'))}});
+scr.addEventListener('keydown',e=>{const t=e.target;if(t.classList&&t.classList.contains('thumb')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();const sl=t.closest('.slide');if(sl.classList.contains('dis')){toast('Answer the safety check first.','shield');return}t.style.transition='left .3s';t.style.left='calc(100% - 57px)';payNow()}});
+scr.addEventListener('input',e=>{const t=e.target;
+ if(t.id==='calc'){st.calc=t.value.replace(/[^\d.]/g,'');const o=V('#calcOut');if(o)o.textContent=ngn((parseFloat(st.calc)||0)*RATE)}
+ if(t.id==='pw'){V('#pwr').innerHTML=pwRules(t.value);V('#sgo').disabled=!(t.value.length>=12&&/\d/.test(t.value)&&!/^(password|12345)/i.test(t.value))}
+ if(t.id==='acct'){const v=t.value.replace(/\D/g,'').slice(0,10);if(v!==t.value)t.value=v;st.acct=v;check()}
+ if(t.id==='rname')st.rname=t.value;
+ if(t.id==='q'){st.q=t.value;V('#rl').innerHTML=recipList()}
+ if(t.id==='aq'){st.aq=t.value;const p=t.selectionStart;redraw();const n=V('#aq');n.focus();n.setSelectionRange(p,p)}
+ if(t.id==='bq'){const l=scr.querySelector('#bl');if(l)l.innerHTML=bankRows(t.value)}});
+let drag=null;const K=()=>{const m=/scale\(([\d.]+)\)/.exec($('#phone').style.transform||'');return m?+m[1]:1};
+scr.addEventListener('pointerdown',e=>{const k=K();
+ const th=e.target.closest('.thumb');if(th){const sl=th.closest('.slide');if(sl.classList.contains('dis')){toast('Answer the safety check first.','shield');return}drag={m:'slide',x:e.clientX,el:th,sl,max:sl.clientWidth-62,k,dx:0};scr.setPointerCapture(e.pointerId);return}
+ const gr=e.target.closest('.grab');if(gr){drag={m:'sheet',y:e.clientY,el:gr.closest('.sh'),k,dy:0};scr.setPointerCapture(e.pointerId);return}
+ const r=scr.getBoundingClientRect();if(e.clientX-r.left<14*k&&stack.length>1&&!e.target.closest('button,input')&&!scr.querySelector('.ov,.hand')){const v=view();const pv=document.createElement('div');pv.className='view pv';pv.innerHTML=S[idx(stack[stack.length-2])].h();scr.insertBefore(pv,v);drag={m:'edge',x:e.clientX,el:v,pv,w:r.width/k,k,dx:0};scr.setPointerCapture(e.pointerId)}});
+scr.addEventListener('pointermove',e=>{if(!drag)return;const k=drag.k;
+ if(drag.m==='slide'){const dx=Math.max(0,Math.min(drag.max,(e.clientX-drag.x)/k));drag.dx=dx;drag.el.style.left=(5+dx)+'px';drag.sl.querySelector('.fill').style.width=(62+dx)+'px';drag.sl.querySelector('.lbl').style.opacity=1-dx/drag.max}
+ if(drag.m==='sheet'){const dy=Math.max(0,(e.clientY-drag.y)/k);drag.dy=dy;drag.el.style.animation='none';drag.el.style.transform=`translateY(${dy}px)`}
+ if(drag.m==='edge'){const dx=Math.max(0,(e.clientX-drag.x)/k);drag.dx=dx;const p=Math.min(1,dx/drag.w);drag.el.style.transform=`translateX(${dx}px)`;drag.el.style.boxShadow='-10px 0 30px rgba(0,0,0,.15)';drag.pv.style.transform=`translateX(${-28*(1-p)}%)`}});
+const endDrag=()=>{if(!drag)return;const d=drag;drag=null;
+ if(d.m==='slide'){if(d.dx>d.max*.85){d.el.style.left=(5+d.max)+'px';payNow()}else{if(d.dx<4){d.sl.classList.remove('nudge');void d.sl.offsetWidth;d.sl.classList.add('nudge');toast('Slide the arrow all the way to pay.','arr')}d.el.style.transition='left .25s';d.el.style.left='5px';d.sl.querySelector('.fill').style.width='62px';d.sl.querySelector('.lbl').style.opacity=1;setTimeout(()=>{d.el.style.transition=''},260)}}
+ if(d.m==='sheet'){if(d.dy>80)closeSheet();else{d.el.style.transition='transform .2s';d.el.style.transform=''}}
+ if(d.m==='edge'){if(d.dx>d.w*.3){d.el.style.transition='transform .2s';d.el.style.transform='translateX(100%)';d.pv.style.transition='transform .2s';d.pv.style.transform='none';setTimeout(()=>{stack.pop();cur=idx(stack[stack.length-1]);d.pv.remove();d.el.remove();render('');setHash()},200)}else{d.el.style.transition='transform .2s';d.el.style.transform='';setTimeout(()=>d.pv.remove(),200)}}};
+scr.addEventListener('pointerup',endDrag);scr.addEventListener('pointercancel',endDrag);
+const groups=[...new Set(S.map(s=>s.g))];
+const listHTML=()=>groups.map(g=>`<h2>${g}</h2>`+S.map((s,i)=>s.g===g?`<button class="lk ${i===cur?'on':''}" data-i="${i}" ${i===cur?'aria-current="page"':''}><b>${i+1}</b>${s.t}</button>`:'').join('')).join('');
+function shell(){const s=S[cur],i=cur;const h=`<div class="n">Screen ${i+1} of ${S.length} · ${s.g}</div><h3>${s.t}</h3><p>${s.note}</p><div class="try"><b>Try it:</b> ${s.tryit}</div><h4>Why it's designed this way</h4><ul>${s.why.map(r=>`<li>${r}</li>`).join('')}</ul><h4>Rules it follows</h4><ul>${s.rules.map(r=>`<li>${r}</li>`).join('')}</ul>${s.alt.length?`<h4>Related states</h4><div class="chips">${s.alt.map(([l,id])=>`<button data-jump="${id}">${l}</button>`).join('')}</div>`:''}<h4>Spec references</h4><p class="ref">${s.refs}</p><p class="sample">Sample people, amounts and rates. Give feedback by screen number, for example "screen 11: make the fee bigger". Colours and logo follow each tenant's brand.</p>`;
+ $('#notes').innerHTML=h;$('#mnotes').innerHTML=h;$('#list').innerHTML=listHTML();$('#mlist').innerHTML=listHTML();$('#mopen').textContent=(i+1)+'. '+s.t+'  ▾'}
+const shellClick=e=>{const l=e.target.closest('.lk');if(l){jump(+l.dataset.i);$('#rvs').classList.remove('on');return}const j=e.target.closest('[data-jump]');if(j){jump(idx(j.dataset.jump));$('#rvs').classList.remove('on')}};
+['#list','#notes','#rvs'].forEach(s=>$(s).addEventListener('click',shellClick));
+$('#prev').onclick=$('#mprev').onclick=()=>jump(cur-1);$('#next').onclick=$('#mnext').onclick=()=>jump(cur+1);
+$('#mopen').onclick=()=>$('#rvs').classList.add('on');$('#mclose').onclick=()=>$('#rvs').classList.remove('on');
+$('#reset').onclick=()=>{st=D0();jump(0)};
+document.addEventListener('keydown',e=>{if(e.target.matches('input')||e.target.closest('#scr'))return;if(e.key==='ArrowRight')jump(cur+1);if(e.key==='ArrowLeft')jump(cur-1);if(e.key==='Escape')closeSheet()});
+function fit(){const ph=$('#phone'),pw=$('#pw');if(innerWidth<=600){ph.style.transform='';pw.style.width='';pw.style.height='';return}const k=Math.min(1,Math.max(.62,(innerHeight-120)/844));ph.style.transform=k<1?`scale(${k})`:'';pw.style.width=390*k+'px';pw.style.height=844*k+'px'}
+const ro=new ResizeObserver(fit);ro.observe(document.documentElement);fit();
+const fromHash=()=>{const i=idx(location.hash.slice(1));jump(i>=0?i:0)};
+window.addEventListener('hashchange',()=>{if(location.hash!=='#'+S[cur].id)fromHash()});
+fromHash();
+}
+</script>
+</body>
+</html>

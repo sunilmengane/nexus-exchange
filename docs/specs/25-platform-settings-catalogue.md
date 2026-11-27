@@ -1,0 +1,137 @@
+# 25 — Platform Settings Catalogue (S14)
+
+> New in v2.0. Generated from the finalized super admin mockup (screen **S14 Platform settings**, 55 settings in 10 categories) and reconciled with the specs. This is the **seed for `platform.setting`** and the single place for default values. Claude Code must read values from settings, never hard-code them (G-CC-07).
+
+## 1. How settings work (rules)
+- **BR-ST-01** A platform switch that is **Off overrides** any tenant switch that is On (tenant Features, S09/T09). Effective value = `platform AND plan entitlement AND tenant`.
+- **BR-ST-02** Risk levels: **Instant** applies at once and is audit-logged; **Confirm** shows a confirmation with scope and before/after; **Reason + 2nd approver** creates a `setting_change` in `PENDING_APPROVAL` that a *different* platform staff member with `platform.settings.approve` approves (optional scheduled time); **Locked** cannot be changed in the UI or API (changing it needs a code change + compliance sign-off); **Planned** is shown but disabled.
+- **BR-ST-03** Every change writes `audit.event` (who, before, after, reason, approver) and an outbox event `setting.changed`; caches refresh within 30 s.
+- **BR-ST-04** Number settings have min/max guard rails stored with the setting (e.g. quote lock 5–30 min; tenant cap 0–300 bps) and validation errors are shown inline.
+- **BR-ST-05** Turning off a money module (send, a pay-in method, a payout method) affects **new** quotes/transfers only; transfers already in flight continue.
+- **BR-ST-06** Maintenance mode shows the maintenance message on every customer app and site; consoles stay open; webhooks and jobs keep running.
+- **BR-ST-07** Values marked **Placeholder** need MLRO/Client confirmation before go-live (OQ-27, OQ-45).
+- **BR-ST-08** The **Default** column is the value in the finalized mockup and the staging seed. Where Spec notes say "Default OFF in prod" (money requests, mobile-wallet payouts, tenant webhooks, assistant), the production seed uses Off until the linked OQ is answered (D-23).
+
+## 1a. Data model
+`platform.setting(key pk, category, label, description, type, value jsonb, default jsonb, risk, scope_text, min, max, options jsonb, locked_reason, overrides_tenant bool, updated_at, updated_by)` and `platform.setting_change(id, key, from jsonb, to jsonb, reason, proposed_by, proposed_at, scheduled_for, status PENDING_APPROVAL|APPROVED|REJECTED|WITHDRAWN|APPLIED, approved_by, approved_at)`. Constraint: `approved_by <> proposed_by`. API in [11 §3.6](11-api-spec.md).
+
+## 2. Catalogue
+
+### 2.1 Platform and maintenance (`platform`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `platform.maint` | Maintenance mode | bool | Off | Reason + 2nd approver | All tenants and customers | Shows maintenance page; in-flight transfers continue; consoles open. RB-07 |
+| `platform.maintmsg` | Maintenance message | text | We're making improvements. Sending will be back by 06:00 UK time. | Instant | All customers |  |
+| `platform.signup` | New tenant sign-ups | bool | On | Confirm | Platform |  |
+| `platform.demo` | Demo tenant | bool | On | Instant | Platform | SUP-01; `is_demo` tenant excluded from revenue |
+| `platform.tro` | Tenant consoles read-only | bool | Off | Reason + 2nd approver | All tenants | Console write endpoints return 423 `TENANT_READ_ONLY`; RB-10 |
+| `platform.status` | Public status page | bool | On | Instant | All tenants | Hosted status page per platform domain |
+
+### 2.2 Customer app modules (`modules`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `modules.send` | Sending money | bool | On | Reason + 2nd approver | Overrides tenant switches | Kill switch: blocks POST /quotes and /transfers on every tenant (G-OPS-08) |
+| `modules.wallet` | Multi-currency wallets | bool | On | Confirm | Overrides tenant switches | Also gated by OQ-03 (principal must allow e-money). Currencies GBP, EUR (OQ-49) |
+| `modules.req` | Money requests | bool | On | Confirm | Overrides tenant switches | **New scope**: money requests were `Post` (C10-02); mockup shows ON. Default OFF in prod until OQ-37 answered |
+| `modules.biz` | Business accounts | bool | On | Confirm | Overrides tenant switches | Ltd + LLP at launch, sole traders later (BR-KYB-06) |
+| `modules.alerts` | Rate alerts | bool | On | Instant | Overrides tenant switches | **New scope** C14-05 rate alerts |
+| `modules.refer` | Refer a friend | bool | Off | Instant | Overrides tenant switches | Not in scope; setting kept, feature `Post` |
+| `modules.chat` | In-app chat with support | bool | On | Instant | Overrides tenant switches | Support chat + assistant ([26](26-ai-support-assistant.md)); assistant has its own switch `modules.assistant` (added) |
+| `modules.assistant` | AI assistant answers first in chat | bool | Off (prod) / On (staging) | Reason + 2nd approver | Overrides tenant switches | **Added**: lets the Client run human-only chat if the assistant is not approved (OQ-37) |
+
+### 2.3 Payment methods (`payin`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `payin.ob` | Pay by bank (Open Banking) | bool | On | Reason + 2nd approver | All tenants | C8-01 |
+| `payin.card` | Debit cards (3-D Secure) | bool | On | Reason + 2nd approver | All tenants with card funding | Debit only; consumer surcharge hard-off (CF-12). Card acquirer TBC (OQ-39) |
+| `payin.walletpay` | Pay from wallet balance | bool | On | Confirm | All tenants with wallets | C9-07 |
+| `payin.apple` | Apple Pay and Google Pay | bool | Off | Planned (not built) | All tenants | Planned |
+| `payin.credit` | Credit cards | bool — Policy: not allowed | Off | Locked | All tenants | Hard rule BR-PI-03 |
+
+### 2.4 Payout methods (`payout`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `payout.bank` | Bank account payouts | bool | On | Reason + 2nd approver | All corridors | Bank payouts via Paystack (1) / Flutterwave (2) |
+| `payout.mwallet` | Mobile wallet payouts | bool | On | Confirm | GBP to NGN | **Conflict CF-22**: launch rule is bank-only and CBN requires bank account above $200. Default **OFF** in prod until Client/principal confirm (OQ-40) |
+| `payout.cash` | Cash pickup | bool | Off | Planned (not built) | All corridors | Planned |
+
+### 2.5 Onboarding and ID checks (`kyc`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `kyc.idfirst` | ID check before the first transfer | bool — Required by the Money Laundering Regulations | On | Locked | All customers | BR-KYC-01 |
+| `kyc.live` | Liveness (selfie video) check | bool | On | Reason + 2nd approver | All customers | BR-KYC-03 |
+| `kyc.poa` | Proof of address from tier 2 | bool | On | Confirm | All customers | BR-KYC tier 2 |
+| `kyc.auto` | Auto-approve low-risk ID checks | bool | On | Reason + 2nd approver | All tenants | Auto-approve when every automatic check is green and risk = LOW |
+| `kyc.tier1` | Tier 1 monthly limit | int | £1,000 | Reason + 2nd approver | All customers | **Placeholder** for MLRO (OQ-27). Replaces 06 §6.1 Tier 1 value |
+| `kyc.tier2` | Tier 2 monthly limit | int | £15,000 | Reason + 2nd approver | All customers | **Placeholder** for MLRO (OQ-27) |
+
+### 2.6 Limits and defaults (`limits`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `limits.min` | Smallest transfer | int | £2 | Confirm | All tenants | **Conflict CF-23**: M11 copy says £10; spec default now £2 from S14 |
+| `limits.max` | Largest transfer | int | £25,000 | Reason + 2nd approver | All tenants | **Conflict CF-23**: v1 spec said £50,000; now £25,000 "before extra checks" (EDD above) |
+| `limits.lock` | Quote lock | enum (10 minutes / 15 minutes / 30 minutes) | 15 minutes | Confirm | All tenants | D-09; per-corridor override allowed, max 30 |
+| `limits.cap` | Tenant margin cap | int | 100 bps | Reason + 2nd approver | All tenants | BR-FX-03 tenant margin cap; per-corridor override in S07 |
+| `limits.cur` | Default customer currency | enum (GBP / EUR) | GBP | Instant | New customers |  |
+| `limits.wallet_max_t1` | Max wallet balance, Tier 1 | int | £10,000 **Placeholder** | Reason + 2nd approver | All customers | **Added** from M21/W05. **CF-23**: above the Tier 1 monthly send limit; MLRO to confirm |
+| `limits.biz_monthly` | Business tier monthly limit | int | £60,000 **Placeholder** | Reason + 2nd approver | Business customers | **Added** from change log (OQ-47) |
+| `limits.circuit_breaker_bps` | Corridor circuit breaker (rate move in 5 min) | int | 200 bps | Reason + 2nd approver | All corridors | **Added**: S07 shows 2%; v1 spec said 150 bps. Config, default 200 (CF-20) |
+| `limits.card_declines_block` | Card declines before 24 h block | int | 3 | Confirm | All customers | **Added** from M25 (BR-PI-10) |
+
+### 2.7 Security (`security`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `security.staff2fa` | Two-step login for staff | bool — Required by our security policy | On | Locked | All staff | AAL2 required for all console APIs |
+| `security.cust2fa` | Two-step login for customers | enum (Required / Optional) | Required | Reason + 2nd approver | All customers | Required: new-device sign-in + every transfer (SCA) |
+| `security.ipallow` | IP allow-list for platform staff | bool | On | Reason + 2nd approver | Platform staff | Vercel Firewall rule on `admin.` host; list in `platform.ip_allowlist` |
+| `security.sessstaff` | Staff session timeout | enum (5 minutes / 15 minutes / 30 minutes / 60 minutes) | 15 minutes | Confirm | All staff | Idle timeout; JWT 15 min + refresh |
+| `security.sesscust` | Customer app session timeout | enum (2 minutes / 5 minutes / 10 minutes) | 5 minutes | Confirm | All customers | **CF-25**: app 5 min (this), web 15 min (W01). v1 spec said 10 min; superseded. Web has its own key `security.sesscust_web` (added, default 15) |
+| `security.newdev` | Approve new devices | bool | On | Reason + 2nd approver | All customers | C2-07 |
+| `security.pwd` | Minimum password length | int | 12 characters | Confirm | Everyone | Plus breached-password check |
+| `security.sesscust_web` | Customer web session timeout | enum (5/15/30 minutes) | 15 minutes | Confirm | All customers | **Added** from W01 rule |
+
+### 2.8 Notifications (`notify`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `notify.email` | Email | bool | On | Confirm | All tenants | Postmark |
+| `notify.sms` | SMS | bool | On | Confirm | All tenants | Twilio (UK) / Termii (NG) |
+| `notify.push` | Push notifications | bool | On | Instant | All tenants | Expo/FCM/APNs |
+| `notify.wa` | WhatsApp updates | bool | Off | Planned (not built) | All tenants | Planned |
+| `notify.mkt` | Marketing messages on by default | bool | Off | Confirm | New customers | PECR/UK GDPR: off = opt-in |
+| `notify.quiet` | Quiet hours | bool | On | Instant | All customers | Applies to marketing + rate alerts only, never to security or transfer messages |
+| `notify.inbox_retention_months` | In-app notifications kept | int | 12 | Confirm | All customers | **Added** from M26 |
+| `notify.chat_hours` | Live chat staffed hours | text | 08:00–22:00 UK **Placeholder** | Confirm | Per tenant override | **Added** from change log (OQ-48) |
+
+### 2.9 Compliance and data (`comp`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `comp.screen` | Sanctions and PEP screening | bool — Required by law | On | Locked | Everyone | BR-AML-01 |
+| `comp.fuzzy` | Name match threshold | enum (80% / 85% / 90%) | 85% | Reason + 2nd approver | All tenants | BR-AML-03 |
+| `comp.monitor` | Ongoing screening | enum (Daily / Weekly) | Daily | Reason + 2nd approver | All customers | Ongoing screening frequency |
+| `comp.retain` | Keep records for | enum — Required: at least 5 years (MLR 2017) | 6 years | Locked | Everyone | **CF-24**: unify all "5 years" copy (docs, chat) to this value; minimum 5 (MLR 2017 reg. 40) |
+| `comp.export` | Customers can download their data | bool | On | Instant | All customers | DSAR self-serve (C13-08) |
+| `comp.cookie` | Cookie consent banner | bool — Required by PECR | On | Locked | All tenants | PECR |
+
+### 2.10 Integrations (`integ`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `integ.api` | Public API for tenants | bool | Off | Confirm | All tenants | P20 public API remains `Post` |
+| `integ.hooks` | Webhooks to tenants | bool | On | Confirm | All tenants | **New scope** (P20 webhooks moved to M3). Default OFF in prod until built |
+| `integ.sandbox` | Sandbox environment | bool | On | Instant | All tenants | **New scope**: tenant sandbox = staging tenant with mock providers (OQ-37) |
+| `integ.oncall_alerts` | Send alerts to on-call | bool | On | Confirm | Platform | Key renamed `integ.oncall_alerts` (no Grafana in v2 stack) |
+
+## 3. Settings that live elsewhere
+- Provider keys, webhooks, sandbox/live, failover order: **S15 Integrations** ([12 §9](12-integrations.md)).
+- Corridor-level overrides (quote lock, margin floor/cap, limits, delivery times): **S07/S08**.
+- Per-tenant feature switches and plan entitlements: **S09 Features** and **S06 Plans**.
+- Tenant-level preferences (branding, help articles, notification copy overrides, chat hours): tenant console T09, T13, T14.

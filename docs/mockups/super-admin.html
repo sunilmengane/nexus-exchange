@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nexus Super Admin Mock-ups</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: the platform owner's control room, dense, calm, exact
+   (super admin console, batch 3; shares the tenant console's components with a violet platform accent from the prototype)
+   IDEA the shipped tenant console itself, running in the browser, with review notes in a side drawer
+   PICTURE the live console: KPI row and volume chart, queues that empty as you decide, a pricing dial that moves the rate
+   COLOUR white cards on cool grey, ink #0f1b2d, tenant blue accent (changes when Branding is published), green ok, amber wait, red trouble
+   TYPE Inter, 13 to 15px for data, 26px page titles, tabular figures
+   LAYOUT laptop: sidebar | top bar + page; notes drawer slides over from the right. Phone: top bar with menu, cards stack, tables scroll */
+:root{color-scheme:light;--b:#6a4cff;--bs:color-mix(in srgb,var(--b) 10%,#fff);--bg:#f4f6fa;--card:#fff;--t:#0f1b2d;--m:#5f6f86;--l:#e3e8ef;--ok:#12a160;--bad:#e5484d;--warn:#d98a00;--teal:#0a7f93}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--t);font:14px/1.45 Inter,system-ui,-apple-system,Segoe UI,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid color-mix(in srgb,var(--b) 45%,transparent);outline-offset:1px}
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100%}
+.side{background:#fff;border-right:1px solid var(--l);position:sticky;top:0;height:100vh;overflow:auto;display:flex;flex-direction:column;padding:14px 10px}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 14px}
+.lg{width:36px;height:36px;border-radius:11px;background:linear-gradient(135deg,#6a4cff,#9a7bff);box-shadow:0 8px 18px -8px var(--b);color:#fff;display:grid;place-items:center;font-weight:800;overflow:hidden;flex:none}
+.lg img{width:100%;height:100%;object-fit:cover}
+.brand b{display:block;font-size:15px}.brand small{color:var(--m);font-size:12px}.brand .badge{display:inline-block;margin-top:4px;padding:2px 8px;border-radius:6px;background:var(--b);color:#fff;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}.brand b{white-space:nowrap}
+.nv h6{font-size:11.5px;color:var(--m);margin:14px 10px 4px;font-weight:600}
+.nl{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;padding:8px 10px;border-radius:9px;font-size:14px;color:#334155;text-align:left;min-height:38px}
+.nl svg{width:18px;height:18px;flex:none;color:#7b8aa0}
+.nl:hover{background:#f1f4f9}
+.nl.on{background:var(--bs);color:var(--b);font-weight:600}.nl.on svg{color:var(--b)}
+.nl .ct{margin-left:auto;background:var(--bad);color:#fff;border-radius:999px;font-size:11px;font-weight:700;padding:1px 7px}
+.nl .ct.mu{background:#e8edf4;color:#475569}
+.side .foot{margin-top:auto;padding:12px 8px 4px;font-size:12px;color:var(--m)}
+.main{display:flex;flex-direction:column;min-height:100vh}
+.tbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:10px 22px;background:rgba(244,246,250,.9);backdrop-filter:blur(10px);border-bottom:1px solid var(--l)}
+.burger{display:none}
+.srch{flex:1;max-width:460px;display:flex;align-items:center;gap:8px;height:40px;border:1px solid var(--l);background:#fff;border-radius:10px;padding:0 12px;color:var(--m);text-align:left}
+.srch kbd{margin-left:auto;font:600 11px Inter;border:1px solid var(--l);border-radius:5px;padding:1px 6px;background:#f6f8fb}
+.ibn{width:40px;height:40px;border-radius:10px;border:1px solid var(--l);background:#fff;display:grid;place-items:center;position:relative;flex:none}
+.ibn svg{width:18px;height:18px}
+.dot{position:absolute;top:8px;right:9px;width:8px;height:8px;border-radius:50%;background:var(--bad);border:2px solid #fff}
+.me{display:flex;align-items:center;gap:8px;border:1px solid var(--l);background:#fff;border-radius:10px;height:40px;padding:0 10px 0 4px}
+.av{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:12px;background:#e6efff;color:#1f55d0}
+.me small{display:block;font-size:11.5px;color:var(--m);line-height:1.1}
+.page{padding:22px;max-width:1360px;width:100%;margin:0 auto;animation:fade .25s}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}}
+.ph{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin-bottom:16px}
+.ph h1{font-size:26px;letter-spacing:-.02em;margin:0;line-height:1.15}
+.ph p{margin:2px 0 0;color:var(--m)}
+.ph .sp{flex:1}
+.card{background:var(--card);border:1px solid var(--l);border-radius:14px;padding:16px}
+.card h3{font-size:15px;margin:0 0 2px}.card .sub{color:var(--m);font-size:13px;margin:0 0 12px}
+.grid{display:grid;gap:14px}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.kpi small{color:var(--m);font-size:12.5px}
+.kpi b{display:block;font-size:24px;letter-spacing:-.02em;margin:2px 0;font-variant-numeric:tabular-nums}
+.up{color:#0c7a48;font-size:12.5px;font-weight:600}.dn{color:#c22b30;font-size:12.5px;font-weight:600}
+.btn{height:38px;border-radius:10px;border:1px solid var(--l);background:#fff;padding:0 14px;font-weight:600;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.btn svg{width:16px;height:16px}
+.btn:hover{border-color:#c9d3e0}
+.btn.pri{background:var(--b);border-color:var(--b);color:#fff}
+.btn.pri:hover{filter:brightness(1.07)}
+.btn.red{color:#c22b30;border-color:#f2c4c6}.btn.red.fill{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn.grn{background:var(--ok);border-color:var(--ok);color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed;filter:none}
+.btn.sm{height:32px;padding:0 10px;font-size:13px}
+.seg{display:inline-flex;background:#e9edf3;border-radius:10px;padding:3px}
+.seg button{border:0;background:none;height:32px;padding:0 12px;border-radius:8px;font-weight:600;color:var(--m);font-size:13px}
+.seg button.on{background:#fff;color:var(--t);box-shadow:0 1px 2px rgba(15,27,45,.12)}
+.chip{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;white-space:nowrap}
+.chip svg{width:12px;height:12px}
+.c-ok{background:#e3f6ec;color:#0c7a48}.c-pr{background:#e6efff;color:#1f55d0}.c-bad{background:#fde8e8;color:#c22b30}.c-wn{background:#fff3dc;color:#9a6200}.c-mu{background:#eef1f5;color:#5b6b80}.c-vi{background:#f0e9ff;color:#6a3fc7}
+.fchips{display:flex;gap:6px;flex-wrap:wrap}
+.fchip{border:1px solid var(--l);background:#fff;border-radius:999px;height:32px;padding:0 12px;font-size:13px;font-weight:600;color:#475569}
+.fchip b{font-weight:700;color:var(--m);margin-left:4px}
+.fchip.on{background:var(--t);border-color:var(--t);color:#fff}.fchip.on b{color:#cbd5e1}
+.inp{height:38px;border:1px solid var(--l);border-radius:10px;background:#fff;padding:0 12px;width:100%;font-size:14px}
+textarea.inp{height:auto;padding:10px 12px;resize:vertical;min-height:76px}
+.inpw{display:flex;align-items:center;gap:8px;height:38px;border:1px solid var(--l);border-radius:10px;background:#fff;padding:0 10px;color:var(--m)}
+.inpw input{border:0;outline:0;background:none;width:100%;height:100%;font-size:14px;color:var(--t)}
+.inpw svg{width:16px;height:16px;flex:none}
+label.l{display:block;font-size:12.5px;color:var(--m);font-weight:600;margin:0 0 5px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;font-size:12px;color:var(--m);font-weight:600;padding:10px 12px;border-bottom:1px solid var(--l);white-space:nowrap;background:#fafbfd}
+td{padding:11px 12px;border-bottom:1px solid #eef1f5;white-space:nowrap}
+tbody tr{cursor:pointer;transition:background .12s}
+tbody tr:hover{background:#f7f9fc}
+tr.sel{background:var(--bs)!important}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.tw{border:1px solid var(--l);border-radius:14px;background:#fff;overflow:hidden}
+.tfoot{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;color:var(--m);font-size:13px;flex-wrap:wrap;gap:8px}
+.mu{color:var(--m)}
+.row{display:flex;align-items:center;gap:10px}
+.g{flex:1}
+.li{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #eef1f5;width:100%;border-left:0;border-right:0;border-top:0;background:none;text-align:left}
+.li:last-child{border-bottom:0}
+.li small{display:block;color:var(--m);font-size:12.5px}
+.ico{flex:none;width:34px;height:34px;border-radius:10px;display:grid;place-items:center}
+.ico svg{width:17px;height:17px}
+.i-bad{background:#fde8e8;color:#c22b30}.i-wn{background:#fff3dc;color:#9a6200}.i-pr{background:#e6efff;color:#1f55d0}.i-vi{background:#f0e9ff;color:#6a3fc7}.i-ok{background:#e3f6ec;color:#0c7a48}
+.bar{height:8px;border-radius:9px;background:#eef1f5;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--b);border-radius:9px;transition:width .4s}
+.fig{position:relative;height:250px}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.fin-h{display:flex;align-items:flex-end;gap:12px;margin:22px 0 10px}.fin-h h2{font-size:18px;margin:0;letter-spacing:-.01em}.fin-h p{margin:2px 0 0;color:var(--m);font-size:13px}
+.wf{display:grid;grid-template-columns:minmax(120px,190px) 1fr 96px;gap:8px 12px;align-items:center;font-size:13px}.wf .tr{position:relative;height:26px;background:#f4f6fa;border-radius:6px}.wf .tr i{position:absolute;top:0;bottom:0;border-radius:4px;transition:all .4s}.wf{grid-auto-flow:row dense}.wf>span:not(.am){grid-column:1}.wf .tr{grid-column:2}.wf .am{grid-column:3;text-align:right;font-variant-numeric:tabular-nums;font-weight:700}.wf .tot{border-top:1px solid var(--l);padding-top:8px}
+[data-tt]{position:relative}[data-tt]:hover::after{content:attr(data-tt);position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);background:var(--t);color:#fff;font-size:12px;font-weight:500;padding:6px 9px;border-radius:8px;white-space:pre;z-index:20;pointer-events:none;line-height:1.4;text-align:left}
+.ue{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}.ue .card small{color:var(--m);font-size:12.5px;display:flex;align-items:center;gap:5px}.ue .card b{display:block;font-size:22px;margin:3px 0;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.ue .card span{font-size:12px;color:var(--m)}.ue .q{width:15px;height:15px;border-radius:50%;border:1px solid #c5cfdc;display:inline-grid;place-items:center;font-size:10px;color:var(--m);cursor:help}
+.mbars{display:flex;align-items:flex-end;gap:6px;height:180px;padding-top:8px}.mbars .col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;cursor:default;min-width:0}.mbars .col:hover .st{filter:brightness(.92)}.mbars .st{width:100%;max-width:34px;display:flex;flex-direction:column;gap:2px}.mbars .st i{display:block;border-radius:4px 4px 0 0}.mbars .st i+i{border-radius:0 0 2px 2px}.mbars .col small{font-size:11px;color:var(--m);margin-top:6px}.mbars .fc{border:1.5px dashed var(--b);background:repeating-linear-gradient(135deg,rgba(31,107,255,.12) 0 4px,transparent 4px 8px)!important;border-radius:4px 4px 0 0}
+.lgd{display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:var(--m);margin-top:10px}.lgd span{display:inline-flex;align-items:center;gap:6px}.lgd i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.seg2{display:flex;gap:2px;height:14px;border-radius:7px;overflow:hidden;margin:6px 0 10px}.seg2 i{display:block;height:100%}
+.ml{display:grid;grid-template-columns:12px 1fr auto 44px;gap:6px 8px;align-items:center;font-size:13px}.ml i{width:10px;height:10px;border-radius:3px}.ml b{font-variant-numeric:tabular-nums;text-align:right}.ml em{font-style:normal;color:var(--m);text-align:right;font-variant-numeric:tabular-nums}
+.ring{--p:88;width:112px;height:112px;border-radius:50%;background:conic-gradient(var(--b) calc(var(--p)*1%),#e8eef8 0);display:grid;place-items:center;flex:none}.ring>div{width:88px;height:88px;border-radius:50%;background:#fff;display:grid;place-items:center;text-align:center}.ring b{font-size:20px}.ring small{display:block;font-size:11px;color:var(--m)}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #eef1f5;font-size:13px}.kv:last-child{border:0}.kv b{font-variant-numeric:tabular-nums}
+.cc{font-size:.86em;font-weight:600;color:var(--m);letter-spacing:.02em;white-space:nowrap}
+.tip{position:absolute;pointer-events:none;background:var(--t);color:#fff;font-size:12px;border-radius:8px;padding:6px 9px;white-space:nowrap;transform:translate(-50%,-110%);opacity:0;transition:opacity .1s}
+.feed-new{animation:hl 2.4s}
+@keyframes hl{0%{background:var(--bs)}100%{background:transparent}}
+.alert{border-radius:12px;padding:11px 14px;display:flex;gap:10px;font-size:13.5px;margin-bottom:14px;align-items:flex-start}
+.alert>svg{flex:none;width:18px;height:18px;margin-top:1px}
+.a-bad{background:#fdecec;color:#8c1d21}.a-wn{background:#fff5e0;color:#7a4c00}.a-in{background:#eaf1ff;color:#1c3f8f}.a-ok{background:#e4f7ee;color:#0b5e38}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #eef1f5;font-size:13.5px}
+.kv:last-child{border:0}.kv span{color:var(--m)}.kv b{font-weight:600;text-align:right}
+.tl{position:relative;padding-left:26px;margin-top:4px}
+.tl>div{position:relative;padding-bottom:14px}
+.tl>div::before{content:"";position:absolute;left:-18px;top:18px;bottom:0;width:2px;background:#e3e8ef}
+.tl>div:last-child{padding-bottom:0}.tl>div:last-child::before{display:none}
+.tl i{position:absolute;left:-26px;top:1px;width:18px;height:18px;border-radius:50%;background:#dfe6ef;display:grid;place-items:center;color:#fff}
+.tl i svg{width:11px;height:11px}
+.tl .d i{background:var(--ok)}.tl .x i{background:var(--bad)}.tl .a i{background:var(--b)}.tl .r i{background:var(--warn)}
+.tl b{font-weight:600}.tl small{display:block;color:var(--m);font-size:12.5px}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(520px,100%);background:#fff;z-index:60;box-shadow:-20px 0 50px rgba(15,27,45,.16);transform:translateX(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column}
+.drawer.on{transform:none}
+.dh{display:flex;align-items:center;gap:10px;padding:16px 18px;border-bottom:1px solid var(--l)}
+.dh h2{margin:0;font-size:18px}
+.db{flex:1;overflow:auto;padding:18px}
+.df{border-top:1px solid var(--l);padding:12px 18px;display:flex;gap:8px;flex-wrap:wrap}
+.scrim{position:fixed;inset:0;background:rgba(15,27,45,.32);z-index:55;opacity:0;pointer-events:none;transition:opacity .2s}
+.scrim.on{opacity:1;pointer-events:auto}
+.modal{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:16px;background:rgba(15,27,45,.4);animation:fade .15s}
+.modal>div{background:#fff;border-radius:16px;width:min(480px,100%);max-height:90vh;overflow:auto;box-shadow:0 30px 60px rgba(15,27,45,.3)}
+.mh{padding:18px 20px 0}.mh h2{margin:0 0 4px;font-size:18px}.mh p{margin:0;color:var(--m)}
+.mb{padding:16px 20px}.mf{padding:12px 20px 18px;display:flex;justify-content:flex-end;gap:8px}
+.toasts{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:90;display:flex;flex-direction:column;gap:8px;align-items:center}
+.toast{background:var(--t);color:#fff;border-radius:12px;padding:10px 14px;font-size:13.5px;display:flex;gap:9px;align-items:center;box-shadow:0 10px 30px rgba(15,27,45,.25);animation:tin .25s}
+.toast svg{width:16px;height:16px;flex:none;color:#5fe0a0}
+@keyframes tin{from{opacity:0;transform:translateY(10px)}}
+.pal{position:fixed;inset:0;z-index:85;background:rgba(15,27,45,.35);display:flex;justify-content:center;align-items:flex-start;padding:12vh 16px 16px;animation:fade .12s}
+.pal>div{background:#fff;border-radius:14px;width:min(560px,100%);box-shadow:0 30px 60px rgba(15,27,45,.3);overflow:hidden}
+.pal .inpw{border:0;border-bottom:1px solid var(--l);border-radius:0;height:52px;padding:0 16px}
+.pal .inpw input{font-size:16px}
+.pl{max-height:50vh;overflow:auto;padding:6px}
+.pl button{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;border-radius:9px;padding:9px 10px;text-align:left}
+.pl button.on,.pl button:hover{background:var(--bs)}
+.pl small{color:var(--m);margin-left:auto;font-size:12px}
+.pl h6{margin:8px 10px 2px;font-size:11.5px;color:var(--m)}
+.qd{display:grid;grid-template-columns:330px minmax(0,1fr);gap:14px;align-items:start}
+.ql{background:#fff;border:1px solid var(--l);border-radius:14px;overflow:hidden}
+.qi{display:flex;gap:10px;align-items:center;width:100%;border:0;border-bottom:1px solid #eef1f5;background:none;padding:12px 14px;text-align:left;transition:background .15s,opacity .3s,transform .3s}
+.qi:last-child{border-bottom:0}
+.qi.on{background:var(--bs);box-shadow:inset 3px 0 0 var(--b)}
+.qi small{display:block;color:var(--m);font-size:12.5px}
+.qi.out{opacity:0;transform:translateX(-30px)}
+.sla{font-variant-numeric:tabular-nums;font-size:12px;font-weight:700}
+.docv{position:relative;border-radius:12px;overflow:hidden;background:linear-gradient(135deg,#f2eee2,#e4dcc6);aspect-ratio:1.45;border:1px solid #d9cfb4}
+.docv .wm{position:absolute;inset:0;display:flex;flex-wrap:wrap;align-content:space-around;justify-content:space-around;transform:rotate(-22deg) scale(1.3);pointer-events:none;opacity:.16;font-weight:700;font-size:12px;color:#7a1d1d;gap:8px 30px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--l);margin-bottom:16px;overflow-x:auto}
+.tabs button{border:0;background:none;padding:10px 12px;font-weight:600;color:var(--m);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs button.on{color:var(--b);border-bottom-color:var(--b)}
+.tabs button b{background:#eef1f5;color:#475569;border-radius:999px;font-size:11.5px;padding:1px 7px;margin-left:5px}
+.mask{font-variant-numeric:tabular-nums}
+.rev{border:0;background:none;color:var(--b);font-weight:600;font-size:12.5px;padding:0 0 0 6px}
+input[type=range]{width:100%;accent-color:var(--b);height:28px}
+.rs{display:flex;flex-direction:column;gap:0}
+.rs>div{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px}
+.rs .arrow{height:18px;margin-left:30px;border-left:2px dashed #cfd8e3}
+.big{font-size:30px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.empty{text-align:center;padding:48px 20px}
+.empty .ico{width:64px;height:64px;border-radius:20px;margin:0 auto 12px}
+.empty .ico svg{width:30px;height:30px}
+.skel{border-radius:8px;background:linear-gradient(90deg,#eef2f7,#f8fafc,#eef2f7);background-size:200% 100%;animation:sh 1.1s linear infinite;height:14px}
+@keyframes sh{to{background-position:-200% 0}}
+.bub{max-width:78%;border-radius:14px;padding:10px 12px;margin:8px 0;font-size:14px}
+.bub.c{background:#f1f4f9;border-top-left-radius:4px}
+.bub.s{background:var(--bs);margin-left:auto;border-top-right-radius:4px}
+.bub small{display:block;color:var(--m);font-size:11.5px;margin-top:4px}
+.sw{width:40px;height:40px;border-radius:10px;border:1px solid var(--l);padding:0;overflow:hidden;cursor:pointer}
+.phn{width:230px;border-radius:32px;background:#0e1620;padding:8px;flex:none;margin:0 auto}
+.phn>div{border-radius:25px;background:#f5f7fb;overflow:hidden;height:420px;padding:28px 12px 12px;font-size:11px}
+.notes-btn{position:fixed;right:18px;bottom:18px;z-index:50;height:44px;border-radius:999px;border:0;background:var(--teal);color:#fff;font-weight:700;padding:0 16px;display:flex;gap:8px;align-items:center;box-shadow:0 10px 24px -8px rgba(10,127,147,.6)}
+.notes-btn svg{width:18px;height:18px}
+.nd{position:fixed;top:0;right:0;bottom:0;width:min(380px,100%);background:#fff;z-index:70;border-left:1px solid var(--l);box-shadow:-20px 0 50px rgba(15,27,45,.12);transform:translateX(105%);transition:transform .28s;display:flex;flex-direction:column}
+.nd.on{transform:none}
+.nd .db h3{font-size:22px;letter-spacing:-.02em;margin:2px 0 8px;line-height:1.2}
+.nd h4{font-size:12.5px;color:var(--m);margin:16px 0 6px}
+.nd ul{margin:0;padding-left:18px}.nd li{margin:0 0 6px}
+.nd .n{font-size:12.5px;color:var(--teal);font-weight:700}
+.try{background:#e6f4f6;border-radius:10px;padding:10px 12px;font-size:13.5px;color:#0b4f5c}
+.nd .sample{font-size:12.5px;color:var(--m);border-top:1px solid var(--l);margin-top:18px;padding-top:10px}
+.menu{position:absolute;right:0;top:46px;background:#fff;border:1px solid var(--l);border-radius:12px;box-shadow:0 20px 40px rgba(15,27,45,.15);width:260px;padding:6px;z-index:40;animation:fade .12s}
+.menu button{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;padding:8px 10px;border-radius:8px;text-align:left}
+.menu button:hover{background:#f3f6fa}
+.menu h6{margin:6px 10px 4px;font-size:11.5px;color:var(--m)}
+.menu .on{background:var(--bs);color:var(--b);font-weight:600}
+.diff{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12.5px;white-space:normal}
+.diff div{border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,monospace}
+.diff .o{background:#fdecec}.diff .n2{background:#e4f7ee}
+tr.newrow td{background:#fffbe8}
+.k{display:inline-block;border:1px solid var(--l);border-bottom-width:2px;border-radius:5px;padding:0 5px;font-size:11px;font-weight:700;background:#fff;color:#475569}
+.pulse{animation:pl 1.4s infinite}@keyframes pl{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+@media(max-width:1100px){.qd{grid-template-columns:1fr}}
+@media(max-width:900px){.app{grid-template-columns:minmax(0,1fr)}.side{position:fixed;left:0;top:0;bottom:0;width:260px;z-index:75;transform:translateX(-105%);transition:transform .25s;box-shadow:20px 0 40px rgba(15,27,45,.15)}.side.on{transform:none}.burger{display:grid}.tbar{padding:10px 14px}.page{padding:16px 14px 80px}.me .nm{display:none}.srch kbd{display:none}}
+@media(max-width:600px){.wf{grid-template-columns:1fr auto;gap:4px 10px}.wf .am{grid-column:2}.wf .tr{grid-column:1/-1;height:16px;margin-bottom:8px}.fin-h{flex-wrap:wrap}.mbars{gap:3px}.mbars .col small{font-size:9.5px}.srch span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.srch span::after{content:""}.srch{min-width:0;flex:1}.srch svg{flex-shrink:0}.ph h1{font-size:22px}.diff{grid-template-columns:1fr}.notes-btn span{display:none}.notes-btn{padding:0 13px}}
+.sys{border:0;background:#efeaff;color:#5532e0;border-radius:999px;height:30px;padding:0 12px;font-size:12.5px;font-weight:700;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}.sys i{width:7px;height:7px;border-radius:50%;background:currentColor}.sys.warn{background:#fff3dc;color:#9a6200}
+.tgl{width:40px;height:23px;border-radius:999px;border:0;background:#dfe4ec;position:relative;padding:0;flex:none;transition:background .2s}.tgl::after{content:"";position:absolute;top:3px;left:3px;width:17px;height:17px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform .2s}.tgl.on{background:var(--b)}.tgl.on::after{transform:translateX(17px)}.tgl:disabled{opacity:.5}
+.tlogo{width:34px;height:34px;border-radius:10px;color:#fff;font-weight:800;display:grid;place-items:center;flex:none;font-size:14px;box-shadow:0 6px 14px -8px rgba(0,0,0,.5)}
+.hb{display:inline-flex;align-items:center;gap:8px}.hb .bar{width:70px;height:6px}.hb b{font-variant-numeric:tabular-nums;width:24px}
+.pln{display:inline-block;font-size:9.5px;font-weight:800;letter-spacing:.08em;padding:2px 7px;border-radius:6px;background:#eef1f5;color:#64748b;margin-left:auto}
+.nl.dis{color:#94a3b8;cursor:default}
+.steps{display:flex;flex-direction:column;gap:2px}.steps button{display:flex;align-items:center;gap:10px;border:0;background:none;padding:9px 10px;border-radius:9px;text-align:left;font-weight:600;color:var(--m)}.steps button i{width:24px;height:24px;border-radius:50%;border:2px solid #cfd8e3;display:grid;place-items:center;font-style:normal;font-size:12px;flex:none}.steps button.on{background:var(--bs);color:var(--b)}.steps button.on i{border-color:var(--b)}.steps button.dn i{background:var(--ok);border-color:var(--ok);color:#fff}
+.plan{border:1.5px solid var(--l);border-radius:14px;padding:14px;background:#fff;text-align:left;width:100%}.plan.on{border-color:var(--b);box-shadow:0 0 0 3px color-mix(in srgb,var(--b) 18%,transparent)}
+.srow{display:flex;gap:16px;align-items:center;padding:14px 0;border-bottom:1px solid #eef1f5}.srow:last-child{border-bottom:0}.srow b{font-size:14px}.srow small{display:block}.sctl{flex:none}.steps button svg{flex:none}
+.spk{display:flex;align-items:flex-end;gap:3px;height:64px}.spk i{flex:1;border-radius:3px 3px 0 0;min-width:0}
+#iqd{grid-template-columns:360px minmax(0,1fr)}@media(max-width:1100px){#iqd{grid-template-columns:1fr}}
+.banner .btn{color:var(--t)}.banner{position:sticky;top:0;z-index:30;background:#1d1240;color:#fff;padding:10px 18px;display:flex;gap:12px;align-items:center;font-size:13.5px}
+.mx th,.mx td{text-align:center}.mx th:first-child,.mx td:first-child{text-align:left}
+.gauge{height:10px;border-radius:9px;background:#eef1f5;position:relative;overflow:visible}.gauge i{display:block;height:100%;border-radius:9px}.gauge em{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--t)}
+.ticker{font-variant-numeric:tabular-nums;transition:color .3s}.ticker.up{color:var(--ok)}.ticker.dn{color:var(--bad)}
+.split{display:flex;height:34px;border-radius:9px;overflow:hidden;gap:2px;margin:10px 0}.split i{display:grid;place-items:center;color:#fff;font-size:12px;font-weight:700;font-style:normal}
+@media(max-width:760px){#wzg,#setg{grid-template-columns:1fr!important}.srow{flex-wrap:wrap}.steps{flex-direction:row;overflow-x:auto}.steps button{white-space:nowrap;flex:none}}
+@media(max-width:900px){.tcreate{display:none}.sys{display:none}}
+</style>
+</head>
+<body>
+<div class="app">
+ <aside class="side" id="side"></aside>
+ <div class="main">
+  <header class="tbar">
+   <button class="ibn burger" data-act="side" aria-label="Open menu"></button>
+   <button class="srch" data-act="pal" aria-label="Search everything"></button>
+   <span style="flex:1"></span>
+   <button class="sys" id="sys" data-go="health"></button>
+   <button class="btn pri tcreate" data-go="create"></button>
+   <button class="ibn" id="bell" data-act="bell" aria-label="Notifications"></button>
+   <div style="position:relative"><button class="me" data-act="me" id="me" aria-haspopup="true"></button><div id="menu"></div></div>
+  </header>
+  <main class="page" id="page"></main>
+ </div>
+</div>
+<div class="scrim" id="scrim" data-act="closeAll"></div>
+<aside class="drawer" id="drawer" aria-label="Details"></aside>
+<aside class="nd" id="nd" aria-label="Review notes"></aside>
+<button class="notes-btn" data-act="notes" id="nbtn"></button>
+<div id="mdl"></div><div id="palc"></div><div class="toasts" id="toasts"></div>
+<script>
+{
+/* ---------- icons ---------- */
+const P={home:'M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',tx:'M7 7h13l-4-4M17 17H4l4 4',users:'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',shield:'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',sc:'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4',tag:'M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8zM7 7h.01',help:'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',team:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M22 11h-6',brush:'M12 19l7-7 3 3-7 7-3-3zM18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5zM2 2l7.6 7.6M11 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',audit:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 15l2 2 4-4',srch:'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',bell:'M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',menu:'M3 6h18M3 12h18M3 18h18',x:'M18 6 6 18M6 6l12 12',chk:'M20 6 9 17l-5-5',alert:'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',chev:'M9 18l6-6-6-6',down:'M6 9l6 6 6-6',dl:'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',eye:'M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',lock:'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',ref:'M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15',up:'M12 19V5M5 12l7-7 7 7',send:'M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z',note:'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',plus:'M12 5v14M5 12h14',info:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01',book:'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15zM20 17v5H6.5A2.5 2.5 0 0 1 4 19.5',ice:'M12 2v20M17 5l-5 5-5-5M17 19l-5-5-5 5M2 12h20M5 7l5 5-5 5M19 7l-5 5 5 5',key:'M15 7a4 4 0 1 1-3.9 5H3v3h3v3h3v-3h2.1A4 4 0 0 1 15 7z',upl:'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',mail:'M4 4h16v16H4zM22 6l-10 7L2 6',arrow:'M5 12h14M13 6l6 6-6 6',link:'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7'};
+const ic=(n,a='')=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${a}><path d="${P[n]}"/></svg>`;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const m2=n=>n.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2});
+const m0=n=>Math.round(n).toLocaleString('en-GB');
+const gbp=n=>'£'+m2(n);
+const now=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const ini=n=>n.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
+const AVC=[['#e3edff','#1f55d0'],['#dff4ec','#0d7a5a'],['#fff0d2','#946000'],['#efe6ff','#6a3fc7'],['#ffe4ea','#b42345']];
+const av=(n,z=32)=>{let h=0;for(const c of n)h=(h*31+c.charCodeAt(0))%997;const [b,f]=AVC[h%5];return `<span class="av" style="width:${z}px;height:${z}px;background:${b};color:${f};font-size:${z>40?15:12}px">${ini(n)}</span>`};
+
+/* ---------- data ---------- */
+const $=s=>document.querySelector(s);
+const NXI=`<svg viewBox="0 0 24 24" width="60%" height="60%" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5.5 5.5 9 9 12.5M5.5 9H16M15 11.5l3.5 3.5-3.5 3.5M18.5 15H8"/></svg>`;
+const GB=v=>'£'+Math.round(v).toLocaleString('en-GB');
+const GBk=v=>v>=1e6?'£'+(v/1e6).toFixed(2)+'M':v>=1e3?'£'+Math.round(v/1e3)+'k':'£'+Math.round(v);
+const TEN0=[
+ {id:'nx',n:'Nexus Exchange',d:'nexusexchange.co.uk',plan:'Enterprise',st:'Live',cust:8214,vol:1410000,tx:4602,rev:11311,ten:21150,g:11.8,h:94,c:'#1f6bff',reg:'Agent of principal',ref:'FRN 902114 (agent)',since:'Mar 2025',mode:'First-line',kyc:5,holds:3,scr:2,succ:98.6},
+ {id:'mo',n:'Mosaic Pay',d:'mosaicpay.com',plan:'Growth',st:'Live',cust:3960,vol:680000,tx:2210,rev:5226,ten:9840,g:14.2,h:96,c:'#e8833a',reg:'Agent of principal',ref:'FRN 903377 (agent)',since:'Jun 2025',mode:'First-line',kyc:3,holds:1,scr:1,succ:98.9},
+ {id:'sa',n:'Sahel Send',d:'sahelsend.co.uk',plan:'Starter',st:'Live',cust:1180,vol:310000,tx:1020,rev:2412,ten:4310,g:6.1,h:84,c:'#d6409f',reg:'Introducer',ref:'Introducer agreement IA-0031',since:'Aug 2025',mode:'Status only',kyc:2,holds:1,scr:0,succ:97.8},
+ {id:'ba',n:'Baobab Money',d:'baobab.money',plan:'Growth',st:'Live',cust:940,vol:240000,tx:860,rev:2216,ten:3920,g:3.4,h:91,c:'#16a34a',reg:'Agent of principal',ref:'FRN 904120 (agent)',since:'Sep 2025',mode:'First-line',kyc:1,holds:0,scr:1,succ:98.7},
+ {id:'au',n:'Aurora Remit',d:'aurora-remit.com',plan:'Starter',st:'Live',cust:410,vol:86000,tx:330,rev:878,ten:1290,g:-2.1,h:88,c:'#7c5cff',reg:'Distributor',ref:'Distributor DS-0012',since:'Oct 2025',mode:'Status only',kyc:0,holds:0,scr:0,succ:98.2},
+ {id:'ce',n:'Cedar Transfers',d:'cedar.nexusexchange.co.uk',plan:'Starter',st:'Trial',cust:42,vol:9000,tx:51,rev:76,ten:90,g:0,h:72,c:'#0ea5c6',reg:'Agent of principal',ref:'Pending FCA registration',since:'Nov 2026',mode:'Status only',kyc:4,holds:0,scr:0,succ:96.1},
+ {id:'de',n:'Delta Send',d:'deltasend.co.uk',plan:'Growth',st:'Suspended',cust:680,vol:0,tx:0,rev:500,ten:0,g:-100,h:41,c:'#e5484d',reg:'Agent of principal',ref:'FRN 901876 (agent)',since:'Feb 2025',mode:'First-line',kyc:0,holds:0,scr:0,succ:0}];
+const HF={nx:[['Volume trend',+18,'Up 11.8% on last month'],['Success rate',+16,'98.6% delivered first time'],['Complaints',+14,'0.03% of transfers'],['Chargebacks and fraud',+15,'0.02%'],['Invoices',+15,'Nothing overdue'],['ID check backlog',+8,'5 waiting, 1 near deadline'],['Compliance alerts',+8,'1 sanctions match escalated']],
+ de:[['Volume trend',0,'No transfers while suspended'],['Success rate',+6,'Last month 96.0%'],['Complaints',+4,'0.4%, high'],['Chargebacks and fraud',+3,'0.9%, high'],['Invoices',0,'£1,000 overdue 34 days'],['ID check backlog',+14,'None'],['Compliance alerts',+14,'None open']]};
+const hf=id=>HF[id]||[['Volume trend',+15,'Growing'],['Success rate',+16,'Above 97.5%'],['Complaints',+14,'Low'],['Chargebacks and fraud',+14,'Low'],['Invoices',+15,'Nothing overdue'],['ID check backlog',+12,'Within deadline'],['Compliance alerts',+10,'Nothing escalated']];
+const FEAT=[['wallet','Multi-currency wallet','All plans'],['req','Receive money requests','All plans'],['brand','Custom branding','All plans'],['card','Card funding (3-D Secure)','Growth and up'],['dom','Custom domain','Growth and up'],['app','White-label mobile apps','Growth and up'],['prio','Priority support','Growth and up'],['biz','Business accounts','Enterprise'],['fee','Tenant fee add-on','Growth and up'],['showm','Show Nexus margin to tenant','Off by default']];
+const FON0={nx:'wallet req brand card dom app prio biz fee',mo:'wallet req brand card dom app prio fee',sa:'wallet req brand',ba:'wallet req brand card dom app prio',au:'wallet req brand',ce:'wallet req brand',de:'wallet req brand card dom app prio'};
+const MLRO0=[
+ {ref:'NX-48208',ten:'nx',who:'Femi Johnson (GB)',to:'Bola Johnson (NG) · Zenith',amt:2400,type:'Sanctions match',sev:'High',sub:'"Bola Johnson" vs UK list entry "Bola Johnson Adewale", 86% name match, date of birth on file differs',age:'2 h 10 min',links:[['Same recipient account','Paid by 1 other customer at Mosaic Pay (Kunle Ade, £900, 14 Nov)'],['Same device','No other accounts'],['Customer history','23 transfers since Jan 2025, none held']]},
+ {ref:'MO-22917',ten:'mo',who:'Kunle Ade (GB)',to:'Bola Johnson (NG) · Zenith',amt:900,type:'Linked to escalated case',sev:'Medium',sub:'Paid the same Zenith account as NX-48208 at a different tenant',age:'1 h 52 min',links:[['Same recipient account','Linked to NX-48208 at Nexus Exchange'],['Velocity','3 transfers in 6 days, usual is 1 a month'],['Customer history','Joined Jun 2026, tier 1']]},
+ {ref:'SA-10442',ten:'sa',who:'Hadiza Bello (GB)',to:'Musa Bello (NG) · First Bank',amt:3100,type:'Rule hit: structuring',sev:'Medium',sub:'4 transfers just under £1,000 within 48 hours, then one of £3,100',age:'5 h 04 min',links:[['Pattern','£980, £960, £990, £950 then £3,100'],['Source of funds','Payslip on file covers £2,800 a month'],['Customer history','Tier 2 since Mar 2026']]}];
+const STAFF0=[['Amara Obi','amara@nexusexchange.co.uk','Owner','On','Now'],['Dr Kemi Ojo','kemi.ojo@nexusexchange.co.uk','MLRO','On','8 min ago'],['Raj Patel','raj@nexusexchange.co.uk','Finance','On','1 h ago'],['Lena Fischer','lena@nexusexchange.co.uk','Operations','On','Yesterday'],['Tom Wright','tom@onpoint.dev','Engineer (break-glass)','On','3 days ago']];
+const ROLES={Owner:['Everything, including tenants, pricing and staff','Approve changes made by others (maker-checker)'],MLRO:['All compliance queues across tenants','Decide escalated cases and file SARs (only role that sees the SAR register)','Approve tenant go-live from a compliance view'],Finance:['Revenue, commission, billing and treasury','Approve pricing and ledger changes made by others'],Operations:['Tenants, corridors, providers and system health','Fail over providers and pause corridors'],'Engineer (break-glass)':['No access by default','Time-boxed access after approval, every action logged']};
+const AUD0=[['Today 09:41','Dr Kemi Ojo','MLRO','Escalation opened','Nexus Exchange · NX-48208','10.8.1.21','status: HELD (first line)','status: MLRO_REVIEW'],['Today 09:02','Raj Patel','Finance','Prepared October commission statements','7 tenants','10.8.1.30','—','£39,410 total, awaiting approval'],['Today 08:15','Lena Fischer','Operations','Opened provider incident','Paystack · GTBank payouts','10.8.1.44','status: healthy','status: degraded'],['Yesterday 17:40','Amara Obi','Owner','Viewed tenant console (read-only)','Mosaic Pay','10.8.1.11','—','reason: check pricing complaint, 12 min'],['Yesterday 15:20','Amara Obi','Owner','Suspended tenant','Delta Send','10.8.1.11','status: LIVE','status: SUSPENDED · invoice 34 days overdue, chargebacks 0.9%'],['Yesterday 11:05','Raj Patel','Finance','Changed fee schedule','GBP to NGN · Card','10.8.1.30','£2.40 under £1,000','£2.50 under £1,000 (approved by Amara Obi)']];
+const INV0=[['nx','Enterprise',1500,2761,'Draft'],['mo','Growth',500,1326,'Draft'],['sa','Starter',250,612,'Draft'],['ba','Growth',500,516,'Draft'],['au','Starter',250,198,'Draft'],['ce','Starter',0,31,'Draft'],['de','Growth',1000,0,'Overdue']];
+const COM0=[['nx',4602,21150,'Awaiting approval'],['mo',2210,9840,'Awaiting approval'],['sa',1020,4310,'Awaiting approval'],['ba',860,3920,'Awaiting approval'],['au',330,1290,'Awaiting approval'],['ce',51,90,'Awaiting approval']];
+const BRK0=[{id:'BRK-311',src:'Open Banking settlement (TrueLayer)',d:'£302.40 paid by customer not in settlement file',amt:'£302.40',age:'1 day',ten:'nx'},{id:'BRK-312',src:'Payout partner report (Paystack)',d:'Fee charged ₦1,050, expected ₦900',amt:'₦150',age:'2 days',ten:'mo'},{id:'BRK-313',src:'Card acquirer settlement (Stripe)',d:'£80.00 settled twice for SA-10398',amt:'£80.00',age:'3 days',ten:'sa'}];
+const PROV0=[['FX','Airwallex','Primary GBP and EUR to NGN','Live',99.99,210,99.9,'ok'],['FX','Currencycloud','Backup if Airwallex is stale for 60 s','Live',99.97,260,99.8,'ok'],['Pay-in','TrueLayer','Pay by bank (UK, EU)','Live',99.95,640,99.4,'ok'],['Pay-in','Stripe','Debit cards, 3-D Secure','Live',99.99,420,97.9,'ok'],['Payout','Paystack','Nigerian banks, primary','Live',99.20,5400,96.8,'warn'],['Payout','Flutterwave','Nigerian banks and mobile wallets, backup','Live',99.90,3100,99.1,'ok'],['ID checks','Sumsub','Documents, liveness, business checks','Live',99.96,1800,99.6,'ok'],['Screening','ComplyAdvantage','Sanctions, PEP, adverse media','Live',99.98,320,100,'ok'],['Messages','Twilio and Postmark','SMS codes and emails','Live',99.99,180,99.9,'ok']];
+const CORR0=[['GBP','NGN','Bank account','Live','2,000 to 25,000','Minutes',['nx','mo','sa','ba','au','ce']],['GBP','NGN','Mobile wallet (Opay, Moniepoint)','Live','2,000 to 5,000','Minutes',['nx','mo','ba']],['EUR','NGN','Bank account','Live','2,000 to 25,000','Minutes',['nx','mo']],['GBP','GHS','Bank and mobile money','Off',' — ','Same day',[]]];
+const PER={today:{k:.041,lbl:'vs yesterday',t:'Today'},mtd:{k:1,lbl:'vs same days last month',t:'Month to date'},ytd:{k:9.7,lbl:'vs same period last year',t:'Year to date'}};
+const MONS=[['Dec',8.1,2.9,1.5,0.6],['Jan',8.6,3.1,1.75,0],['Feb',8.2,3.0,1.75,0.6],['Mar',9.0,3.4,2.0,0],['Apr',9.5,3.6,2.25,0.6],['May',10.1,3.9,2.5,0],['Jun',10.8,4.2,2.75,0.6],['Jul',11.3,4.4,3.0,0],['Aug',11.9,4.6,3.0,0.6],['Sep',12.6,4.9,3.25,0],['Oct',13.4,5.2,3.5,0.6],['Nov',13.7,5.4,3.5,0,1]];
+const SC=[['FX margin','#6a4cff','Nexus\'s 50 bps on every conversion'],['Transfer fees','#0d9488','£0.60 per transfer charged to tenants'],['Subscriptions','#e08a00','Monthly plan fees'],['Setup fees','#38bdf8','One-off fees for new tenants']];
+
+/* ---------- state ---------- */
+const st={role:'Owner',period:'mtd',ten:TEN0.map(x=>({...x})),tid:'nx',ttab:'overview',tq:'',tplan:'all',tstat:'all',imp:null,fon:Object.fromEntries(Object.entries(FON0).map(([k,v])=>[k,new Set(v.split(' '))])),ftab:'flags',mlro:MLRO0.map(x=>({...x})),msel:0,ctab:'esc',why:'',sar:[['SAR-2026-019','Okon Ventures Ltd (Nexus Exchange)','Submitted to NCA','NCA ref 2026-118842','DAML consent received 12 Nov'],['SAR-2026-018','Peter Ibe (Mosaic Pay)','Submitted to NCA','NCA ref 2026-117301','Exited 3 Nov']],
+ inv:INV0.map(x=>[...x]),com:COM0.map(x=>[...x]),brk:BRK0.map(x=>({...x})),prov:PROV0.map(x=>[...x]),fail:false,paused:false,pendP:null,mid:1954.71,mdir:0,aud:AUD0.map(x=>[...x]),afilter:'all',aopen:-1,staff:STAFF0.map(x=>[...x]),prefund:182.4,wz:{step:0,co:'',found:false,reg:'Agent of principal',fca:'',plan:'Growth',floor:0,cap:100,cor:{a:1,b:1,c:0},nm:'Kestrel Pay',col:'#0f766e',sub:'kestrel',done:false},rq:'',rv:'',corrOn:{0:1,1:1,2:1,3:0}};
+let cur='overview',timers=[],tickT=null;
+const later=(f,ms)=>{const t=setTimeout(f,ms);timers.push(t);return t};
+const audit=(action,target,o,n)=>{st.aud.unshift([`Today ${now()}`,'Amara Obi',st.role,action,target,'10.8.1.11',o,n,1])};
+const T=id=>st.ten.find(t=>t.id===id);
+const tlogo=(t,z=34,x='')=>`<span class="tlogo" style="${x}width:${z}px;height:${z}px;background:linear-gradient(135deg,${t.c},color-mix(in srgb,${t.c} 70%,#fff))">${t.n[0]}</span>`;
+const stc=s=>({Live:'c-ok',Trial:'c-pr',Suspended:'c-bad',Onboarding:'c-wn','Pending approval':'c-wn'}[s]||'c-mu');
+const hbar=h=>`<span class="hb"><span class="bar"><i style="width:${h}%;background:${h>=85?'var(--ok)':h>=60?'var(--warn)':'var(--bad)'}"></i></span><b>${h}</b></span>`;
+const tgl=(on,act,arg,dis)=>`<button class="tgl ${on?'on':''}" role="switch" aria-checked="${!!on}" data-act="${act}" data-arg="${arg}" ${dis?'disabled':''}></button>`;
+
+/* ---------- permissions ---------- */
+const PERM={Owner:'*',MLRO:['overview','tenants','tenant','compliance','audit'],Finance:['overview','revenue','billing','treasury','pricing','audit'],Operations:['overview','tenants','tenant','corridors','features','health','audit']};
+const can=id=>PERM[st.role]==='*'||PERM[st.role].includes(id);
+
+/* ---------- screens ---------- */
+const S=[
+{id:'overview',t:'Overview',i:'home',grp:'Platform',
+ note:'The Monday-morning view for the platform owner: how the whole business is doing across every tenant, where the money comes from and goes, and the decisions only a person can take today.',
+ why:['Six numbers first: what Nexus earned, what moved, how many transfers, the take rate, how many tenants are live and what was paid to tenants.','"Decisions needed today" turns every waiting approval, escalation and alert into a one-click jump.','From revenue to profit shows provider costs line by line, so margin problems are visible, not buried.','Top tenants and the funnel show who drives growth and where customers drop out.'],
+ tryit:'Switch Today / Month to date / Year to date. Hover the revenue bars. Click any decision to jump to it.',
+ rules:['Revenue is Nexus\'s own revenue; tenant earnings are shown separately as "Paid to tenants".','Demo tenants are excluded from revenue (SUP-01).','Take rate = all Nexus revenue ÷ volume.'],refs:'S1-01 to S1-05, S2-01'},
+{id:'tenants',t:'Tenants',i:'users',grp:'Platform',
+ note:'Every business running on the platform, with plan, status, size, the revenue each one earns Nexus, and a health score.',
+ why:['Same layout as the prototype, plus growth and revenue to Nexus so the owner can rank tenants by value.','The health score bar turns many signals into one number; the tenant page explains it.','Filters for plan and status, and search across name and domain.'],
+ tryit:'Filter by "Suspended", search "baobab", or click Mosaic Pay to open its page.',
+ rules:['Each tenant only ever sees its own customers.','Health score 0 to 100 from volume trend, success, complaints, fraud, invoices, ID check backlog and alerts (weights configurable).'],refs:'S3-01, S3-03'},
+{id:'tenant',t:'Tenant 360',i:'users',grp:'Platform',hide:1,
+ note:'Everything about one tenant: business numbers, health score with its reasons, features, billing and compliance setup, plus the two powerful actions: view as the tenant and suspend.',
+ why:['The health score lists its contributing factors, so "41" always comes with "why".','"View as tenant" opens a read-only console with a banner; every action is disabled and the visit is logged with a reason.','Suspend asks for a reason and the tenant\'s name typed in, because it stops a business.'],
+ tryit:'Open Delta Send from Tenants to see a low score. On Nexus Exchange, press "View as tenant", then exit. Try Suspend on Aurora Remit.',
+ rules:['Suspension stops new transfers at once; in-flight transfers complete; tenant admins are told and customers see a banner (BR-TN-03).','Impersonation is read-only and audit-logged with a reason (S3-07).'],refs:'S3-02 to S3-05, S3-07'},
+{id:'create',t:'Create tenant',i:'plus',grp:'Platform',
+ note:'A six-step wizard to take a new business from company details to live, ending in an automatic go-live checklist and a second-person approval.',
+ why:['Company lookup fills the legal details from the registry instead of typing them.','Each step checks itself; the checklist at the end links straight back to anything missing.','Go-live needs a different person to approve (maker-checker).'],
+ tryit:'Type any company number and press Look up, then go through the steps. On the last step, fix the missing item and submit.',
+ rules:['A tenant can\'t go live without its regulatory registration recorded (BR-TN-02).','Sub-domain must be unique; custom domains come later in Features.'],refs:'S4-01 to S4-05'},
+{id:'revenue',nt:'Revenue',t:'Revenue and commission',i:'tag',grp:'Commercial',
+ note:'Where Nexus\'s revenue comes from, what providers cost, what each transfer earns every party, and the monthly commission statements paid to tenants.',
+ why:['The per-transfer split answers "who earns what on a £300 transfer?" in one bar.','Revenue by stream over 12 months shows whether growth comes from FX, fees or subscriptions.','Commission statements use maker-checker: Finance prepares, someone else approves, then it is marked paid with a bank reference.'],
+ tryit:'Change the tenant filter, approve the October statements, then mark one as paid.',
+ rules:['Statements generate on the 1st business day; approval by a second person (BR-BL-05).','Journal export maps ledger accounts to the Client\'s GL codes.'],refs:'S2-01 to S2-03'},
+{id:'billing',nt:'Plans and billing',t:'Plans and billing',i:'book',grp:'Commercial',
+ note:'The plan catalogue, recurring revenue, and this month\'s invoices to tenants, including overdue ones.',
+ why:['Monthly recurring revenue and usage revenue are shown apart, because they behave differently.','Draft invoices are reviewed then issued in one go.','Overdue invoices show days late and offer a reminder or a restriction recommendation.'],
+ tryit:'Issue the November drafts, or send a reminder to Delta Send.',
+ rules:['Plans are versioned; tenants stay on their version until moved (BR-BL-01).','VAT at 20% on UK tenants.'],refs:'S5-01 to S5-05'},
+{id:'pricing',nt:'Pricing and rates',t:'Pricing and live rates',i:'tag',grp:'Commercial',
+ note:'The live exchange rate, what every tenant\'s customers are being quoted right now, the base pricing for each corridor, and the safety switches.',
+ why:['Rates tick live with a freshness timer, so a stale feed is obvious.','The rate stack shows mid-market, Nexus margin and each tenant\'s margin in one table.','Changing base pricing creates a proposal that a second person must approve.','A corridor can be paused instantly, with a reason.'],
+ tryit:'Watch the rate tick. Propose a new platform margin. Pause the corridor, then resume it.',
+ rules:['Customer rate = mid × (1 − (Nexus margin + tenant margin) ÷ 10,000).','Quotes stop if the feed is older than 60 s or moves more than 2% (circuit breaker, BR-FX-07 to 10).'],refs:'S6-01 to S6-06'},
+{id:'corridors',nt:'Corridors and rails',t:'Corridors and providers',i:'link',grp:'Commercial',
+ note:'Which money routes are open, which tenants use them, and how each provider (FX, pay-in, payout, ID checks, screening) is performing.',
+ why:['Provider health shows uptime, speed and success side by side, so a weak partner stands out.','Fail-over moves new payouts to the backup partner in one step; transfers in progress are not touched.','Corridors can be switched on per tenant.'],
+ tryit:'Fail over Nigerian payouts from Paystack to Flutterwave, then switch back. Toggle the GBP to GHS corridor.',
+ rules:['Credentials are write-only and stored in a secrets vault.','Manual fail-over applies to new transfers only (S7-05).'],refs:'S7-01 to S7-05'},
+{id:'features',nt:'Features',t:'Features and white-label',i:'brush',grp:'Commercial',
+ note:'Switch features on or off per tenant without a release, and see each tenant\'s white-label setup.',
+ why:['The matrix from the prototype: one row per feature, one column per tenant.','Switching on a feature the tenant\'s plan doesn\'t include asks for confirmation and shows the price change.','Every change is audit-logged.'],
+ tryit:'Switch on Card funding for Aurora Remit. Then open the White-label tab.',
+ rules:['Plans set the defaults; per-tenant switches override them (BR-TN-06).','"Show Nexus margin to tenant" is off by default.'],refs:'S3-04, S14-03'},
+{id:'compliance',nt:'Compliance',t:'Compliance oversight',i:'shield',grp:'Control',
+ note:'The MLRO\'s cross-tenant view: escalated cases with links between tenants, all queues by tenant, and the restricted SAR register.',
+ why:['Linked entities show the same recipient account or device across different tenants, which no single tenant could see.','Decisions need a written rationale; raising a SAR records the NCA reference and starts the consent timer.','The SAR register is visible only to the MLRO, never to tenants or other staff.'],
+ tryit:'Open NX-48208, read the links to Mosaic Pay, write a rationale and choose a decision. Switch "View as" to Owner and open the SAR register.',
+ rules:['Tenants never learn a SAR exists (tipping-off).','Sanctions matches are decided only by the MLRO (CF-08).'],refs:'S9-01 to S9-07'},
+{id:'treasury',nt:'Treasury',t:'Treasury and safeguarding',i:'ice',grp:'Control',
+ note:'Is all customer money safe and accounted for, do payout partners have enough naira, and which reconciliation breaks need fixing.',
+ why:['Safeguarding shows money owed to customers against money held, with the gap in green or red.','Prefund balances show how many days of payouts they cover, not just a number.','Reconciliation breaks are resolved with a reason and a second approver.'],
+ tryit:'Request a naira prefund for Paystack. Resolve a reconciliation break.',
+ rules:['Daily safeguarding reconciliation; any shortfall is fixed the same day (G-06).','Ledger adjustments need a second approver.'],refs:'S10-01 to S10-05'},
+{id:'health',t:'System health',i:'clock',grp:'Control',
+ note:'Is the platform working: speed, errors, queues, providers, backups and certificates.',
+ why:['Green, amber and red tiles with plain words, then the chart for detail.','Provider incidents link to the provider page.','Hovering the chart shows the exact minute.'],
+ tryit:'Hover the response-time chart. Click the Paystack incident.',
+ rules:['Alerts go to the on-call engineer and Operations (S15-02).'],refs:'S15-01, S15-02, S12-03'},
+{id:'audit',nt:'Staff and audit log',t:'Staff and audit log',i:'audit',grp:'Control',
+ note:'Platform staff and their roles, and a tamper-evident log of every action across the platform and tenants.',
+ why:['Impersonation, suspensions, pricing and SAR-related actions are all here with before and after.','"Verify chain" proves nothing was changed or deleted.','Engineers get access only through time-boxed break-glass approval.'],
+ tryit:'Filter "Access", expand a row, then press Verify chain.',
+ rules:['Audit entries are append-only and hash-chained.','Two-step login is required for all platform staff, with an IP allow-list.'],refs:'S13-01 to S13-03'}];
+const PLANNED=['Complaints','Data and backups','API and webhooks','Offboarding'];
+const sc=id=>S.find(s=>s.id===id);
+
+/* ---------- shell ---------- */
+function shell(){
+ const counts={compliance:st.mlro.length,treasury:st.brk.length,billing:st.inv.filter(i=>i[4]==='Overdue').length};
+ let h=`<div class="brand"><span class="lg">${NXI}</span><div><b>Nexus Exchange</b><small class="badge">Super admin</small></div></div><nav class="nv">`;
+ ['Platform','Commercial','Control'].forEach(g=>{const it=S.filter(s=>s.grp===g&&!s.hide&&can(s.id));if(!it.length)return;h+=`<h6>${g}</h6>`+it.map(s=>`<button class="nl ${cur===s.id||(cur==='tenant'&&s.id==='tenants')?'on':''}" data-go="${s.id}">${ic(s.i)}${s.nt||s.t}${counts[s.id]?`<span class="ct">${counts[s.id]}</span>`:''}</button>`).join('')});
+ h+=`<h6>Planned</h6>`+PLANNED.map(p=>`<button class="nl dis" data-act="toast" data-arg="${p} is planned for a later release (M3).">${ic('clock')}${p}<span class="pln">PLANNED</span></button>`).join('');
+ h+=`</nav><div class="foot">Nexus Exchange super admin<br>Sample tenants and amounts</div>`;
+ $('#side').innerHTML=h;
+ $('.burger').innerHTML=ic('menu');
+ $('.srch').innerHTML=`${ic('srch','width="16" height="16"')}<span>Search tenants, cases, pages</span><kbd>Ctrl K</kbd>`;
+ const deg=st.prov.some(p=>p[7]==='warn')&&!st.fail;const mt=st.set&&st.set.maint;
+ $('#sys').className='sys'+(deg||mt?' warn':'');$('#sys').innerHTML=`<i></i>${mt?'Maintenance mode on':deg?'1 provider degraded':'All systems operational'}`;
+ $('.tcreate').innerHTML=ic('plus')+'Create tenant';$('.tcreate').style.display=can('create')?'':'none';
+ $('#bell').innerHTML=ic('bell')+'<span class="dot"></span>';
+ $('#me').innerHTML=`<span class="av" style="background:var(--b);color:#fff">AO</span><span class="nm" style="text-align:left"><b style="font-size:13px">Amara Obi</b><small>${st.role}</small></span>${ic('down','width="14" height="14"')}`;
+ $('#nbtn').innerHTML=`${ic('book')}<span>Review notes · ${S.indexOf(sc(cur))+1}/${S.length}</span>`;
+ notes();}
+function notes(){const s=sc(cur),i=S.indexOf(s);$('#nd').innerHTML=`<div class="dh"><b class="g">Review notes</b><button class="btn sm" data-act="nprev" aria-label="Previous screen">‹</button><button class="btn sm" data-act="nnext" aria-label="Next screen">›</button><button class="ibn" data-act="notes" aria-label="Close notes" style="width:34px;height:34px">${ic('x')}</button></div><div class="db"><div class="n">Screen S${String(i+1).padStart(2,'0')} · ${i+1} of ${S.length}</div><h3>${s.t}</h3><p>${s.note}</p><div class="try"><b>Try it:</b> ${s.tryit}</div><h4>Why it's designed this way</h4><ul>${s.why.map(x=>`<li>${x}</li>`).join('')}</ul><h4>Rules it follows</h4><ul>${s.rules.map(x=>`<li>${x}</li>`).join('')}</ul><h4>Spec references</h4><p class="mu" style="margin:0">${s.refs}</p><h4>View the console as</h4><div class="seg" style="flex-wrap:wrap">${Object.keys(PERM).map(r=>`<button class="${st.role===r?'on':''}" data-act="role" data-arg="${r}">${r}</button>`).join('')}</div><p class="mu" style="font-size:12.5px;margin-top:16px;border-top:1px solid var(--l);padding-top:12px">Sample tenants, people and amounts. Batch 3 of 3: super admin console (web). Give feedback by screen number, for example "S05: …".</p></div>`}
+function go(id,push=true){if(!sc(id))id='overview';cur=id;closeAll();clearTimers();shell();render();if(push&&location.hash!=='#'+id)history.replaceState(null,'','#'+id);window.scrollTo(0,0)}
+function clearTimers(){timers.forEach(clearTimeout);timers=[];clearInterval(tickT)}
+const impBanner=()=>(st.set&&st.set.maint&&cur!=='settings'?`<div class="alert" style="background:#fff3dc;color:#7a4b00">${ic('alert')}<span><b>Maintenance mode is on.</b> Customers can't start new transfers. <button class="btn sm" data-go="settings" style="margin-left:6px">Open settings</button></span></div>`:'')+(st.imp?`<div class="banner">${ic('eye','width="18" height="18"')}<span class="g">You are viewing <b>${esc(T(st.imp).n)}</b>'s console as the tenant. Read-only: every action is disabled. This visit is logged.</span><button class="btn sm" data-act="impEnd">Exit tenant view</button></div>`:'');
+function render(){const p=$('#page');if(!can(cur)){p.innerHTML=denied();return}p.innerHTML=impBanner()+V[cur]();p.style.animation='none';void p.offsetWidth;p.style.animation='';M[cur]&&M[cur]()}
+function redraw(){const y=scrollY;$('#page').innerHTML=can(cur)?impBanner()+V[cur]():denied();M2[cur]&&M2[cur]();window.scrollTo(0,y);shell()}
+const denied=()=>`<div class="card empty" style="margin-top:30px"><div class="ico i-pr">${ic('lock')}</div><h2 style="margin:0 0 6px">You don't have access to ${sc(cur).t}</h2><p class="mu" style="max-width:420px;margin:0 auto 16px">Your role (${st.role}) can't open this page. Ask the platform owner if you need it.</p><button class="btn pri" data-go="overview">Go to Overview</button></div>`;
+function toast(t){const e=document.createElement('div');e.className='toast';e.setAttribute('role','status');e.innerHTML=ic('chk')+'<span></span>';e.lastChild.textContent=t;$('#toasts').appendChild(e);setTimeout(()=>e.remove(),3400)}
+function modal(h){$('#mdl').innerHTML=`<div class="modal" data-act="mclose"><div role="dialog" aria-modal="true">${h}</div></div>`;setTimeout(()=>$('#mdl textarea,#mdl input')?.focus(),50)}
+function closeAll(){$('#drawer').classList.remove('on');$('#scrim').classList.remove('on');$('#mdl').innerHTML='';$('#palc').innerHTML='';$('#menu').innerHTML='';$('#side').classList.remove('on')}
+const seg=(k,opts,act)=>`<div class="seg">${opts.map(([v,l])=>`<button class="${k===v?'on':''}" data-act="${act}" data-arg="${v}">${l}</button>`).join('')}</div>`;
+const tabs=(k,opts,act)=>`<div class="tabs">${opts.map(([v,l,n])=>`<button class="${k===v?'on':''}" data-act="${act}" data-arg="${v}">${l}${n!=null?`<b>${n}</b>`:''}</button>`).join('')}</div>`;
+const V={},M={},M2={};
+
+/* ---------- shared charts ---------- */
+const waterfall=(rows)=>{const R=rows[0][1];let x=0;return `<div class="wf">${rows.map(([l,v,tt],i)=>{const last=i===rows.length-1;let o,w,c,a;if(i===0){o=0;w=v;c='var(--b)';a=v}else if(last){o=0;w=v;c='#3b1fb8';a=v}else{x+=v;o=R-x;w=v;c='#9aa8ba';a=-v}return `<span class="${last?'tot':''}" style="${last?'font-weight:700':''}">${l}</span><span class="am ${last?'tot':''}" style="${a<0?'color:var(--m)':''}">${a<0?'−':''}${GB(Math.abs(a))}</span><div class="tr ${last?'tot':''}" data-tt="${esc(l+': '+(a<0?'−':'')+GB(Math.abs(a))+(tt?'\n'+tt:''))}"><i style="left:${o/R*100}%;width:${Math.max(w/R*100,.8)}%;background:${c}"></i></div>`}).join('')}</div>`};
+const stackBars=(mons,ser,unit='k',H=150)=>{const mx=Math.max(...mons.map(m=>m.slice(1,ser.length+1).reduce((a,b)=>a+b,0)))*1.08;return `<div class="mbars" style="height:${H+30}px">${mons.map(m=>{const vals=m.slice(1,ser.length+1);const tot=vals.reduce((a,b)=>a+b,0);const cur_=m[ser.length+1];return `<div class="col" data-tt="${esc(m[0]+(cur_?' (so far)':'')+'\n'+ser.map((s,i)=>s[0]+': £'+vals[i].toFixed(1)+unit).join('\n')+'\nTotal: £'+tot.toFixed(1)+unit)}"><div class="st">${vals.map((v,i)=>v?`<i style="height:${(v/mx*H).toFixed(1)}px;background:${ser[i][1]};border-radius:${i===vals.length-1||vals.slice(i+1).every(z=>!z)?'4px 4px 0 0':'0'}"></i>`:'').reverse().join('')}</div><small>${m[0]}</small></div>`}).join('')}</div><div class="lgd">${ser.map(s=>`<span><i style="background:${s[1]}"></i>${s[0]}</span>`).join('')}</div>`};
+const kpi=(l,v,d,lbl,tt)=>`<div class="card kpi"${tt?` data-tt="${esc(tt)}"`:''}><small>${l}</small><b>${v}</b><span class="${d[0]==='−'?'dn':'up'}">${d[0]==='−'?'▼':'▲'} ${d.replace(/^[+−]/,'')}</span> <small>${lbl}</small></div>`;
+
+/* ---------- S01 overview ---------- */
+V.overview=()=>{const p=PER[st.period],k=p.k;const live=st.ten.filter(t=>t.st==='Live').length;
+ const G=22619*k,C=8646*k,N=G-C,VOL=2735000*k,TX=Math.round(9073*k),PAID=39410*k;
+ const dec=[['shield','i-bad','2 MLRO escalations','Sanctions match at Nexus Exchange, linked case at Mosaic Pay','compliance'],['tag','i-vi','1 pricing change to approve','Fee schedule GBP to NGN, proposed by Raj Patel','pricing'],['book','i-wn','October commission statements','6 tenants, £39,410, prepared by Finance','revenue'],['alert','i-wn','Paystack payouts degraded','GTBank payouts slow, 96.8% success','corridors'],['ice','i-bad','Naira prefund low','Paystack ₦182.4M, covers 1.4 days','treasury'],['ref','i-pr',st.brk.length+' reconciliation breaks','Oldest 3 days','treasury'],['mail','i-bad','1 invoice overdue','Delta Send, £1,000, 34 days','billing'],['plus','i-pr','1 tenant waiting to go live','Cedar Transfers, 1 checklist item missing','tenant|ce']];
+ const top=[...st.ten].filter(t=>t.vol).sort((a,b)=>b.rev-a.rev).slice(0,5);
+ return `<div class="ph"><div><h1>Good morning, Amara</h1><p>Thursday 26 November · ${live} tenants live · UK and EU to Nigeria</p></div><span class="sp"></span>${seg(st.period,[['today','Today'],['mtd','Month to date'],['ytd','Year to date']],'period')}</div>
+ <div class="grid kpis" style="margin-bottom:14px">${kpi('Net revenue',GB(N),'+12.9%',p.lbl,'Nexus revenue after provider costs')}${kpi('Gross revenue',GB(G),'+11.6%',p.lbl,'FX margin, transfer fees, subscriptions and setup fees')}${kpi('Volume sent',GBk(VOL),'+10.4%',p.lbl)}${kpi('Transfers',TX.toLocaleString('en-GB'),'+9.1%',p.lbl)}${kpi('Take rate',Math.round(G/VOL*1e4)+' bps','+1 bps',p.lbl,'Gross revenue ÷ volume. 100 bps = 1%')}${kpi('Paid to tenants',GB(PAID),'+12.0%',p.lbl,'Tenants\' own margins and fees, paid by commission statement')}</div>
+ <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));margin-bottom:14px">
+  <div class="card" style="grid-column:span 2;min-width:0"><div class="row"><div class="g"><h3>Revenue by stream, last 12 months</h3><p class="sub">Gross revenue in thousands of pounds · up 90% since December · hover a bar</p></div><button class="btn sm" data-go="revenue">Revenue explorer</button></div>${stackBars(MONS,SC,'k',430)}</div>
+  <div class="card"><h3>Decisions needed today</h3><p class="sub">Only a person can do these</p>${dec.map(([i,c,a,b,g])=>`<button class="li" data-act="dgo" data-arg="${g}"><span class="ico ${c}">${ic(i)}</span><span class="g"><b>${a}</b><small>${b}</small></span>${ic('chev','width="16" height="16" style="color:#9aa8ba"')}</button>`).join('')}</div>
+ </div>
+ <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));margin-bottom:14px">
+  <div class="card" style="grid-column:span 2;min-width:0"><div class="row"><div class="g"><h3>From revenue to profit</h3><p class="sub">${p.t} · what providers cost Nexus · hover a bar</p></div><span class="chip c-ok">${ic('up')} Net margin ${Math.round(N/G*100)}%</span></div>
+   ${waterfall([['Gross revenue',G,'All Nexus revenue before costs'],['FX provider spread',2735*k,'Airwallex and Currencycloud'],['Payout partners',3176*k,'Paystack and Flutterwave, about £0.35 a payout'],['Pay-in fees',1815*k,'Pay by bank and card processing'],['ID checks, screening, messages',920*k,'Sumsub, ComplyAdvantage, Twilio, Postmark'],['Net revenue',N,'What Nexus keeps']])}</div>
+  <div class="card"><h3>Month-end forecast</h3><p class="sub">Gross revenue, based on the daily average so far</p><div class="row" style="gap:16px"><div class="ring" style="--p:87"><div><div><b>87%</b><small>of target</small></div></div></div><div class="g"><small class="mu">So far</small><br><b style="font-size:20px">£22,619</b><br><small class="mu">Forecast for November</small><br><b style="font-size:20px">£26,099</b></div></div><div class="kv" style="margin-top:12px"><span>Monthly target</span><b>£26,000</b></div><div class="kv"><span>Monthly recurring (plans)</span><b>£3,500</b></div><div class="kv"><span>Status</span><span class="chip c-ok">${ic('chk')} On track, 100% forecast</span></div></div>
+ </div>
+ <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));margin-bottom:14px">
+  <div class="card" style="grid-column:span 2;min-width:0"><div class="row"><div class="g"><h3>Top tenants this month</h3><p class="sub">By revenue to Nexus · click a tenant</p></div><button class="btn sm" data-go="tenants">All tenants</button></div><div class="scroll"><table><thead><tr><th>Tenant</th><th class="n">Volume</th><th class="n">Revenue to Nexus</th><th class="n">Share</th><th class="n">Growth</th><th>Health</th></tr></thead><tbody>${top.map(t=>`<tr data-act="topen" data-arg="${t.id}" style="cursor:pointer"><td><div class="row">${tlogo(t,26)}<b style="font-weight:600">${esc(t.n)}</b></div></td><td class="n">${GBk(t.vol)}</td><td class="n"><b>${GB(t.rev)}</b></td><td class="n">${Math.round(t.rev/22619*100)}%</td><td class="n" style="color:${t.g<0?'var(--bad)':'var(--ok)'}">${t.g>0?'+':''}${t.g}%</td><td>${hbar(t.h)}</td></tr>`).join('')}</tbody></table></div>
+   <div class="row" style="margin-top:12px;gap:8px"><span class="chip c-wn" data-tt="Nexus Exchange brings 50% of revenue.\nOver 40% from one tenant is a concentration risk.">${ic('alert')} Concentration: top tenant = 50% of revenue</span></div></div>
+  <div class="card"><h3>Customer funnel</h3><p class="sub">All tenants, this month</p>${[['Signed up',2140],['ID check passed',1630],['First transfer',1120],['Second transfer',690]].map(([l,v],i,a)=>`<div style="margin-bottom:10px" data-tt="${esc(l+': '+v.toLocaleString('en-GB')+(i?'\n'+Math.round(v/a[i-1][1]*100)+'% of previous step':''))}"><div class="row" style="font-size:13px"><span class="g">${l}</span><b>${v.toLocaleString('en-GB')}</b>${i?`<small class="mu" style="width:40px;text-align:right">${Math.round(v/a[i-1][1]*100)}%</small>`:'<small style="width:40px"></small>'}</div><div class="bar"><i style="width:${v/2140*100}%"></i></div></div>`).join('')}
+   <h3 style="margin-top:16px">Service</h3><div class="kv"><span>Delivered first time</span><b>98.4%</b></div><div class="kv"><span>Average delivery</span><b>4 min 12 s</b></div><div class="kv"><span>Held for review</span><b>0.6%</b></div><div class="kv"><span>Failed payouts</span><b>0.4%</b></div></div>
+ </div>
+ <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">
+  <div class="card" style="min-width:0"><h3>Corridors</h3><p class="sub">This month</p><div class="scroll"><table><thead><tr><th>Corridor</th><th class="n">Volume</th><th class="n">Revenue</th><th class="n">Success</th></tr></thead><tbody><tr><td>GBP to NGN · bank</td><td class="n">£2.27M</td><td class="n">£18,620</td><td class="n">98.3%</td></tr><tr><td>GBP to NGN · wallet</td><td class="n">£0.25M</td><td class="n">£2,120</td><td class="n">99.1%</td></tr><tr><td>EUR to NGN · bank</td><td class="n">£0.22M</td><td class="n">£1,879</td><td class="n">98.6%</td></tr></tbody></table></div></div>
+  <div class="card"><h3>How customers pay</h3><p class="sub">All tenants, share of transfers</p>${[['Pay by bank',68],['Debit card',21],['Wallet',11]].map(([l,v])=>`<div style="margin-bottom:10px"><div class="row" style="font-size:13px"><span class="g">${l}</span><b>${v}%</b></div><div class="bar"><i style="width:${v}%"></i></div></div>`).join('')}<h3 style="margin-top:14px">Customers</h3><div class="kv"><span>Active senders this month</span><b>6,820</b></div><div class="kv"><span>All customers</span><b>15,426</b></div><div class="kv"><span>App vs web</span><b>74% app · 26% web</b></div></div>
+ </div>`};
+
+/* ---------- S02 tenants ---------- */
+V.tenants=()=>{const q=st.tq.toLowerCase();const rows=st.ten.filter(t=>(!q||(t.n+' '+t.d).toLowerCase().includes(q))&&(st.tplan==='all'||t.plan===st.tplan)&&(st.tstat==='all'||t.st===st.tstat));
+ const cnt=s=>st.ten.filter(t=>s==='all'||t.st===s).length;
+ return `<div class="ph"><div><h1>Tenants</h1><p>${st.ten.length} businesses run on the platform. Each one only sees its own customers.</p></div><span class="sp"></span>${can('create')?`<button class="btn pri" data-go="create">${ic('plus')} Create tenant</button>`:''}</div>
+ <div class="row" style="flex-wrap:wrap;margin-bottom:12px;gap:10px"><div class="fchips">${[['all','All'],['Live','Live'],['Trial','Trial'],['Onboarding','Onboarding'],['Suspended','Suspended']].map(([k,l])=>`<button class="fchip ${st.tstat===k?'on':''}" data-act="tstat" data-arg="${k}">${l}<b>${cnt(k)}</b></button>`).join('')}</div><span class="g"></span><select class="inp" id="tplan" style="width:auto" aria-label="Plan">${['all','Starter','Growth','Enterprise'].map(p=>`<option value="${p}" ${st.tplan===p?'selected':''}>${p==='all'?'All plans':p}</option>`).join('')}</select><div class="inpw" style="width:min(300px,100%)">${ic('srch')}<input id="tq" value="${esc(st.tq)}" placeholder="Search by name or domain" aria-label="Search tenants"></div></div>
+ <div class="tw"><div class="scroll">${rows.length?`<table><thead><tr><th>Tenant</th><th>Plan</th><th>Status</th><th class="n">Customers</th><th class="n">Volume this month</th><th class="n">Revenue to Nexus</th><th class="n">Growth</th><th>Health</th></tr></thead><tbody>${rows.map(t=>`<tr data-act="topen" data-arg="${t.id}" style="cursor:pointer"><td><div class="row">${tlogo(t)}<div><b style="font-weight:600">${esc(t.n)}</b><br><small class="mu">${esc(t.d)}</small></div></div></td><td><span class="chip ${t.plan==='Enterprise'?'c-ok':t.plan==='Growth'?'c-vi':'c-mu'}">${t.plan}</span></td><td><span class="chip ${stc(t.st)}">● ${t.st}</span></td><td class="n">${t.cust.toLocaleString('en-GB')}</td><td class="n">${t.vol?GBk(t.vol):'–'}</td><td class="n"><b>${t.vol||t.st==='Suspended'?GB(t.rev):'–'}</b></td><td class="n" style="color:${t.g<0?'var(--bad)':t.g>0?'var(--ok)':'var(--m)'}">${t.st==='Suspended'?'–':(t.g>0?'+':'')+t.g+'%'}</td><td>${hbar(t.h)}</td></tr>`).join('')}<tr style="background:#fafbfd"><td><b>Total</b></td><td></td><td></td><td class="n"><b>${rows.reduce((a,t)=>a+t.cust,0).toLocaleString('en-GB')}</b></td><td class="n"><b>${GBk(rows.reduce((a,t)=>a+t.vol,0))}</b></td><td class="n"><b>${GB(rows.reduce((a,t)=>a+t.rev,0))}</b></td><td></td><td></td></tr></tbody></table>`:`<div class="empty"><div class="ico i-pr">${ic('srch')}</div><b>No tenants match</b><p class="mu">Try another filter.</p></div>`}</div></div>`};
+
+/* ---------- S03 tenant 360 ---------- */
+V.tenant=()=>{const t=T(st.tid);const f=hf(t.id);const tab=st.ttab;const sus=t.st==='Suspended';
+ const head=`<div style="margin-bottom:10px"><button class="btn sm" data-go="tenants">‹ Tenants</button></div>
+ ${sus?`<div class="alert" style="background:#fdecec;color:#8f1d22">${ic('alert')}<span><b>Suspended.</b> No new transfers. Tenant admins were told and customers see a service notice. ${t.id==='de'?'Reason: invoice 34 days overdue, chargebacks 0.9%.':'Reason: '+esc(t.why||'')}</span></div>`:''}
+ <div class="card" style="margin-bottom:14px"><div class="row" style="flex-wrap:wrap;gap:14px">${tlogo(t,56)}<div class="g"><h1 style="margin:0;font-size:24px">${esc(t.n)}</h1><div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px"><span class="chip ${stc(t.st)}">● ${t.st}</span><span class="chip c-vi">${t.plan}</span><span class="chip c-mu">${t.reg}</span><small class="mu">${esc(t.d)} · since ${t.since}</small></div></div>
+ <button class="btn" data-act="imp" data-arg="${t.id}" ${t.st!=='Live'?'disabled':''}>${ic('eye')} View as tenant</button>${sus?`<button class="btn" data-act="unsus" data-arg="${t.id}">Reactivate</button>`:`<button class="btn red" data-act="sus" data-arg="${t.id}">Suspend</button>`}</div>
+ <div class="grid kpis" style="margin-top:14px">${[['Customers',t.cust.toLocaleString('en-GB')],['Volume this month',t.vol?GBk(t.vol):'–'],['Transfers',t.tx.toLocaleString('en-GB')],['Revenue to Nexus',GB(t.rev)],['Tenant earned',GB(t.ten)],['Success rate',t.succ?t.succ+'%':'–']].map(([l,v])=>`<div><small class="mu">${l}</small><br><b style="font-size:20px">${v}</b></div>`).join('')}</div></div>
+ ${tabs(tab,[['overview','Overview'],['features','Features'],['billing','Billing'],['compliance','Compliance'],['staff','Tenant staff']],'ttab')}`;
+ let body='';
+ if(tab==='overview')body=`<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))"><div class="card"><div class="row"><div class="g"><h3>Health score</h3><p class="sub">What makes up ${t.h} out of 100</p></div><div class="ring" style="--p:${t.h};width:84px;height:84px;background:conic-gradient(${t.h>=85?'var(--ok)':t.h>=60?'var(--warn)':'var(--bad)'} calc(var(--p)*1%),#eef1f5 0)"><div style="width:64px;height:64px"><b>${t.h}</b></div></div></div>${f.map(([l,v,d])=>{const mx=l.startsWith('Volume')||l.startsWith('Success')?18:l==='Invoices'?15:l==='ID check backlog'||l==='Compliance alerts'?14:15;return `<div style="margin:8px 0"><div class="row" style="font-size:13px"><span class="g">${l}</span><small class="mu">${d}</small><b style="width:46px;text-align:right">${v}/${mx}</b></div><div class="bar" style="height:6px"><i style="width:${v/mx*100}%;background:${v/mx>.8?'var(--ok)':v/mx>.4?'var(--warn)':'var(--bad)'}"></i></div></div>`}).join('')}</div>
+  <div class="card"><h3>Pricing</h3><p class="sub">GBP to NGN, what this tenant has set</p><div class="kv"><span>Tenant margin</span><b>${t.id==='nx'?40:t.id==='mo'?55:30} bps</b></div><div class="kv"><span>Allowed range (floor to cap)</span><b>0 to 100 bps</b></div><div class="kv"><span>Tenant fee add-on</span><b>${st.fon[t.id].has('fee')?'£0.50 per transfer':'Off'}</b></div><div class="kv"><span>Nexus margin (hidden from tenant)</span><b>50 bps</b></div><div class="kv"><span>Customer rate now</span><b>1 GBP = ${m2(st.mid*(1-(50+(t.id==='nx'?40:t.id==='mo'?55:30))/1e4))} NGN</b></div>
+   <h3 style="margin-top:16px">Regulatory</h3><div class="kv"><span>Status</span><b>${t.reg}</b></div><div class="kv"><span>Registration</span><b>${t.ref}</b></div><div class="kv"><span>Principal</span><b>Nexus Payments Ltd</b></div></div></div>`;
+ if(tab==='features')body=`<div class="card"><h3>Features for ${esc(t.n)}</h3><p class="sub">${t.plan} plan defaults, with overrides. Changes apply without a release.</p>${FEAT.map(([k,l,pl])=>`<div class="kv" style="align-items:center"><span class="g">${l}<br><small class="mu">${pl}</small></span>${tgl(st.fon[t.id].has(k),'ftog',t.id+'|'+k,st.imp)}</div>`).join('')}</div>`;
+ if(tab==='billing'){const iv=st.inv.find(i=>i[0]===t.id);const tot=(iv[2]+iv[3])*1.2;body=`<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"><div class="card"><h3>Plan</h3><p class="sub">${t.plan}, billed monthly</p><div class="kv"><span>Subscription</span><b>${GB(iv[2])} a month</b></div><div class="kv"><span>Per transfer</span><b>£0.60</b></div><div class="kv"><span>Seats</span><b>${t.plan==='Starter'?5:t.plan==='Growth'?10:'Unlimited'}</b></div><div class="kv"><span>Contract</span><b>Signed ${t.since} · 12 months</b></div></div><div class="card"><h3>November invoice</h3><p class="sub">${iv[4]}</p><div class="kv"><span>Subscription</span><b>${GB(iv[2])}</b></div><div class="kv"><span>Usage (${t.tx.toLocaleString('en-GB')} transfers)</span><b>${GB(iv[3])}</b></div><div class="kv"><span>VAT 20%</span><b>${GB((iv[2]+iv[3])*.2)}</b></div><div class="kv"><span><b>Total</b></span><b>${GB(tot)}</b></div><button class="btn sm" style="margin-top:10px" data-go="billing">Open billing</button></div></div>`}
+ if(tab==='compliance')body=`<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"><div class="card"><h3>Compliance mode</h3><p class="sub">Who does first-line review for this tenant (CF-08)</p>${seg(t.mode==='First-line'?'fl':'so',[['fl','First-line review by tenant'],['so','Status only, Nexus reviews']],'cmode')}<p class="mu" style="font-size:13px;margin-top:10px">${t.mode==='First-line'?'The tenant\'s compliance staff review ID checks and holds. Sanctions matches always come to the MLRO.':'The tenant sees statuses only. Nexus compliance reviews everything.'}</p></div><div class="card"><h3>Open work</h3><p class="sub">Right now</p><div class="kv"><span>ID checks waiting</span><b>${t.kyc}</b></div><div class="kv"><span>Held transfers</span><b>${t.holds}</b></div><div class="kv"><span>Screening matches</span><b>${t.scr}</b></div><div class="kv"><span>MLRO escalations</span><b>${st.mlro.filter(m=>m.ten===t.id).length}</b></div><button class="btn sm" style="margin-top:10px" data-go="compliance">Compliance oversight</button></div></div>`;
+ if(tab==='staff')body=`<div class="tw"><table><thead><tr><th>Name</th><th>Role</th><th>Two-step login</th><th>Last active</th></tr></thead><tbody>${(t.id==='nx'?[['Grace Eke','Admin','On','Now'],['Musa Danladi','Compliance','On','12 min ago'],['Chloe Bennett','Support','On','3 min ago'],['Priya Shah','Finance','On','Yesterday']]:[['Owner of '+t.n.split(' ')[0],'Admin','On','Today'],['Compliance lead','Compliance','On','Yesterday']]).map(r=>`<tr><td><div class="row">${av(r[0],26)}${esc(r[0])}</div></td><td><span class="chip c-pr">${r[1]}</span></td><td><span class="chip c-ok">${r[2]}</span></td><td class="mu">${r[3]}</td></tr>`).join('')}</tbody></table></div>`;
+ return head+body};
+
+/* ---------- S04 create tenant ---------- */
+const WS=['Company','Regulatory','Plan and pricing','Corridors','Brand and domain','Go-live checklist'];
+V.create=()=>{const w=st.wz;if(w.done)return `<div class="card empty" style="margin-top:20px"><div class="ico i-ok">${ic('chk')}</div><h2 style="margin:0 0 6px">${esc(w.nm)} is waiting for approval</h2><p class="mu" style="max-width:460px;margin:0 auto 16px">A second person (MLRO or Owner, not you) approves go-live. ${esc(w.nm)} now shows in Tenants as "Pending approval" and its first admin gets the invite once approved.</p><button class="btn pri" data-go="tenants">See it in Tenants</button> <button class="btn" data-act="wzreset">Start another</button></div>`;
+ const chk=[['Company found in the registry',w.found,0],['Regulatory status and FCA reference recorded',!!w.fca.trim(),1],['Plan chosen',!!w.plan,2],['At least one corridor switched on',w.cor.a||w.cor.b||w.cor.c,3],['Brand colour readable (contrast 4.5:1 or more)',true,4],['Sub-domain available',/^[a-z0-9-]{3,}$/.test(w.sub),4],['Business checks (KYB) passed for directors and owners',w.found,0],['Signed contract uploaded',!!w.contract,5]];
+ const okAll=chk.every(c=>c[1]);
+ const step=[
+ ()=>`<h3>Company</h3><p class="sub">Look the company up in the registry; details fill in automatically.</p><label class="l" for="wco">Company number</label><div class="row"><input class="inp" id="wco" value="${esc(w.co)}" placeholder="For example 14523987" style="max-width:260px"><button class="btn" data-act="wlook">${ic('srch')} Look up</button></div>${w.found?`<div class="card" style="margin-top:12px;background:#f7fdf9;border-color:#bfe8d2"><b>Kestrel Pay Ltd</b> <span class="chip c-ok">Active</span><br><small class="mu">Company ${esc(w.co)} · incorporated 4 Feb 2023 · 22 Bishopsgate, London EC2N 4BQ</small><div class="kv"><span>Directors</span><b>Ifeoma Nnaji, David Clarke</b></div><div class="kv"><span>Owners over 25%</span><b>Ifeoma Nnaji (60%)</b></div><div class="kv"><span>Business checks</span><span class="chip c-ok">${ic('chk')} Passed, low risk</span></div></div>`:''}`,
+ ()=>`<h3>Regulatory status</h3><p class="sub">How this business is allowed to offer transfers.</p><div class="fchips" style="margin-bottom:12px">${['Introducer','Agent of principal','Distributor'].map(r=>`<button class="fchip ${w.reg===r?'on':''}" data-act="wreg" data-arg="${r}">${r}</button>`).join('')}</div><label class="l">Principal</label><input class="inp" value="Nexus Payments Ltd (FRN 900112)" disabled style="margin-bottom:12px"><label class="l" for="wfca">FCA agent registration reference</label><input class="inp" id="wfca" value="${esc(w.fca)}" placeholder="For example FRN 905501"><p class="mu" style="font-size:12.5px">Go-live is blocked until this is recorded (BR-TN-02).</p>`,
+ ()=>`<h3>Plan and pricing</h3><p class="sub">Plans set default features and fees.</p><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:14px">${[['Starter','£250','5 seats, core features'],['Growth','£500','10 seats, cards, custom domain, apps'],['Enterprise','£1,500','Unlimited seats, business accounts']].map(([p,f,d])=>`<button class="plan ${w.plan===p?'on':''}" data-act="wplan" data-arg="${p}"><b>${p}</b><br><span style="font-size:20px;font-weight:800">${f}</span><small class="mu"> a month + £0.60 a transfer</small><br><small class="mu">${d}</small></button>`).join('')}</div><div class="grid" style="grid-template-columns:1fr 1fr"><div><label class="l">Tenant margin floor (bps)</label><input class="inp" type="number" value="${w.floor}" id="wfl"></div><div><label class="l">Tenant margin cap (bps)</label><input class="inp" type="number" value="${w.cap}" id="wcp"></div></div>`,
+ ()=>`<h3>Corridors</h3><p class="sub">Where this tenant's customers can send money.</p>${[['a','GBP to NGN · bank account'],['b','GBP to NGN · mobile wallet'],['c','EUR to NGN · bank account']].map(([k,l])=>`<div class="kv" style="align-items:center"><span class="g">${l}</span>${tgl(w.cor[k],'wcor',k)}</div>`).join('')}`,
+ ()=>`<h3>Brand and domain</h3><p class="sub">The tenant can refine this later in its own Branding page.</p><div class="grid" style="grid-template-columns:1fr 1fr;gap:12px"><div><label class="l">Brand name</label><input class="inp" id="wnm" value="${esc(w.nm)}"></div><div><label class="l">Main colour</label><div class="row"><input type="color" class="sw" id="wcol" value="${w.col}"><span class="mu">${w.col}</span></div></div></div><label class="l" style="margin-top:12px">Sub-domain</label><div class="row"><input class="inp" id="wsub" value="${esc(w.sub)}" style="max-width:200px"><span class="mu">.nexusexchange.co.uk</span><span id="wsubok">${/^[a-z0-9-]{3,}$/.test(w.sub)?'<span class="chip c-ok">Available</span>':'<span class="chip c-bad">3+ letters, numbers or -</span>'}</span></div><div class="card" style="margin-top:14px;display:flex;gap:12px;align-items:center"><span class="tlogo" style="background:${w.col};width:44px;height:44px">${esc((w.nm||'?')[0])}</span><div><b>${esc(w.nm)}</b><br><small class="mu">${esc(w.sub)}.nexusexchange.co.uk</small></div></div>`,
+ ()=>`<h3>Go-live checklist</h3><p class="sub">Checked automatically. Fix anything red, then submit for approval.</p>${chk.map(([l,ok,s])=>`<div class="kv" style="align-items:center"><span class="g">${ok?`<span style="color:var(--ok)">${ic('chk','width="16" height="16"')}</span>`:`<span style="color:var(--bad)">${ic('x','width="16" height="16"')}</span>`} ${l}</span>${ok?'':l.startsWith('Signed')?`<button class="btn sm" data-act="wcontract">${ic('upl')} Upload PDF</button>`:`<button class="btn sm" data-act="wstep" data-arg="${s}">Fix</button>`}</div>`).join('')}<div class="alert" style="background:#f3efff;color:#3b1fb8;margin-top:12px">${ic('info')}<span>A different person approves go-live (maker-checker). You can't approve a tenant you created.</span></div>`];
+ return `<div class="ph"><div><h1>Create tenant</h1><p>From company details to live, in six steps</p></div></div>
+ <div class="grid" style="grid-template-columns:220px minmax(0,1fr);align-items:start" id="wzg"><div class="card steps" style="padding:8px">${WS.map((s,i)=>`<button class="${i===w.step?'on':''} ${i<w.step?'dn':''}" data-act="wstep" data-arg="${i}"><i>${i<w.step?ic('chk','width="12" height="12"'):i+1}</i>${s}</button>`).join('')}</div>
+ <div class="card">${step[w.step]()}<div class="row" style="margin-top:18px;border-top:1px solid var(--l);padding-top:14px"><button class="btn" data-act="wback" ${w.step?'':'disabled'}>Back</button><span class="g"></span>${w.step<5?`<button class="btn pri" data-act="wnext" ${w.step===0&&!w.found?'disabled':''}>Continue</button>`:`<button class="btn pri" data-act="wsubmit" ${okAll?'':'disabled'}>Submit for approval</button>`}</div></div></div>`};
+
+/* ---------- S05 revenue ---------- */
+V.revenue=()=>{const tf=st.rq||'all';const t=tf==='all'?null:T(tf);const k=t?t.rev/22619:1;const G=22619*k,C=8646*k,N=G-C,VOL=(t?t.vol:2735000);
+ const statusChip=s=>`<span class="chip ${s==='Paid'?'c-ok':s==='Approved'?'c-pr':'c-wn'}">${s}</span>`;
+ const allAw=st.com.every(c=>c[3]==='Awaiting approval');
+ return `<div class="ph"><div><h1>Revenue and commission</h1><p>November, month to date · what Nexus earns, what it costs, what tenants earn</p></div><span class="sp"></span><select class="inp" id="rq" style="width:auto" aria-label="Tenant">${[['all','All tenants'],...st.ten.map(t=>[t.id,t.n])].map(([v,l])=>`<option value="${v}" ${tf===v?'selected':''}>${l}</option>`).join('')}</select><button class="btn" data-act="export">${ic('dl')} Journal export</button></div>
+ <div class="grid kpis" style="margin-bottom:14px">${kpi('Gross revenue',GB(G),'+11.6%','vs last month')}${kpi('Provider costs',GB(C),'+8.9%','vs last month')}${kpi('Net revenue',GB(N),'+12.9%','vs last month')}${kpi('Take rate',VOL?Math.round(G/VOL*1e4)+' bps':'–','+1 bps','vs last month')}${kpi('Net per transfer',(t?t.tx:9073)?'£'+(N/(t?t.tx:9073)).toFixed(2):'–','+£0.05','vs last month')}</div>
+ <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr));margin-bottom:14px">
+  <div class="card"><h3>Who earns what on one £300 transfer</h3><p class="sub">GBP to NGN, pay by bank, Nexus Exchange pricing · hover a part</p>
+   <div class="split"><i style="flex:3.5;background:var(--b)" data-tt="Nexus: £3.50\n50 bps FX margin £1.50 + £0.60 transfer fee + share of £2.40 fee">Nexus £3.50</i><i style="flex:3.5;background:#0d9488" data-tt="Tenant: £3.50\n40 bps margin £1.20 + customer fee share £2.30">Tenant £3.50</i><i style="flex:2;background:#9aa8ba" data-tt="Providers: £2.00\nFX spread, payout fee, pay-in fee">Providers £2.00</i></div>
+   <div class="kv"><span>Customer pays</span><b>£302.40 (£300 + £2.40 fee)</b></div><div class="kv"><span>Total margin and fees on this transfer</span><b>£9.00</b></div><div class="kv"><span>Nexus keeps after providers</span><b>£3.50 (39%)</b></div></div>
+  <div class="card" style="min-width:0"><h3>Revenue by stream, last 12 months</h3><p class="sub">${t?esc(t.n)+' share of':'All tenants,'} gross revenue in £k</p>${stackBars(MONS.map(m=>[m[0],...m.slice(1,5).map(v=>v*k),m[5]]),SC)}</div>
+ </div>
+ <div class="card" style="margin-bottom:14px"><div class="row" style="flex-wrap:wrap"><div class="g"><h3>Commission statements, October</h3><p class="sub">What each tenant earned and is paid · prepared by Raj Patel (Finance) on 2 Nov</p></div>${allAw?`<button class="btn pri" data-act="comApprove">${ic('chk')} Approve all</button>`:''}</div>
+ <div class="scroll"><table><thead><tr><th>Tenant</th><th class="n">Transfers</th><th class="n">Tenant earned</th><th>Status</th><th></th></tr></thead><tbody>${st.com.map((c,i)=>{const tt=T(c[0]);return `<tr><td><div class="row">${tlogo(tt,26)}${esc(tt.n)}</div></td><td class="n">${c[1].toLocaleString('en-GB')}</td><td class="n"><b>${GB(c[2])}</b></td><td>${statusChip(c[3])}${c[4]?` <small class="mu">${esc(c[4])}</small>`:''}</td><td class="n">${c[3]==='Approved'?`<button class="btn sm" data-act="comPaid" data-arg="${i}">Mark paid</button>`:c[3]==='Paid'?'':`<button class="btn sm" data-act="toast" data-arg="Statement PDF opens here.">View</button>`}</td></tr>`}).join('')}<tr style="background:#fafbfd"><td><b>Total</b></td><td class="n"><b>${st.com.reduce((a,c)=>a+c[1],0).toLocaleString('en-GB')}</b></td><td class="n"><b>${GB(st.com.reduce((a,c)=>a+c[2],0))}</b></td><td></td><td></td></tr></tbody></table></div></div>`};
+
+/* ---------- S06 billing ---------- */
+V.billing=()=>{const tot=i=>(i[2]+i[3])*1.2;const drafts=st.inv.filter(i=>i[4]==='Draft').length;
+ return `<div class="ph"><div><h1>Plans and billing</h1><p>Plan catalogue and November invoices to tenants</p></div><span class="sp"></span>${drafts?`<button class="btn pri" data-act="issue">${ic('mail')} Issue ${drafts} drafts</button>`:''}</div>
+ <div class="grid kpis" style="margin-bottom:14px">${kpi('Monthly recurring (plans)','£3,500','+£500','vs last month','Subscriptions from live tenants')}${kpi('Usage this month','£5,444','+9.1%','vs last month','£0.60 per transfer')}${kpi('Invoiced this month',GB(st.inv.reduce((a,i)=>a+tot(i),0)),'+10.2%','vs last month')}${kpi('Overdue',GB(st.inv.filter(i=>i[4]==='Overdue').reduce((a,i)=>a+tot(i),0)),'+£1,200','1 tenant')}</div>
+ <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-bottom:14px">${[['Starter','£250','v3',['Core sending and wallet','5 staff seats','Standard support'],['sa','au','ce']],['Growth','£500','v4',['Cards, custom domain, apps','10 staff seats','Priority support'],['mo','ba','de']],['Enterprise','£1,500','v2',['Business accounts','Unlimited seats','Named manager'],['nx']]].map(([p,f,v,fs,ts])=>`<div class="card"><div class="row"><b class="g" style="font-size:16px">${p}</b><span class="chip c-mu">${v}</span></div><div style="font-size:26px;font-weight:800;margin:6px 0">${f}<small class="mu" style="font-size:13px;font-weight:500"> a month + £0.60 a transfer</small></div><ul style="padding-left:18px;margin:6px 0 10px;font-size:13px">${fs.map(x=>`<li>${x}</li>`).join('')}</ul><div class="row" style="gap:4px">${ts.map(id=>tlogo(T(id),24)).join('')}<small class="mu" style="margin-left:6px">${ts.length} tenant${ts.length>1?'s':''}</small></div></div>`).join('')}</div>
+ <div class="tw"><div class="row" style="padding:14px"><h3 class="g" style="margin:0">November invoices</h3></div><div class="scroll"><table><thead><tr><th>Tenant</th><th>Plan</th><th class="n">Subscription</th><th class="n">Usage</th><th class="n">VAT</th><th class="n">Total</th><th>Status</th><th></th></tr></thead><tbody>${st.inv.map((i,ix)=>{const t=T(i[0]);return `<tr><td><div class="row">${tlogo(t,26)}${esc(t.n)}</div></td><td>${i[1]}</td><td class="n">${GB(i[2])}</td><td class="n">${GB(i[3])}</td><td class="n">${GB((i[2]+i[3])*.2)}</td><td class="n"><b>${GB(tot(i))}</b></td><td><span class="chip ${i[4]==='Paid'?'c-ok':i[4]==='Issued'?'c-pr':i[4]==='Overdue'?'c-bad':'c-mu'}">${i[4]==='Overdue'?'Overdue 34 days':i[4]}</span></td><td class="n">${i[4]==='Overdue'?`<button class="btn sm" data-act="remind" data-arg="${ix}">Send reminder</button>`:i[4]==='Issued'?`<button class="btn sm" data-act="paid" data-arg="${ix}">Record payment</button>`:''}</td></tr>`}).join('')}</tbody></table></div></div>`};
+
+/* ---------- S07 pricing ---------- */
+const TM={nx:40,mo:55,sa:30,ba:35,au:30,ce:20};
+V.pricing=()=>{const M_=st.mid;const p=st.pendP;
+ return `<div class="ph"><div><h1>Pricing and live rates</h1><p>GBP to NGN · rates refresh every few seconds</p></div><span class="sp"></span>${st.paused?`<button class="btn grn" data-act="resume">${ic('ref')} Resume corridor</button>`:`<button class="btn red" data-act="pause">Pause corridor</button>`}</div>
+ ${st.paused?`<div class="alert" style="background:#fdecec;color:#8f1d22">${ic('alert')}<span><b>GBP to NGN is paused for all tenants.</b> Customers see "temporarily unavailable"; locked quotes are honoured. Reason: ${esc(st.pauseWhy||'')}</span></div>`:''}
+ <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-bottom:14px"><div class="card"><small class="mu">Mid-market rate (Airwallex)</small><div class="big ticker" id="mid">${m2(M_)}</div><small class="mu" id="age">updated just now</small></div><div class="card"><small class="mu">Nexus margin</small><div class="big">50 bps</div><small class="mu">Hidden from tenants</small></div><div class="card"><small class="mu">Circuit breaker</small><div class="big" style="color:var(--ok)">Armed</div><small class="mu">Stops quotes if stale 60 s or ±2% move</small></div><div class="card"><small class="mu">Exposure today</small><div class="big">£184k</div><small class="mu">of £500k cap</small></div></div>
+ <div class="card" style="margin-bottom:14px"><h3>What customers are quoted now</h3><p class="sub">Customer rate per tenant, and what the recipient gets</p><div class="scroll"><table id="rtab"><thead><tr><th>Tenant</th><th class="n">Tenant margin</th><th class="n">Customer rate</th><th class="n">£100 gets</th><th class="n">£500 gets</th><th class="n">£1,000 gets</th></tr></thead><tbody>${rateRows()}</tbody></table></div></div>
+ <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">
+  <div class="card"><h3>Base pricing, GBP to NGN</h3><p class="sub">Applies to every tenant. Changes need a second approver.</p>
+   <div class="kv"><span>Nexus margin</span><b>50 bps</b></div><div class="kv"><span>Fee under £1,000 (bank)</span><b>£2.40</b></div><div class="kv"><span>Fee under £1,000 (card)</span><b>£2.50</b></div><div class="kv"><span>Fee £1,000 and over</span><b>Free</b></div><div class="kv"><span>Tenant margin floor and cap</span><b>0 to 100 bps</b></div><div class="kv"><span>Quote lock</span><b>15 minutes</b></div><div class="kv"><span>Per transfer</span><b>£2 to £25,000</b></div>
+   ${p?`<div class="alert" style="background:#fff7e6;color:#7a4b00;margin-top:12px">${ic('clock')}<span><b>Proposed: Nexus margin ${p} bps</b>, from 1 Dec. Waiting for approval by Raj Patel (Finance). You can't approve your own change. <button class="btn sm" data-act="pcancel" style="margin-left:6px">Withdraw</button></span></div>`:`<div style="margin-top:12px"><label class="l" for="pm">Propose a new Nexus margin (bps)</label><div class="row"><input class="inp" id="pm" type="number" min="0" max="150" value="50" style="max-width:120px"><button class="btn" data-act="propose">Propose change</button></div></div>`}</div>
+  <div class="card"><h3>Pricing history</h3><p class="sub">Every change, who proposed and who approved</p><table><tbody>${[['1 Nov','Card fee £2.40 → £2.50','Raj Patel','Amara Obi'],['1 Sep','Nexus margin 55 → 50 bps','Amara Obi','Raj Patel'],['1 Jun','Quote lock 10 → 15 min','Amara Obi','Dr Kemi Ojo']].map(r=>`<tr><td class="mu">${r[0]}</td><td>${r[1]}<br><small class="mu">by ${r[2]}, approved by ${r[3]}</small></td></tr>`).join('')}</tbody></table></div></div>`};
+const rateRows=()=>Object.entries(TM).map(([id,m])=>{const t=T(id);const rc=st.mid*(1-(50+m)/1e4);return `<tr><td><div class="row">${tlogo(t,24)}${esc(t.n)}</div></td><td class="n">${m} bps</td><td class="n"><b class="ticker">${m2(rc)}</b></td><td class="n">₦${m0(100*rc)}</td><td class="n">₦${m0(500*rc)}</td><td class="n">₦${m0(1000*rc)}</td></tr>`}).join('');
+M.pricing=()=>{let age=0;tickT=setInterval(()=>{if(cur!=='pricing')return;age++;const a=$('#age');if(a)a.textContent=`updated ${age} s ago`;if(age>=4){age=0;const d=(Math.random()-.5)*.9;st.mid=Math.round((st.mid+d)*100)/100;const e=$('#mid');if(e){e.textContent=m2(st.mid);e.className='big ticker '+(d>=0?'up':'dn');setTimeout(()=>e.className='big ticker',700)}const b=$('#rtab tbody');if(b)b.innerHTML=rateRows();if(a)a.textContent='updated just now'}},1000)};
+M2.pricing=()=>{};
+
+/* ---------- S08 corridors ---------- */
+V.corridors=()=>{return `<div class="ph"><div><h1>Corridors and providers</h1><p>Money routes and the partners that move the money</p></div></div>
+ ${st.fail?`<div class="alert" style="background:#f3efff;color:#3b1fb8">${ic('info')}<span><b>New Nigerian bank payouts go to Flutterwave.</b> Paystack still finishes transfers it already has. <button class="btn sm" data-act="unfail" style="margin-left:6px">Switch back to Paystack</button></span></div>`:''}
+ <div class="tw" style="margin-bottom:14px"><div class="row" style="padding:14px"><h3 class="g" style="margin:0">Corridors</h3></div><div class="scroll"><table><thead><tr><th>Route</th><th>Payout method</th><th>Per transfer (local)</th><th>Delivery</th><th>Tenants</th><th>On</th></tr></thead><tbody>${CORR0.map((c,i)=>`<tr><td><b>${c[0]} → ${c[1]}</b></td><td>${c[2]}</td><td class="mu">${c[0]==='EUR'?'€':'£'}${c[4]}</td><td>${c[5]}</td><td><div class="row" style="gap:3px">${c[6].map(id=>tlogo(T(id),22)).join('')||'<small class="mu">None yet</small>'}</div></td><td>${tgl(st.corrOn[i],'corr',i)}</td></tr>`).join('')}</tbody></table></div></div>
+ <div class="tw"><div class="row" style="padding:14px"><h3 class="g" style="margin:0">Providers</h3><small class="mu">Last 30 days · keys, webhooks and fail-over order are managed in </small><button class="btn sm" data-go="integrations">Integrations</button></div><div class="scroll"><table><thead><tr><th>Type</th><th>Provider</th><th>Used for</th><th class="n">Uptime</th><th class="n">Speed (p95)</th><th class="n">Success</th><th>Status</th><th></th></tr></thead><tbody>${st.prov.map((p,i)=>{const warn=p[7]==='warn'&&!st.fail;return `<tr><td class="mu">${p[0]}</td><td><b>${p[1]}</b></td><td class="mu">${p[2]}</td><td class="n">${p[4].toFixed(2)}%</td><td class="n">${p[5]>=1000?(p[5]/1000).toFixed(1)+' s':p[5]+' ms'}</td><td class="n" style="color:${p[6]<97.5?'var(--warn)':''}">${p[6]}%</td><td>${warn?'<span class="chip c-wn">● Degraded</span>':p[1]==='Paystack'&&st.fail?'<span class="chip c-mu">Standby</span>':'<span class="chip c-ok">● Healthy</span>'}</td><td class="n">${p[1]==='Paystack'&&!st.fail?`<button class="btn sm" data-act="failover">Fail over</button> `:''}<button class="btn sm" data-act="iint" data-arg="${{Airwallex:'airwallex',Currencycloud:'currencycloud',TrueLayer:'truelayer',Stripe:'stripe',Paystack:'paystack',Flutterwave:'flutterwave',Sumsub:'sumsub',ComplyAdvantage:'complyadvantage','Twilio and Postmark':'twilio'}[p[1]]}">Manage</button></td></tr>`}).join('')}</tbody></table></div></div>`};
+
+/* ---------- S09 features ---------- */
+V.features=()=>{const ts=st.ten;
+ if(st.ftab==='wl')return `<div class="ph"><div><h1>Features and white-label</h1><p>Control what each tenant can use and how their customer app looks</p></div></div>${seg('wl',[['flags','Feature flags'],['wl','White-label']],'ftab')}<div class="tw" style="margin-top:14px"><div class="scroll"><table><thead><tr><th>Tenant</th><th>Web address</th><th>Certificate</th><th>iOS app</th><th>Android app</th><th>Brand version</th></tr></thead><tbody>${ts.map(t=>{const app=st.fon[t.id].has('app');return `<tr><td><div class="row">${tlogo(t,26)}${esc(t.n)}</div></td><td>${st.fon[t.id].has('dom')?esc(t.d):esc(t.n.split(' ')[0].toLowerCase())+'.nexusexchange.co.uk'}</td><td><span class="chip c-ok">Valid · ${40+t.n.length} days</span></td><td>${app?'<span class="chip c-ok">Live in App Store</span>':'<span class="chip c-mu">Shared app</span>'}</td><td>${app?(t.id==='ba'?'<span class="chip c-wn">In review</span>':'<span class="chip c-ok">Live in Google Play</span>'):'<span class="chip c-mu">Shared app</span>'}</td><td class="mu">v${3+t.n.length%5}</td></tr>`}).join('')}</tbody></table></div></div>`;
+ return `<div class="ph"><div><h1>Features and white-label</h1><p>Control what each tenant can use and how their customer app looks</p></div></div>${seg('flags',[['flags','Feature flags'],['wl','White-label']],'ftab')}
+ <div class="card" style="margin-top:14px"><h3>Feature flags per tenant</h3><p class="sub">Switch a feature on or off without a release. Plans set the defaults.</p><div class="scroll"><table class="mx"><thead><tr><th>Feature</th>${ts.map(t=>`<th style="text-align:center">${tlogo(t,24,'margin:0 auto 4px;')}<div style="font-size:11px;letter-spacing:.06em">${esc(t.n.split(' ')[0].toUpperCase())}</div></th>`).join('')}</tr></thead><tbody>${FEAT.map(([k,l,pl])=>`<tr><td><b style="font-weight:600">${l}</b><br><small class="mu">${pl}</small></td>${ts.map(t=>`<td>${tgl(st.fon[t.id].has(k),'ftog',t.id+'|'+k,t.st==='Suspended')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`};
+
+/* ---------- S10 compliance ---------- */
+V.compliance=()=>{const tab=st.ctab;
+ const tb=tabs(tab,[['esc','Escalations',st.mlro.length],['q','Queues by tenant'],['sar','SAR register']],'ctab');
+ const head=`<div class="ph"><div><h1>Compliance oversight</h1><p>MLRO view across all tenants · Dr Kemi Ojo is the MLRO</p></div></div>`;
+ if(tab==='q')return head+tb+`<div class="tw"><div class="scroll"><table><thead><tr><th>Tenant</th><th>Mode</th><th class="n">ID checks</th><th class="n">Held</th><th class="n">Screening</th><th class="n">Escalated</th><th>Oldest deadline</th></tr></thead><tbody>${st.ten.map(t=>`<tr data-act="topen2" data-arg="${t.id}" style="cursor:pointer"><td><div class="row">${tlogo(t,26)}${esc(t.n)}</div></td><td><span class="chip ${t.mode==='First-line'?'c-pr':'c-mu'}">${t.mode}</span></td><td class="n">${t.kyc}</td><td class="n">${t.holds}</td><td class="n">${t.scr}</td><td class="n">${st.mlro.filter(m=>m.ten===t.id).length||'–'}</td><td>${t.kyc+t.holds?(t.id==='nx'?'<span class="chip c-bad">41 min</span>':'<span class="chip c-ok">5 h+</span>'):'<span class="mu">–</span>'}</td></tr>`).join('')}</tbody></table></div></div>`;
+ if(tab==='sar'){if(st.role!=='MLRO')return head+tb+`<div class="card empty"><div class="ico i-vi">${ic('lock')}</div><h2 style="margin:0 0 6px">Only the MLRO can see the SAR register</h2><p class="mu" style="max-width:440px;margin:0 auto">Even the platform owner can't open it, so nobody can tip off a customer or tenant by accident. Switch "View as" to MLRO to see it.</p><div style="margin-top:14px">${seg(st.role,[['MLRO','View as MLRO']],'role')}</div></div>`;
+  return head+tb+`<div class="alert" style="background:#f3efff;color:#3b1fb8">${ic('lock')}<span>Restricted. Visible to the MLRO only. Tenants are never told.</span></div><div class="tw"><table><thead><tr><th>Reference</th><th>Subject</th><th>Status</th><th>NCA reference</th><th>Outcome</th></tr></thead><tbody>${st.sar.map(r=>`<tr ${r[5]?'class="newrow"':''}><td><b>${r[0]}</b></td><td>${esc(r[1])}</td><td><span class="chip ${r[2].startsWith('Submitted')?'c-ok':'c-wn'}">${r[2]}</span></td><td class="mu">${esc(r[3])}</td><td class="mu">${esc(r[4])}</td></tr>`).join('')}</tbody></table></div>`}
+ if(!st.mlro.length)return head+tb+`<div class="card empty"><div class="ico i-ok">${ic('chk')}</div><h2 style="margin:0 0 6px">All clear</h2><p class="mu">No escalations waiting.</p></div>`;
+ const it=st.mlro[Math.min(st.msel,st.mlro.length-1)];const t=T(it.ten);
+ return head+tb+`<div class="qd"><div class="ql">${st.mlro.map((m,i)=>`<button class="qi ${m===it?'on':''}" data-act="msel" data-arg="${i}"><span class="ico ${m.sev==='High'?'i-bad':'i-wn'}" style="width:32px;height:32px">${ic('shield','width="16" height="16"')}</span><span class="g"><b>${m.ref} · £${m2(m.amt)}</b><small>${esc(T(m.ten).n)} · ${m.type}</small></span><small class="mu">${m.age}</small></button>`).join('')}</div>
+ <div class="card"><div class="row" style="flex-wrap:wrap"><div class="g"><h2 style="margin:0;font-size:20px">${it.ref} · £${m2(it.amt)}</h2><small class="mu">${tlogo(t,18,'display:inline-grid;vertical-align:-4px;margin-right:4px;font-size:10px;')}${esc(t.n)} · ${esc(it.who)} → ${esc(it.to)}</small></div><span class="chip ${it.sev==='High'?'c-bad':'c-wn'}">${it.sev} · ${it.type}</span></div>
+  <div class="alert" style="background:#fdecec;color:#8f1d22;margin-top:12px">${ic('alert')}<span>${esc(it.sub)}</span></div>
+  <h3 style="margin-top:6px">Links across tenants</h3><p class="sub">Things no single tenant could see</p>${it.links.map(([a,b])=>`<div class="kv"><span>${a}</span><b style="text-align:right">${esc(b)}</b></div>`).join('')}
+  <label class="l" for="why" style="margin-top:14px">Your rationale (required, at least 20 characters)</label><textarea class="inp" id="why" rows="3" placeholder="What you checked and why you decided this way.">${esc(st.why)}</textarea>
+  <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:12px">${[['Cleared','grn','Clear, false positive'],['Rejected','red','Reject and refund'],['Frozen','','Freeze customer'],['SAR','pri','Raise a SAR']].map(([d,c,l])=>`<button class="btn ${c} dec" data-act="mdecide" data-arg="${d}" ${st.why.trim().length<20?'disabled':''}>${l}</button>`).join('')}</div>
+  <p class="mu" style="font-size:12.5px;margin-top:10px">${ic('lock','width="13" height="13" style="vertical-align:-2px"')} The tenant only ever sees "Under review" or the final outcome, never a SAR.</p></div></div>`};
+
+/* ---------- S11 treasury ---------- */
+V.treasury=()=>{const owed=1086420,held=1091800;const pf=st.prefund,thr=250;
+ return `<div class="ph"><div><h1>Treasury and safeguarding</h1><p>Today 08:00 position · statements imported automatically</p></div><span class="sp"></span><button class="btn" data-act="toast" data-arg="Trial balance for 25 Nov opens here, with drill-down to journals.">Trial balance</button></div>
+ <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));margin-bottom:14px">
+  <div class="card"><h3>Safeguarding position</h3><p class="sub">Customer money owed vs money held in safeguarding accounts</p><div class="row" style="gap:20px;flex-wrap:wrap"><div><small class="mu">Owed to customers (ledger)</small><br><b style="font-size:22px">${GB(owed)}</b></div><div><small class="mu">Held at Barclays safeguarding</small><br><b style="font-size:22px">${GB(held)}</b></div><div><small class="mu">Difference</small><br><b style="font-size:22px;color:var(--ok)">+${GB(held-owed)}</b></div></div><div class="gauge" style="margin:16px 0 6px" data-tt="Held is 100.5% of owed"><i style="width:99.5%;background:var(--ok)"></i><em style="left:99%"></em></div><small class="mu">Reconciled daily · last match 08:00 today · ${ic('chk','width="12" height="12"')} no shortfall for 214 days</small>
+   <h3 style="margin-top:16px">By currency</h3><div class="kv"><span>GBP</span><b>£948,300 owed · £952,900 held</b></div><div class="kv"><span>EUR</span><b>€161,900 owed · €162,800 held</b></div></div>
+  <div class="card"><h3>Partner balances</h3><p class="sub">Naira at payout partners, against the safe minimum</p>${[['Paystack (NGN)',pf,thr,'primary'],['Flutterwave (NGN)',96,60,'backup'],['Airwallex (GBP)',240,120,'FX']].map(([l,v,th,role],i)=>{const low=v<th;const unit=i===2?'£'+v+'k':'₦'+v.toFixed(1)+'M';return `<div style="margin:10px 0 14px"><div class="row" style="font-size:13.5px"><b class="g">${l} <small class="mu" style="font-weight:500">${role}</small></b><b>${unit}</b>${low?'<span class="chip c-bad">Low</span>':'<span class="chip c-ok">OK</span>'}</div><div class="gauge" style="margin-top:6px" data-tt="Safe minimum ${i===2?'£'+th+'k':'₦'+th+'M'}"><i style="width:${Math.min(v/(th*1.6)*100,100)}%;background:${low?'var(--bad)':'var(--ok)'}"></i><em style="left:${th/(th*1.6)*100}%"></em></div><small class="mu">${i===0?'Covers '+(v/130).toFixed(1)+' days of payouts':i===1?'Covers 2.1 days at backup volume':'Covers 4 days of conversions'}</small></div>`}).join('')}${pf<thr?`<button class="btn pri" data-act="prefund">Request naira prefund</button>`:`<span class="chip c-ok">${ic('chk')} Prefund requested · arriving today 14:00</span>`}</div>
+ </div>
+ <div class="tw"><div class="row" style="padding:14px"><h3 class="g" style="margin:0">Reconciliation breaks</h3><small class="mu">Auto-matched 99.96% of 9,073 items this month</small></div>${st.brk.length?`<div class="scroll"><table><thead><tr><th>Break</th><th>Source</th><th>What doesn't match</th><th class="n">Amount</th><th>Tenant</th><th>Age</th><th></th></tr></thead><tbody>${st.brk.map((b,i)=>`<tr><td><b>${b.id}</b></td><td class="mu">${b.src}</td><td>${b.d}</td><td class="n">${b.amt}</td><td>${esc(T(b.ten).n)}</td><td>${b.age}</td><td class="n"><button class="btn sm" data-act="brk" data-arg="${i}">Resolve</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><div class="ico i-ok">${ic('chk')}</div><b>No breaks</b><p class="mu">Everything matches.</p></div>`}</div>`};
+
+/* ---------- S12 health ---------- */
+const LAT=Array.from({length:48},(_,i)=>Math.round(150+((i*37)%23)*2+(i>30&&i<36?(i-30)*28:0)+(i>=36&&i<40?(40-i)*30:0)));
+V.health=()=>{const deg=!st.fail;const tiles=[['API response (p95)','182 ms','ok','Target under 300 ms'],['API errors','0.08%','ok','Target under 0.5%'],['Payout queue','14 waiting','ok','Oldest 38 s'],['Webhook backlog','0','ok','All delivered'],['Database replica lag','0.4 s','ok','Target under 5 s'],['Last backup','02:00 today','ok','Restore tested 1 Nov'],['Certificates','41 days','ok','Next expiry: api.nexusexchange.co.uk'],['Payout provider',deg?'Degraded':'Healthy',deg?'warn':'ok',deg?'Paystack slow for GTBank':'Flutterwave carrying new payouts']];
+ return `<div class="ph"><div><h1>System health</h1><p>Live · refreshed every 30 seconds</p></div><span class="sp"></span><button class="btn" data-act="toast" data-arg="Opens Grafana with the same time range.">${ic('link')} Open Grafana</button></div>
+ <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-bottom:14px">${tiles.map(([l,v,s,d])=>`<div class="card" style="border-left:4px solid ${s==='ok'?'var(--ok)':'var(--warn)'}"><small class="mu">${l}</small><div style="font-size:22px;font-weight:800;margin:2px 0">${v}</div><small class="mu">${d}</small></div>`).join('')}</div>
+ <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))"><div class="card" style="grid-column:span 2;min-width:0"><h3>API response time, last 24 hours</h3><p class="sub">95th percentile in milliseconds · hover for the exact time</p><div class="fig" id="fig" style="height:220px"><svg id="chart"></svg><div class="tip" id="tip"></div></div></div>
+ <div class="card"><h3>Incidents</h3><p class="sub">Open and recent</p>${deg?`<button class="li" data-go="corridors"><span class="ico i-wn">${ic('alert')}</span><span class="g"><b>Paystack: GTBank payouts slow</b><small>Since 08:15 · success 96.8% · fail-over available</small></span>${ic('chev','width="16" height="16"')}</button>`:''}<div class="li"><span class="ico i-ok">${ic('chk')}</span><span class="g"><b>Spike in response time resolved</b><small>Yesterday 15:30 to 18:00 · database index added</small></span></div><div class="li"><span class="ico i-ok">${ic('chk')}</span><span class="g"><b>Twilio SMS delay</b><small>21 Nov · 12 minutes · resolved by provider</small></span></div></div></div>`};
+M.health=()=>{drawLat();const ro=new ResizeObserver(drawLat);ro.observe($('#fig'))};M2.health=()=>drawLat();
+function drawLat(){const s=$('#chart'),f=$('#fig');if(!s||!f)return;const W=f.clientWidth,H=f.clientHeight,L=44,R=10,Tp=10,B=24,mx=400;const x=i=>L+i*(W-L-R)/47,y=v=>Tp+(1-v/mx)*(H-Tp-B);
+ let g='';for(const v of [0,100,200,300,400])g+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="#eef1f5"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end" font-size="12" fill="#5f6f86">${v}</text>`;
+ g+=`<line x1="${L}" x2="${W-R}" y1="${y(300)}" y2="${y(300)}" stroke="#e08a00" stroke-dasharray="4 4"/><text x="${W-R}" y="${y(300)-6}" text-anchor="end" font-size="11" fill="#9a6200">Target 300 ms</text>`;
+ [[0,'Yesterday 15:00'],[16,'23:00'],[32,'07:00'],[47,'Now']].forEach(([i,l])=>g+=`<text x="${x(i)}" y="${H-6}" text-anchor="${i===0?'start':i===47?'end':'middle'}" font-size="12" fill="#5f6f86">${l}</text>`);
+ const d=LAT.map((v,i)=>(i?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1)).join(' ');
+ s.innerHTML=g+`<path d="${d}" fill="none" stroke="var(--b)" stroke-width="2" stroke-linejoin="round"/><line id="hl" y1="${Tp}" y2="${H-B}" stroke="#94a3b8" stroke-dasharray="3 3" opacity="0"/><circle id="hd" r="5" fill="#fff" stroke="var(--b)" stroke-width="2.5" opacity="0"/>`;
+ s.onmousemove=e=>{const r=s.getBoundingClientRect();const i=Math.max(0,Math.min(47,Math.round((e.clientX-r.left-L)/((W-L-R)/47))));const hl=s.querySelector('#hl'),hd=s.querySelector('#hd'),tp=$('#tip');hl.setAttribute('x1',x(i));hl.setAttribute('x2',x(i));hl.setAttribute('opacity',1);hd.setAttribute('cx',x(i));hd.setAttribute('cy',y(LAT[i]));hd.setAttribute('opacity',1);tp.style.left=x(i)+'px';tp.style.top=y(LAT[i])+'px';tp.style.opacity=1;const h=(15+i/2)%24;tp.textContent=(i<18?'Yesterday ':'Today ')+String(Math.floor(h)).padStart(2,'0')+':'+(i%2?'30':'00')+' · '+LAT[i]+' ms'};
+ s.onmouseleave=()=>{s.querySelector('#hl').setAttribute('opacity',0);s.querySelector('#hd').setAttribute('opacity',0);$('#tip').style.opacity=0}}
+
+/* ---------- S13 audit ---------- */
+V.audit=()=>{const f=st.afilter;const rows=st.aud.filter(r=>f==='all'||(f==='access'&&/viewed|suspend|staff|break/i.test(r[3]))||(f==='money'&&/commission|fee|pricing|margin|prefund|invoice|ledger|break/i.test(r[3]+r[4]))||(f==='comp'&&/escalat|SAR|clear|reject|freeze|compliance/i.test(r[3])));
+ return `<div class="ph"><div><h1>Staff and audit log</h1><p>Platform staff, and every action across the platform and tenants, kept for 6 years</p></div><span class="sp"></span><span class="chip c-ok">${ic('chk')} Chain verified · 48,210 entries</span><button class="btn" data-act="verify" ${st.verifying?'disabled':''}>${ic('ref')} ${st.verifying?'Verifying…':'Verify chain'}</button><button class="btn" data-act="export">${ic('dl')} Export</button></div>
+ <div class="tw" style="margin-bottom:14px"><div class="row" style="padding:14px"><h3 class="g" style="margin:0">Platform staff</h3><small class="mu">Two-step login and IP allow-list required</small></div><div class="scroll"><table><thead><tr><th>Name</th><th>Role</th><th>Two-step login</th><th>Last active</th><th></th></tr></thead><tbody>${st.staff.map(s=>`<tr><td><div class="row">${av(s[0],28)}<div><b style="font-weight:600">${esc(s[0])}</b><br><small class="mu">${esc(s[1])}</small></div></div></td><td><span class="chip ${s[2].startsWith('Engineer')?'c-wn':'c-vi'}" data-tt="${esc((ROLES[s[2]]||[]).join('\n'))}">${s[2]}</span></td><td><span class="chip c-ok">${s[3]}</span></td><td class="mu">${s[4]}</td><td class="n">${s[2].startsWith('Engineer')?`<button class="btn sm" data-act="bg">${st.bg?'Access active · 2 h left':'Grant break-glass'}</button>`:''}</td></tr>`).join('')}</tbody></table></div></div>
+ <div class="fchips" style="margin-bottom:12px">${[['all','All'],['access','Access and tenants'],['money','Money and pricing'],['comp','Compliance']].map(([k,l])=>`<button class="fchip ${f===k?'on':''}" data-act="af" data-arg="${k}">${l}</button>`).join('')}</div>
+ <div class="tw"><div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>IP address</th><th></th></tr></thead><tbody>${rows.map((r,i)=>`<tr class="${r[8]?'newrow':''}" data-act="aopen" data-arg="${i}" style="cursor:pointer"><td class="mu">${r[0]}</td><td><div class="row">${av(r[1],26)}<div><b style="font-weight:600">${esc(r[1])}</b><br><small class="mu">${r[2]}</small></div></div></td><td><b style="font-weight:600">${esc(r[3])}</b>${r[8]?' <span class="chip c-wn">You, just now</span>':''}</td><td class="mu">${esc(r[4])}</td><td class="mu">${r[5]}</td><td class="n">${ic('chev','width="14" height="14"')}</td></tr>${st.aopen===i?`<tr><td colspan="6" style="white-space:normal;background:#fafbfd"><div class="diff"><div class="o">Before: ${esc(r[6])}</div><div class="n2">After: ${esc(r[7])}</div></div></td></tr>`:''}`).join('')}</tbody></table></div></div>`};
+
+/* ---------- actions ---------- */
+const A={
+ period(v){st.period=v;redraw()},
+ dgo(v){const [g,a]=v.split('|');if(g==='tenant'){A.topen(a);return}if(g==='compliance')st.ctab='esc';go(g)},
+ topen(id){st.tid=id;st.ttab='overview';go('tenant')},
+ topen2(id){A.topen(id)},
+ tstat(k){st.tstat=k;redraw()},
+ ttab(k){st.ttab=k;redraw()},
+ imp(id){modal(`<div class="mh"><h2>View ${esc(T(id).n)}'s console as the tenant?</h2><p>Read-only. Every button is disabled. The tenant's admins can see this visit in their audit log.</p></div><div class="mb"><label class="l" for="ir">Reason (required)</label><input class="inp" id="ir" placeholder="For example: checking a pricing complaint"></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn pri" id="iok" data-act="impOk" data-arg="${id}" disabled>Open read-only view</button></div>`)},
+ impOk(id){const r=$('#ir').value.trim();st.imp=id;audit('Viewed tenant console (read-only)',T(id).n,'—','reason: '+r);$('#mdl').innerHTML='';toast('Read-only tenant view opened. This visit is logged.');redraw();window.scrollTo(0,0)},
+ impEnd(){toast('Left the tenant view. Time spent was logged.');st.imp=null;redraw()},
+ sus(id){const t=T(id);modal(`<div class="mh"><h2>Suspend ${esc(t.n)}?</h2><p>New transfers stop straight away. Transfers already moving will finish. Tenant admins are told and customers see a service notice.</p></div><div class="mb"><label class="l" for="sr">Reason (required)</label><select class="inp" id="sr"><option value="">Choose a reason</option><option>Invoice overdue</option><option>Compliance concern</option><option>Fraud or chargebacks</option><option>Requested by tenant</option></select><label class="l" for="sn" style="margin-top:12px">Type the tenant's name to confirm</label><input class="inp" id="sn" placeholder="${esc(t.n)}" data-n="${esc(t.n)}"></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn red fill" id="sok" data-act="susOk" data-arg="${id}" disabled>Suspend tenant</button></div>`)},
+ susOk(id){const t=T(id);t.why=$('#sr').value;t.st='Suspended';audit('Suspended tenant',t.n,'status: LIVE','status: SUSPENDED · '+t.why);$('#mdl').innerHTML='';toast(t.n+' suspended. Its admins have been told.');redraw()},
+ unsus(id){const t=T(id);t.st='Live';audit('Reactivated tenant',t.n,'status: SUSPENDED','status: LIVE');toast(t.n+' is live again.');redraw()},
+ ftog(v,b){if(st.imp){toast('Read-only tenant view: actions are disabled.');return}const [id,k]=v.split('|');const t=T(id);const on=st.fon[id].has(k);const f=FEAT.find(x=>x[0]===k);const outPlan=!on&&((f[2]==='Growth and up'&&t.plan==='Starter')||(f[2]==='Enterprise'&&t.plan!=='Enterprise'));
+  const apply=()=>{on?st.fon[id].delete(k):st.fon[id].add(k);audit((on?'Switched off ':'Switched on ')+f[1],t.n,on?'on':'off',on?'off':'on');toast(`${f[1]} ${on?'off':'on'} for ${t.n}. It applies in seconds.`);redraw()};
+  if(outPlan){modal(`<div class="mh"><h2>Switch on ${f[1]} for ${esc(t.n)}?</h2><p>${t.plan} doesn't include it. It will be added as an extra.</p></div><div class="mb"><div class="kv"><span>Extra charge</span><b>£75 a month</b></div><div class="kv"><span>Starts</span><b>Today, pro-rated on the November invoice</b></div></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn pri" data-act="ftogOk" data-arg="${v}">Switch on</button></div>`);st._ft=apply;return}apply()},
+ ftogOk(){$('#mdl').innerHTML='';st._ft&&st._ft()},
+ ftab(k){st.ftab=k;redraw()},
+ cmode(k){const t=T(st.tid);t.mode=k==='fl'?'First-line':'Status only';audit('Changed compliance mode',t.n,'—','mode: '+t.mode);toast('Compliance mode for '+t.n+': '+t.mode+'.');redraw()},
+ wstep(i){st.wz.step=+i;redraw()},
+ wnext(){const w=st.wz;if(w.step===1&&!w.fca.trim()){toast('You can continue, but go-live needs the FCA reference.')}w.step=Math.min(5,w.step+1);redraw()},
+ wback(){st.wz.step=Math.max(0,st.wz.step-1);redraw()},
+ wlook(){const v=$('#wco').value.trim();st.wz.co=v||'14523987';st.wz.found=false;redraw();const b=document.querySelector('[data-act=wlook]');if(b){b.disabled=true;b.textContent='Looking up…'}later(()=>{st.wz.found=true;if(cur==='create')redraw();toast('Found Kestrel Pay Ltd. Business checks ran automatically.')},900)},
+ wreg(r){st.wz.reg=r;redraw()},
+ wplan(p){st.wz.plan=p;redraw()},
+ wcor(k){st.wz.cor[k]=st.wz.cor[k]?0:1;redraw()},
+ wcontract(){st.wz.contract=1;toast('Signed contract uploaded: Kestrel_Pay_agreement_signed.pdf');redraw()},
+ wsubmit(){const w=st.wz;w.done=true;if(!st.ten.find(t=>t.id==='ke'))st.ten.push({id:'ke',n:w.nm||'Kestrel Pay',d:w.sub+'.nexusexchange.co.uk',plan:w.plan,st:'Pending approval',cust:0,vol:0,tx:0,rev:0,ten:0,g:0,h:70,c:w.col,reg:w.reg,ref:w.fca,since:'Nov 2026',mode:'Status only',kyc:0,holds:0,scr:0,succ:0});st.fon.ke=new Set(['wallet','req','brand']);audit('Submitted tenant for go-live',w.nm,'—','plan: '+w.plan+', waiting for approval');toast('Submitted. Waiting for a second approver.');redraw()},
+ wzreset(){st.wz={step:0,co:'',found:false,reg:'Agent of principal',fca:'',plan:'Growth',floor:0,cap:100,cor:{a:1,b:1,c:0},nm:'Kestrel Pay',col:'#0f766e',sub:'kestrel',done:false};redraw()},
+ comApprove(){st.com.forEach(c=>c[3]='Approved');audit('Approved commission statements','October · 6 tenants','status: awaiting approval','status: approved (prepared by Raj Patel)');toast('Approved. Tenants can see their statements now.');redraw()},
+ comPaid(i){const c=st.com[+i];const t=T(c[0]);modal(`<div class="mh"><h2>Mark ${esc(t.n)} as paid</h2><p>${GB(c[2])} for October</p></div><div class="mb"><label class="l" for="pr">Bank payment reference</label><input class="inp" id="pr" placeholder="For example BARC-20261126-0042"></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn pri" id="prok" data-act="comPaidOk" data-arg="${i}" disabled>Mark paid</button></div>`)},
+ comPaidOk(i){const c=st.com[+i];c[3]='Paid';c[4]=$('#pr').value.trim();audit('Marked commission paid',T(c[0]).n,'status: approved','status: paid · '+c[4]);$('#mdl').innerHTML='';toast('Marked paid.');redraw()},
+ issue(){modal(`<div class="mh"><h2>Issue ${st.inv.filter(i=>i[4]==='Draft').length} November invoices?</h2><p>Each tenant's finance contact gets a PDF by email. Usage is counted to 30 Nov 23:59; this mock-up issues them now.</p></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn pri" data-act="issueOk">Issue invoices</button></div>`)},
+ issueOk(){st.inv.forEach(i=>{if(i[4]==='Draft')i[4]='Issued'});audit('Issued invoices','November · 6 tenants','status: draft','status: issued');$('#mdl').innerHTML='';toast('Invoices issued and emailed.');redraw()},
+ remind(i){const t=T(st.inv[+i][0]);audit('Sent payment reminder',t.n,'—','reminder 3 of 3, restriction recommended');toast('Reminder sent to '+t.n+'. This is the final reminder; restriction is recommended.')},
+ paid(i){st.inv[+i][4]='Paid';toast('Payment recorded.');redraw()},
+ pause(){modal(`<div class="mh"><h2>Pause GBP to NGN for all tenants?</h2><p>No new quotes. Customers see "temporarily unavailable". Locked quotes are honoured.</p></div><div class="mb"><label class="l" for="pw">Reason (required)</label><input class="inp" id="pw" placeholder="For example: naira rate moving sharply"></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn red fill" id="pwok" data-act="pauseOk" disabled>Pause corridor</button></div>`)},
+ pauseOk(){st.paused=true;st.pauseWhy=$('#pw').value.trim();audit('Paused corridor','GBP to NGN','status: live','status: paused · '+st.pauseWhy);$('#mdl').innerHTML='';toast('Corridor paused for all tenants.');redraw()},
+ resume(){st.paused=false;audit('Resumed corridor','GBP to NGN','status: paused','status: live');toast('Corridor live again.');redraw()},
+ propose(){const v=+$('#pm').value;if(isNaN(v)||v<0||v>150){toast('Enter 0 to 150 bps.');return}if(v===50){toast('That is the current margin.');return}st.pendP=v;audit('Proposed pricing change','GBP to NGN','Nexus margin: 50 bps','Nexus margin: '+v+' bps from 1 Dec (awaiting approval)');toast('Proposed. Raj Patel has been asked to approve.');redraw()},
+ pcancel(){st.pendP=null;toast('Proposal withdrawn.');redraw()},
+ failover(){modal(`<div class="mh"><h2>Send new Nigerian bank payouts to Flutterwave?</h2><p>Paystack finishes the transfers it already has. Flutterwave's naira balance covers about 2 days.</p></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn pri" data-act="failOk">Fail over</button></div>`)},
+ failOk(){st.fail=true;audit('Failed over payouts','Paystack → Flutterwave','primary: Paystack','primary: Flutterwave (new transfers)');$('#mdl').innerHTML='';toast('New payouts now go to Flutterwave.');redraw()},
+ unfail(){st.fail=false;audit('Restored payout routing','Flutterwave → Paystack','primary: Flutterwave','primary: Paystack');toast('Back to Paystack for new payouts.');redraw()},
+ corr(i){st.corrOn[i]=st.corrOn[i]?0:1;const c=CORR0[i];if(st.corrOn[i]&&c[3]==='Off'){toast(c[0]+' to '+c[1]+' switched on in sandbox. Going live needs a payout partner and approval.')}else toast(c[0]+' to '+c[1]+' '+(st.corrOn[i]?'on':'off')+'.');audit((st.corrOn[i]?'Enabled':'Disabled')+' corridor',c[0]+' to '+c[1]+' · '+c[2],'—','—');redraw()},
+ ctab(k){st.ctab=k;redraw()},
+ msel(i){st.msel=+i;st.why='';redraw()},
+ mdecide(d){const it=st.mlro[st.msel];if(d==='SAR'){modal(`<div class="mh"><h2>Raise a SAR for ${it.ref}?</h2><p>A draft SAR is created from this case. Submit it to the NCA, then record the reference here. The transfer stays held while consent is pending (up to 7 working days).</p></div><div class="mb"><label class="l" for="nca">NCA reference (optional now, required later)</label><input class="inp" id="nca" placeholder="For example 2026-119230"></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn pri" data-act="sarOk">Create SAR</button></div>`);return}A.mdone(d)},
+ sarOk(){const it=st.mlro[st.msel];const r=$('#nca').value.trim();st.sar.unshift(['SAR-2026-020',it.who.replace(/ \(.*\)/,'')+' ('+T(it.ten).n+')',r?'Submitted to NCA':'Draft',r?'NCA ref '+r:'Not yet submitted','Consent timer started: 7 working days',1]);$('#mdl').innerHTML='';A.mdone('SAR raised',1)},
+ mdone(d,sar){const it=st.mlro[st.msel];audit(sar?'SAR raised (restricted)':'MLRO decision: '+d,T(it.ten).n+' · '+it.ref,'status: MLRO_REVIEW',sar?'status: HELD, consent pending':'status: '+d.toUpperCase()+' · '+st.why.slice(0,60));const el=document.querySelectorAll('.qi')[st.msel];el&&el.classList.add('out');later(()=>{st.mlro.splice(st.msel,1);st.msel=0;st.why='';redraw();toast(sar?'SAR created. The tenant sees "Under review" only.':'Decision saved with your rationale.')},300)},
+ prefund(){modal(`<div class="mh"><h2>Request naira prefund for Paystack</h2><p>Buys naira through Airwallex and sends it to Paystack. A second person approves the payment.</p></div><div class="mb"><label class="l" for="pfa">Amount (₦ millions)</label><input class="inp" id="pfa" type="number" value="150"><div class="kv" style="margin-top:8px"><span>Cost at today's rate</span><b id="pfc">£${m0(150e6/st.mid)}</b></div><div class="kv"><span>New balance</span><b id="pfn">₦${(st.prefund+150).toFixed(1)}M · covers ${((st.prefund+150)/130).toFixed(1)} days</b></div></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn pri" data-act="prefundOk">Request prefund</button></div>`)},
+ prefundOk(){const v=+$('#pfa').value||150;st.prefund+=v;audit('Requested prefund','Paystack NGN','balance: ₦182.4M','request: ₦'+v+'M, awaiting second approval');$('#mdl').innerHTML='';toast('Prefund requested. Raj Patel has been asked to approve the payment.');redraw()},
+ brk(i){const b=st.brk[+i];modal(`<div class="mh"><h2>Resolve ${b.id}</h2><p>${esc(b.d)}</p></div><div class="mb"><label class="l">How</label><div class="fchips" id="bhow" style="margin-bottom:12px">${['Matched to a later statement','Ledger adjustment','Written off'].map((h,j)=>`<button class="fchip ${j?'':'on'}" data-act="bhow" data-arg="${h}">${h}</button>`).join('')}</div><label class="l" for="bw">Note (required)</label><input class="inp" id="bw" placeholder="For example: arrived in 26 Nov settlement file"></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn pri" id="bok" data-act="brkOk" data-arg="${i}" disabled>Resolve</button></div>`);st.bhow='Matched to a later statement'},
+ bhow(h){st.bhow=h;document.querySelectorAll('#bhow .fchip').forEach(b=>b.classList.toggle('on',b.dataset.arg===h))},
+ brkOk(i){const b=st.brk[+i];audit('Resolved reconciliation break',b.id+' · '+T(b.ten).n,'status: open','status: '+st.bhow+(st.bhow==='Matched to a later statement'?'':' (awaiting second approval)')+' · '+$('#bw').value.trim());st.brk.splice(+i,1);$('#mdl').innerHTML='';toast(st.bhow==='Matched to a later statement'?'Break resolved.':'Sent for second approval.');redraw()},
+ bg(){if(st.bg){toast('Break-glass access ends automatically at '+st.bg);return}modal(`<div class="mh"><h2>Grant break-glass access to Tom Wright?</h2><p>Read access to production logs for 2 hours. Every action is recorded.</p></div><div class="mb"><label class="l" for="bgr">Reason (required)</label><input class="inp" id="bgr" placeholder="For example: investigate Paystack timeouts"></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn pri" id="bgok" data-act="bgOk" disabled>Grant 2 hours</button></div>`)},
+ bgOk(){const d=new Date(Date.now()+72e5);st.bg=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');audit('Granted break-glass access','Tom Wright','access: none','access: production logs, read, until '+st.bg+' · '+$('#bgr').value.trim());$('#mdl').innerHTML='';toast('Access granted until '+st.bg+'.');redraw()},
+ af(k){st.afilter=k;st.aopen=-1;redraw()},
+ aopen(i){st.aopen=st.aopen===+i?-1:+i;redraw()},
+ verify(){st.verifying=true;redraw();later(()=>{st.verifying=false;if(cur==='audit')redraw();toast('All 48,210 entries verified. Nothing has been changed or removed.')},1800)},
+ export(){toast('Export started. It has been written to the audit log.');audit('Exported data',sc(cur).t,'—','export requested')},
+ role(r){st.role=r;$('#menu').innerHTML='';toast('Now viewing as '+r+'. Menu and buttons follow that role\'s permissions.');shell();render()},
+ me(){const m=$('#menu');if(m.innerHTML){m.innerHTML='';return}m.innerHTML=`<div class="menu" role="menu"><h6>View the console as (mock-up only)</h6>${Object.keys(PERM).map(r=>`<button class="${st.role===r?'on':''}" data-act="role" data-arg="${r}">${r}</button>`).join('')}<h6 style="margin-top:8px">Account</h6><button data-act="toast" data-arg="Sign out ends this session on this device.">Sign out</button></div>`},
+ bell(){toast('4 new: MLRO escalation, low naira prefund, provider degraded, invoice overdue.')},
+ notes(){$('#nd').classList.toggle('on');try{localStorage.setItem('nxs',$('#nd').classList.contains('on')?'1':'0')}catch(e){}},
+ nprev(){const i=S.indexOf(sc(cur));go(S[(i-1+S.length)%S.length].id)},
+ nnext(){const i=S.indexOf(sc(cur));go(S[(i+1)%S.length].id)},
+ side(){$('#side').classList.toggle('on')},
+ pal(){openPal()},
+ closeAll(){closeAll()},
+ toast(t){toast(t)}
+};
+
+
+/* ---------- S14 settings ---------- */
+P.sl='M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6';
+S.push({id:'settings',t:'Platform settings',nt:'Settings',i:'sl',grp:'Control',
+ note:'One place for the platform owner to switch whole-portal settings on and off: maintenance, modules, payment and payout methods, ID-check rules, limits, security, notifications, compliance and integrations.',
+ why:['Grouped like a phone\'s settings app: categories on the left, plain-language switches on the right, a search that finds any setting.','Every switch says who it affects ("All tenants and customers") and whether it overrides the per-tenant switches on Features (S09).','Safety matches the risk: everyday switches apply at once; risky ones ask you to confirm; critical ones (maintenance, payment methods, security) need a reason and a second person to approve.','Switches the law requires are locked on, with the reason shown, so nobody can turn them off by mistake.','Pending changes sit at the top until approved, and every change goes to the audit log.'],
+ tryit:'Switch on Maintenance mode (it needs a reason and a second approver), then press "Approve as Raj Patel" to see the banner. Search "session". Turn off Money requests. Try to switch off two-step login for staff.',
+ rules:['A platform-wide switch that is off overrides any tenant switch that is on.','Critical changes need maker-checker approval by a different person.','Regulatory settings (ID before first transfer, sanctions screening, staff two-step login, 6-year retention) are locked.'],refs:'S14-01 to S14-07, S13-01, S15-02, BR-TN-06'});
+const SCAT=[['platform','Platform and maintenance','home'],['modules','Customer app modules','users'],['payin','Payment methods','tag'],['payout','Payout methods','send'],['kyc','Onboarding and ID checks','sc'],['limits','Limits and defaults','ice'],['security','Security','lock'],['notify','Notifications','bell'],['comp','Compliance and data','shield'],['integ','Integrations','link']];
+/* [cat,key,label,desc,type,value,risk,opts,scope] risk: n=instant c=confirm x=reason+approval L=locked */
+const SET0=[
+ ['platform','maint','Maintenance mode','Shows a maintenance page in every customer app and website. Transfers already moving continue. Tenant consoles stay open.','tgl',0,'x',null,'All tenants and customers'],
+ ['platform','maintmsg','Maintenance message','What customers see while maintenance mode is on.','txt','We\'re making improvements. Sending will be back by 06:00 UK time.','n',null,'All customers'],
+ ['platform','signup','New tenant sign-ups','Allow new businesses to be created from Create tenant.','tgl',1,'c',null,'Platform'],
+ ['platform','demo','Demo tenant','A demo tenant with sample data, reset every night, safe to show prospects. Excluded from revenue.','tgl',1,'n',null,'Platform'],
+ ['platform','tro','Tenant consoles read-only','Tenant staff can look but not change anything. Use during an incident or a migration.','tgl',0,'x',null,'All tenants'],
+ ['platform','status','Public status page','status.{domain} for every tenant, with incidents shown automatically.','tgl',1,'n',null,'All tenants'],
+ ['modules','send','Sending money','The core feature. Switching it off stops all new transfers on every tenant.','tgl',1,'x',null,'Overrides tenant switches'],
+ ['modules','wallet','Multi-currency wallets','Customers can hold GBP and EUR balances.','tgl',1,'c',null,'Overrides tenant switches'],
+ ['modules','req','Money requests','Customers can ask someone to send them money.','tgl',1,'c',null,'Overrides tenant switches'],
+ ['modules','biz','Business accounts','Companies can sign up as customers (needs business checks).','tgl',1,'c',null,'Overrides tenant switches'],
+ ['modules','alerts','Rate alerts','Customers get a notification when the rate reaches their target.','tgl',1,'n',null,'Overrides tenant switches'],
+ ['modules','refer','Refer a friend','Customers can invite friends for a reward set by each tenant.','tgl',0,'n',null,'Overrides tenant switches'],
+ ['modules','chat','In-app chat with support','Live chat inside the customer app.','tgl',1,'n',null,'Overrides tenant switches'],
+ ['payin','ob','Pay by bank (Open Banking)','Customers approve the payment in their banking app. Cheapest and fastest.','tgl',1,'x',null,'All tenants'],
+ ['payin','card','Debit cards (3-D Secure)','Visa and Mastercard debit. Higher fees and chargeback risk.','tgl',1,'x',null,'All tenants with card funding'],
+ ['payin','walletpay','Pay from wallet balance','Use money already in the customer\'s wallet.','tgl',1,'c',null,'All tenants with wallets'],
+ ['payin','apple','Apple Pay and Google Pay','Planned for a later release.','tgl',0,'P',null,'All tenants'],
+ ['payin','credit','Credit cards','Blocked by policy: credit-funded remittance is high risk and costly.','tgl',0,'L','Policy: not allowed','All tenants'],
+ ['payout','bank','Bank account payouts','Nigerian bank accounts through Paystack and Flutterwave.','tgl',1,'x',null,'All corridors'],
+ ['payout','mwallet','Mobile wallet payouts','Opay and Moniepoint wallets.','tgl',1,'c',null,'GBP to NGN'],
+ ['payout','cash','Cash pickup','Planned. Needs an agent network partner.','tgl',0,'P',null,'All corridors'],
+ ['kyc','idfirst','ID check before the first transfer','Customers must pass an ID check before they can send.','tgl',1,'L','Required by the Money Laundering Regulations','All customers'],
+ ['kyc','live','Liveness (selfie video) check','Confirms the person is present and matches the ID.','tgl',1,'x',null,'All customers'],
+ ['kyc','poa','Proof of address from tier 2','Ask for proof of address when a customer moves to tier 2 limits.','tgl',1,'c',null,'All customers'],
+ ['kyc','auto','Auto-approve low-risk ID checks','Checks that pass every automatic test are approved without a person.','tgl',1,'x',null,'All tenants'],
+ ['kyc','tier1','Tier 1 monthly limit','Before proof of address.','num',1000,'x','£','All customers'],
+ ['kyc','tier2','Tier 2 monthly limit','After proof of address.','num',15000,'x','£','All customers'],
+ ['limits','min','Smallest transfer','Per transfer, all corridors.','num',2,'c','£','All tenants'],
+ ['limits','max','Largest transfer','Per transfer, before extra checks.','num',25000,'x','£','All tenants'],
+ ['limits','lock','Quote lock','How long a customer\'s rate is guaranteed.','sel','15 minutes','c',['10 minutes','15 minutes','30 minutes'],'All tenants'],
+ ['limits','cap','Tenant margin cap','The most a tenant can add on top of the Nexus margin.','num',100,'x','bps','All tenants'],
+ ['limits','cur','Default customer currency','For new customers in the UK.','sel','GBP','n',['GBP','EUR'],'New customers'],
+ ['security','staff2fa','Two-step login for staff','Platform and tenant staff.','tgl',1,'L','Required by our security policy','All staff'],
+ ['security','cust2fa','Two-step login for customers','Required at sign-in on a new device and for every transfer.','sel','Required','x',['Required','Optional'],'All customers'],
+ ['security','ipallow','IP allow-list for platform staff','Super admin only opens from office and VPN addresses.','tgl',1,'x',null,'Platform staff'],
+ ['security','sessstaff','Staff session timeout','Sign out after inactivity.','sel','15 minutes','c',['5 minutes','15 minutes','30 minutes','60 minutes'],'All staff'],
+ ['security','sesscust','Customer app session timeout','Lock the app after inactivity.','sel','5 minutes','c',['2 minutes','5 minutes','10 minutes'],'All customers'],
+ ['security','newdev','Approve new devices','A new phone must be confirmed by email or the old device.','tgl',1,'x',null,'All customers'],
+ ['security','pwd','Minimum password length','Customers and staff.','num',12,'c','characters','Everyone'],
+ ['notify','email','Email','Receipts, security alerts, statements.','tgl',1,'c',null,'All tenants'],
+ ['notify','sms','SMS','Sign-in codes and transfer updates.','tgl',1,'c',null,'All tenants'],
+ ['notify','push','Push notifications','Transfer updates and rate alerts in the app.','tgl',1,'n',null,'All tenants'],
+ ['notify','wa','WhatsApp updates','Planned. Transfer updates by WhatsApp.','tgl',0,'P',null,'All tenants'],
+ ['notify','mkt','Marketing messages on by default','Off means customers must opt in (recommended under UK GDPR).','tgl',0,'c',null,'New customers'],
+ ['notify','quiet','Quiet hours','No marketing or rate alerts from 21:00 to 08:00 local time.','tgl',1,'n',null,'All customers'],
+ ['comp','screen','Sanctions and PEP screening','Every customer and recipient, at sign-up and daily.','tgl',1,'L','Required by law','Everyone'],
+ ['comp','fuzzy','Name match threshold','A match at or above this is held for review.','sel','85%','x',['80%','85%','90%'],'All tenants'],
+ ['comp','monitor','Ongoing screening','How often existing customers are re-screened.','sel','Daily','x',['Daily','Weekly'],'All customers'],
+ ['comp','retain','Keep records for','After the customer relationship ends.','sel','6 years','L','Required: at least 5 years (MLR 2017)','Everyone'],
+ ['comp','export','Customers can download their data','Self-serve data export in the app (UK GDPR).','tgl',1,'n',null,'All customers'],
+ ['comp','cookie','Cookie consent banner','On every tenant website.','tgl',1,'L','Required by PECR','All tenants'],
+ ['integ','api','Public API for tenants','Tenants can connect their own systems with API keys.','tgl',0,'c',null,'All tenants'],
+ ['integ','hooks','Webhooks to tenants','Send transfer events to tenant systems.','tgl',1,'c',null,'All tenants'],
+ ['integ','sandbox','Sandbox environment','A test copy with mock providers for tenants and developers.','tgl',1,'n',null,'All tenants'],
+ ['integ','grafana','Send alerts to on-call','Page the on-call engineer for red health alerts.','tgl',1,'c',null,'Platform']];
+st.set=Object.fromEntries(SET0.map(r=>[r[1],r[5]]));st.scat='platform';st.sq='';st.spend=[];
+const SHIST={maint:'Last used 2 Nov, 02:00 to 03:10, by Lena Fischer',card:'Changed 1 Nov by Raj Patel (approved by Amara Obi)',cap:'Set 1 Jun by Amara Obi',fuzzy:'Changed 4 Sep by Dr Kemi Ojo (approved by Amara Obi)'};
+const sfind=k=>SET0.find(r=>r[1]===k);
+const riskChip=r=>r==='x'?'<span class="chip c-vi" data-tt="Needs a reason and a second person to approve">'+ic('team','width="12" height="12"')+' Two-person</span>':r==='c'?'<span class="chip c-mu" data-tt="Asks you to confirm">Confirm</span>':r==='L'?'<span class="chip c-mu">'+ic('lock','width="12" height="12"')+' Locked</span>':r==='P'?'<span class="pln">PLANNED</span>':'';
+const sval=r=>{const v=st.set[r[1]];return r[4]==='num'?(r[7]==='£'?'£'+Number(v).toLocaleString('en-GB'):v+' '+r[7]):String(v)};
+function srow(r){const [cat,k,l,d,type,_,risk,opt,scope]=r;const pend=st.spend.find(p=>p.k===k);const v=st.set[k];
+ let ctl='';if(type==='tgl')ctl=tgl(v,'sset',k,risk==='L'||risk==='P'||!!pend);
+ else if(type==='sel')ctl=`<select class="inp" style="width:auto;min-width:130px" data-set="${k}" ${risk==='L'||pend?'disabled':''}>${(risk==='L'?[v]:opt).map(o=>`<option ${o===v?'selected':''}>${o}</option>`).join('')}</select>`;
+ else if(type==='num')ctl=`<div class="row" style="gap:6px">${opt==='£'?'<span class="mu">£</span>':''}<input class="inp" type="number" style="width:110px" value="${v}" data-set="${k}" ${pend?'disabled':''}>${opt!=='£'?`<span class="mu">${opt}</span>`:''}</div>`;
+ else ctl=`<input class="inp" style="width:min(380px,100%)" value="${esc(v)}" data-set="${k}">`;
+ return `<div class="srow" id="s-${k}"><div class="g"><div class="row" style="gap:8px;flex-wrap:wrap"><b>${l}</b>${riskChip(risk)}${pend?'<span class="chip c-wn">'+ic('clock','width="12" height="12"')+' Waiting for approval</span>':''}</div><small class="mu">${d}</small><div class="row" style="gap:8px;margin-top:4px;flex-wrap:wrap"><span class="chip c-pr" style="font-weight:500">${scope}</span>${risk==='L'?`<small class="mu">${ic('lock','width="11" height="11" style="vertical-align:-1px"')} ${opt}</small>`:''}${SHIST[k]?`<small class="mu">${SHIST[k]}</small>`:''}</div></div><div class="sctl">${ctl}</div></div>`}
+V.settings=()=>{const q=st.sq.trim().toLowerCase();const rows=q?SET0.filter(r=>(r[2]+' '+r[3]).toLowerCase().includes(q)):SET0.filter(r=>r[0]===st.scat);const cat=SCAT.find(c=>c[0]===st.scat);
+ const offCount=c=>SET0.filter(r=>r[0]===c&&r[4]==='tgl'&&!st.set[r[1]]&&r[6]!=='P'&&r[6]!=='L').length;
+ return `<div class="ph"><div><h1>Platform settings</h1><p>Switches for the whole portal: every tenant, customer app and console</p></div><span class="sp"></span><div class="inpw" style="width:min(320px,100%)">${ic('srch')}<input id="sq" value="${esc(st.sq)}" placeholder="Search settings, for example session" aria-label="Search settings"></div></div>
+ ${st.set.maint?`<div class="alert" style="background:#fff3dc;color:#7a4b00">${ic('alert')}<span><b>Maintenance mode is on.</b> Customers see: "${esc(st.set.maintmsg)}" <button class="btn sm" data-act="sset" data-arg="maint" style="margin-left:6px">Turn off</button></span></div>`:''}
+ ${st.spend.length?`<div class="card" style="margin-bottom:14px;border-color:#e2d9ff;background:#faf8ff"><div class="row"><h3 class="g" style="margin:0">${st.spend.length} change${st.spend.length>1?'s':''} waiting for a second approver</h3><small class="mu">Raj Patel (Finance) and Dr Kemi Ojo (MLRO) have been asked</small></div>${st.spend.map((p,i)=>{const r=sfind(p.k);return `<div class="kv" style="align-items:center;flex-wrap:wrap"><span class="g"><b>${r[2]}</b>: ${esc(p.from)} → <b>${esc(p.to)}</b><br><small class="mu">Proposed by you, just now · reason: ${esc(p.why)}${p.when?' · '+esc(p.when):''}</small></span><button class="btn sm" data-act="sapprove" data-arg="${i}" data-tt="Mock-up only: shows what happens once a second person approves">Approve as Raj Patel</button><button class="btn sm" data-act="swithdraw" data-arg="${i}">Withdraw</button></div>`}).join('')}</div>`:''}
+ <div class="grid" style="grid-template-columns:250px minmax(0,1fr);align-items:start" id="setg">
+  <div class="card steps" style="padding:8px">${SCAT.map(([k,l,i])=>`<button class="${!q&&st.scat===k?'on':''}" data-act="scat" data-arg="${k}" style="font-weight:600">${ic(i,'width="17" height="17"')}<span class="g">${l}</span>${offCount(k)?`<small class="mu" data-tt="${offCount(k)} switched off">${offCount(k)} off</small>`:''}</button>`).join('')}</div>
+  <div class="card">${q?`<h3>${rows.length} setting${rows.length===1?'':'s'} match "${esc(st.sq)}"</h3><p class="sub">Across all categories</p>`:`<h3>${cat[1]}</h3><p class="sub">${{platform:'Turn the whole portal on or off, and control how it runs',modules:'Platform-wide switches. Off here means off for every tenant, even if Features has it on.',payin:'How customers pay for transfers',payout:'How recipients receive money',kyc:'Who must prove who they are, and when',limits:'Amounts and timings for every tenant',security:'Sign-in and session rules',notify:'Which channels the platform may use',comp:'Screening and data rules',integ:'How tenants and engineers connect'}[st.scat]}</p>`}
+   ${!q&&st.scat==='integ'?`<div class="alert" style="background:#f3efff;color:#3b1fb8">${ic('link')}<span class="g">Each provider's keys, webhooks, sandbox or live, and fail-over order are on the <b>Integrations</b> screen. These switches only turn platform features on or off.</span><button class="btn sm" data-go="integrations">Open Integrations</button></div>`:''}${rows.length?rows.map(srow).join(''):`<div class="empty"><div class="ico i-pr">${ic('srch')}</div><b>No settings match</b><p class="mu">Try "limit", "card" or "email".</p></div>`}</div></div>`};
+const sApply=(k,to,why)=>{const r=sfind(k);const from=sval(r);st.set[k]=to;audit('Changed setting: '+r[2],'Platform settings',from,sval(r)+(why?' · '+why:''));};
+const sLabel=(r,v)=>r[4]==='tgl'?(v?'On':'Off'):r[4]==='num'?(r[7]==='£'?'£'+Number(v).toLocaleString('en-GB'):v+' '+r[7]):String(v);
+function sChange(k,to){const r=sfind(k);if(r[6]==='L'){toast('Locked: '+r[7]+'.');return}if(r[6]==='P'){toast(r[2]+' is planned for a later release.');return}const from=st.set[k];if(String(from)===String(to)){return}
+ const off=r[4]==='tgl'&&!to;
+ if(r[6]==='n'){sApply(k,to);toast(r[2]+': '+sLabel(r,to)+'. Applies in seconds.');redraw();return}
+ if(r[6]==='c'){modal(`<div class="mh"><h2>${r[4]==='tgl'?(to?'Switch on':'Switch off'):'Change'} ${esc(r[2])}?</h2><p>${esc(r[3])}</p></div><div class="mb"><div class="kv"><span>Affects</span><b>${r[8]}</b></div><div class="kv"><span>Change</span><b>${sLabel(r,from)} → ${sLabel(r,to)}</b></div>${off&&r[8].startsWith('Overrides')?'<div class="alert" style="background:#fff3dc;color:#7a4b00;margin:10px 0 0">'+ic('alert')+'<span>This switches it off for every tenant, even those that have it on in Features.</span></div>':''}</div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn ${off?'red fill':'pri'}" data-act="sconfirm" data-arg="${k}|${esc(String(to))}">${off?'Switch off':'Confirm'}</button></div>`);redraw();return}
+ modal(`<div class="mh"><h2>${r[4]==='tgl'?(to?'Switch on':'Switch off'):'Change'} ${esc(r[2])}</h2><p>This is a critical setting. It needs a reason and a second person to approve before it takes effect.</p></div><div class="mb"><div class="kv"><span>Affects</span><b>${r[8]}</b></div><div class="kv"><span>Change</span><b>${sLabel(r,from)} → ${sLabel(r,to)}</b></div>${k==='maint'&&to?`<label class="l" style="margin-top:12px" for="swhen">When</label><select class="inp" id="swhen"><option>Straight after approval</option><option>Tonight 02:00 to 04:00 UK time</option><option>Sunday 29 Nov, 01:00 to 03:00 UK time</option></select>`:''}<label class="l" for="swhy" style="margin-top:12px">Reason (required)</label><input class="inp" id="swhy" placeholder="${k==='maint'?'For example: database upgrade':'Why this change is needed'}"></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn pri" id="swok" data-act="spropose" data-arg="${k}|${esc(String(to))}" disabled>Send for approval</button></div>`);redraw()}
+Object.assign(A,{
+ scat(k){st.scat=k;st.sq='';redraw()},
+ sset(k){const r=sfind(k);sChange(k,st.set[k]?0:1)},
+ sconfirm(v){const i=v.indexOf('|');const k=v.slice(0,i),raw=v.slice(i+1);const r=sfind(k);const to=r[4]==='tgl'||r[4]==='num'?+raw:raw;$('#mdl').innerHTML='';sApply(k,to);toast(r[2]+': '+sLabel(r,to)+'. Logged.');redraw()},
+ spropose(v){const i=v.indexOf('|');const k=v.slice(0,i),raw=v.slice(i+1);const r=sfind(k);const to=r[4]==='tgl'||r[4]==='num'?+raw:raw;const why=$('#swhy').value.trim();const when=$('#swhen')?$('#swhen').value:'';st.spend.push({k,to:sLabel(r,to),raw:to,from:sLabel(r,st.set[k]),why,when});audit('Proposed setting change: '+r[2],'Platform settings',sLabel(r,st.set[k]),sLabel(r,to)+' (awaiting approval) · '+why);$('#mdl').innerHTML='';toast('Sent for approval. Nothing changes until a second person approves.');redraw()},
+ sapprove(i){const p=st.spend.splice(+i,1)[0];const r=sfind(p.k);st.set[p.k]=p.raw;st.aud.unshift([`Today ${now()}`,'Raj Patel','Finance','Approved setting change: '+r[2],'Platform settings',p.from,p.to+' · '+p.why,1]);toast(r[2]+' is now '+p.to+(p.k==='maint'&&p.raw?'. Customers see the maintenance page.':'.'));shell();redraw()},
+ swithdraw(i){st.spend.splice(+i,1);toast('Withdrawn.');redraw()}});
+document.addEventListener('input',e=>{const t=e.target;if(t.id==='sq'){st.sq=t.value;const p=t.selectionStart;redraw();const n=$('#sq');n.focus();n.setSelectionRange(p,p)}if(t.id==='swhy'){$('#swok').disabled=t.value.trim().length<5}});
+document.addEventListener('change',e=>{const t=e.target;if(t.dataset&&t.dataset.set){const k=t.dataset.set;const r=sfind(k);let v=r[4]==='num'?+t.value:t.value;if(r[4]==='txt'){sApply(k,v);toast('Message saved.');return}sChange(k,v)}});
+
+
+/* ---------- S15 integrations ---------- */
+P.plug='M9 2v6M15 2v6M7 8h10v4a5 5 0 0 1-10 0zM12 17v5';
+S.push({id:'integrations',t:'Integrations',nt:'Integrations',i:'plug',grp:'Control',
+ note:'Every outside service the platform depends on, in one place: payments, payouts, FX, ID checks, screening, messages, banking, documents, accounting and monitoring. Corridors and providers (S08) and Settings (S14) link here instead of repeating it.',
+ why:['One list with health dots answers "is everything connected and working?" at a glance.','Each integration has the same five tabs: overview, keys, webhooks, routing and activity, so engineers and operations always know where to look.','Keys are write-only: nobody can read a live key back, only replace it. Rotation keeps the old key working for 24 hours so nothing breaks.','Fail-over order is set here and used by routing: if the first partner fails, the next one takes new transfers.','Risky changes (switching off a money provider, moving to live, changing fail-over) need a reason and a second approver, the same as Settings.'],
+ tryit:'Open Paystack and look at its health. Move Flutterwave to first place in Routing. Rotate the Stripe key. Send a test webhook. Switch Currencycloud to sandbox.',
+ rules:['Credentials are stored in a secrets vault and never shown again after saving (S7-03).','Sandbox and live keys are kept apart; a tenant can\'t be live on a sandbox provider.','Manual fail-over affects new transfers only (S7-05).'],refs:'S7-03, S7-05, S6-03, S12-03, S15-01'});
+const ICAT=[['all','All'],['payin','Payments in'],['payout','Payouts'],['fx','FX rates'],['kyc','ID and business checks'],['aml','Screening'],['msg','Messages'],['bank','Banking and ledger'],['docs','Documents'],['ops','Monitoring and data']];
+const INT0=[
+ {id:'truelayer',n:'TrueLayer',cat:'payin',use:'Pay by bank (UK and EU Open Banking)',env:'Live',on:1,up:99.95,lat:640,succ:99.4,c:'#111827',crit:1,keys:[['Client ID','tl-nexus-prod-••••4f2a','12 Sep 2026'],['Client secret','••••••••••••••c81d','12 Sep 2026'],['Signing key (ES512)','kid ••••9a0e','12 Sep 2026']],hook:'https://api.nexusexchange.co.uk/hooks/truelayer',ev:['payment_executed','payment_failed','payment_settled'],order:null},
+ {id:'stripe',n:'Stripe',cat:'payin',use:'Debit cards with 3-D Secure',env:'Live',on:1,up:99.99,lat:420,succ:97.9,c:'#635bff',crit:1,keys:[['Publishable key','pk_live_••••9KdQ','2 Jun 2026'],['Secret key','sk_live_••••Vt3x','2 Jun 2026'],['Webhook secret','whsec_••••1aP0','2 Jun 2026']],hook:'https://api.nexusexchange.co.uk/hooks/stripe',ev:['payment_intent.succeeded','charge.dispute.created','payout.paid'],order:null},
+ {id:'paystack',n:'Paystack',cat:'payout',use:'Nigerian bank payouts',env:'Live',on:1,up:99.20,lat:5400,succ:96.8,c:'#00c3f7',crit:1,keys:[['Secret key','sk_live_••••7d21','30 Aug 2026'],['Public key','pk_live_••••a0b4','30 Aug 2026']],hook:'https://api.nexusexchange.co.uk/hooks/paystack',ev:['transfer.success','transfer.failed','transfer.reversed'],order:1},
+ {id:'flutterwave',n:'Flutterwave',cat:'payout',use:'Nigerian banks and mobile wallets (backup)',env:'Live',on:1,up:99.90,lat:3100,succ:99.1,c:'#f5a623',crit:1,keys:[['Secret key','FLWSECK-••••92X','3 Oct 2026'],['Encryption key','••••••••3e7f','3 Oct 2026']],hook:'https://api.nexusexchange.co.uk/hooks/flutterwave',ev:['transfer.completed','transfer.failed'],order:2},
+ {id:'airwallex',n:'Airwallex',cat:'fx',use:'Primary FX conversion and rates',env:'Live',on:1,up:99.99,lat:210,succ:99.9,c:'#ff6b3d',crit:1,keys:[['Client ID','••••ax-prod-77c1','15 Jul 2026'],['API key','••••••••••b902','15 Jul 2026']],hook:'https://api.nexusexchange.co.uk/hooks/airwallex',ev:['conversion.settled','balance.low'],order:1},
+ {id:'currencycloud',n:'Currencycloud',cat:'fx',use:'Backup FX if Airwallex is stale for 60 s',env:'Live',on:1,up:99.97,lat:260,succ:99.8,c:'#00a3e0',crit:1,keys:[['Login ID','ops@nexusexchange.co.uk','1 Mar 2026'],['API key','••••••••••41fd','1 Mar 2026']],hook:'https://api.nexusexchange.co.uk/hooks/currencycloud',ev:['conversion.completed'],order:2},
+ {id:'sumsub',n:'Sumsub',cat:'kyc',use:'ID documents, selfie liveness, business checks',env:'Live',on:1,up:99.96,lat:1800,succ:99.6,c:'#1b4dff',crit:1,keys:[['App token','prd:••••Wq8e','20 Aug 2026'],['Secret key','••••••••••7c0a','20 Aug 2026']],hook:'https://api.nexusexchange.co.uk/hooks/sumsub',ev:['applicantReviewed','applicantOnHold'],order:null},
+ {id:'companieshouse',n:'Companies House',cat:'kyc',use:'Company lookup for new tenants and business customers',env:'Live',on:1,up:99.90,lat:380,succ:99.9,c:'#0b0c0c',crit:0,keys:[['API key','••••••••••e5d2','10 Jan 2026']],hook:null,ev:[],order:null},
+ {id:'complyadvantage',n:'ComplyAdvantage',cat:'aml',use:'Sanctions, PEP and adverse media screening',env:'Live',on:1,up:99.98,lat:320,succ:100,c:'#3c2aa8',crit:1,keys:[['API key','••••••••••6a19','5 Sep 2026']],hook:'https://api.nexusexchange.co.uk/hooks/complyadvantage',ev:['match_status_updated','monitored_search_updated'],order:null},
+ {id:'twilio',n:'Twilio',cat:'msg',use:'SMS sign-in codes and transfer updates',env:'Live',on:1,up:99.99,lat:180,succ:99.9,c:'#f22f46',crit:0,keys:[['Account SID','AC••••••••3b7e','11 Apr 2026'],['Auth token','••••••••••d8a1','11 Apr 2026']],hook:'https://api.nexusexchange.co.uk/hooks/twilio',ev:['message.delivered','message.failed'],order:null},
+ {id:'postmark',n:'Postmark',cat:'msg',use:'Emails: receipts, alerts, statements',env:'Live',on:1,up:99.99,lat:150,succ:99.8,c:'#ffde00',crit:0,keys:[['Server token','••••••••••2c4e','11 Apr 2026']],hook:'https://api.nexusexchange.co.uk/hooks/postmark',ev:['Delivery','Bounce','SpamComplaint'],order:null},
+ {id:'fcm',n:'Firebase and Apple push',cat:'msg',use:'Push notifications to iOS and Android',env:'Live',on:1,up:99.99,lat:90,succ:99.7,c:'#ffa000',crit:0,keys:[['FCM service account','firebase-adminsdk-••••@nexus','8 May 2026'],['APNs key','Key ID ••••R2M8','8 May 2026']],hook:null,ev:[],order:null},
+ {id:'barclays',n:'Barclays bank feed',cat:'bank',use:'Safeguarding account statements for daily reconciliation',env:'Live',on:1,up:99.90,lat:2200,succ:100,c:'#00aeef',crit:1,keys:[['Certificate','CN=nexus-prod, expires 14 Feb 2027','14 Feb 2026']],hook:null,ev:[],order:null},
+ {id:'xero',n:'Xero',cat:'bank',use:'Monthly journal export to the accounting system',env:'Live',on:1,up:99.95,lat:700,succ:100,c:'#13b5ea',crit:0,keys:[['OAuth connection','finance@nexusexchange.co.uk','Renews every 60 days']],hook:null,ev:[],order:null},
+ {id:'documenso',n:'Documenso',cat:'docs',use:'E-signing tenant contracts',env:'Sandbox',on:1,up:99.90,lat:400,succ:100,c:'#a2e771',crit:0,keys:[['API key','api_test_••••9f0c','1 Nov 2026']],hook:'https://api.nexusexchange.co.uk/hooks/documenso',ev:['document.completed'],order:null},
+ {id:'s3',n:'AWS S3 document store',cat:'docs',use:'ID documents and contracts, encrypted, eu-west-2',env:'Live',on:1,up:100,lat:60,succ:100,c:'#ff9900',crit:1,keys:[['IAM role','arn:aws:iam::••••:role/nexus-docs','Rotated automatically']],hook:null,ev:[],order:null},
+ {id:'grafana',n:'Grafana and CloudWatch',cat:'ops',use:'Metrics, logs and alerts',env:'Live',on:1,up:99.99,lat:120,succ:100,c:'#f46800',crit:0,keys:[['Service token','glsa_••••Lm4p','20 Oct 2026']],hook:null,ev:[],order:null},
+ {id:'mixpanel',n:'Mixpanel',cat:'ops',use:'Product analytics (no personal data sent)',env:'Live',on:0,up:0,lat:0,succ:0,c:'#7856ff',crit:0,keys:[['Project token','••••••••••0e9b','Not used']],hook:null,ev:[],order:null}];
+st.int=INT0.map(x=>({...x,keys:x.keys.map(k=>[...k])}));st.icat='all';st.isel='paystack';st.itab='overview';st.ipend=[];st.iq='';
+const iord=i=>i.cat==='payout'?((i.id==='flutterwave')===st.fail?1:2):i.order;
+const IST=x=>!x.on?['off','Off','c-mu']:(x.id==='paystack'&&!st.fail)?['warn','Degraded','c-wn']:x.env==='Sandbox'?['sb','Sandbox','c-pr']:['ok','Healthy','c-ok'];
+const ilogo=(x,z=34)=>`<span class="tlogo" style="width:${z}px;height:${z}px;background:${x.c};color:${['#ffde00','#a2e771','#ffa000','#f5a623'].includes(x.c)?'#111':'#fff'};font-size:${z>30?14:11}px">${x.n[0]}</span>`;
+const ISP=id=>{let h=0;for(const c of id)h=(h*31+c.charCodeAt(0))%997;return Array.from({length:24},(_,i)=>{const s=((i+h)*7919)%23;return id==='paystack'&&!st.fail&&i>18?88+s%6:97+s%3*.9})};
+V.integrations=()=>{const q=st.iq.toLowerCase();const list=st.int.filter(x=>(st.icat==='all'||x.cat===st.icat)&&(!q||(x.n+' '+x.use).toLowerCase().includes(q)));const x=st.int.find(i=>i.id===st.isel)||list[0];const [sk,sl,sc_]=IST(x);
+ const cnt=k=>st.int.filter(i=>k==='all'||i.cat===k).length;const warn=st.int.filter(i=>IST(i)[0]==='warn').length;
+ const tab=st.itab;let body='';
+ if(tab==='overview'){const sp=ISP(x.id);body=`<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:14px">${[['Uptime, 30 days',x.on?x.up.toFixed(2)+'%':'–'],['Speed (p95)',x.on?(x.lat>=1000?(x.lat/1000).toFixed(1)+' s':x.lat+' ms'):'–'],['Success',x.on?x.succ+'%':'–'],['Last success',x.on?(x.id==='barclays'?'06:00 today':'12 s ago'):'–']].map(([l,v])=>`<div class="card" style="padding:12px"><small class="mu">${l}</small><div style="font-size:20px;font-weight:800">${v}</div></div>`).join('')}</div>
+  ${x.on?`<h4 style="margin:0 0 6px;font-size:13px">Success rate, last 24 hours</h4><div class="spk">${sp.map((v,i)=>`<i style="height:${Math.max(6,(v-85)/15*60)}px;background:${v<95?'var(--warn)':'var(--ok)'}" data-tt="${i<12?'Yesterday':'Today'} ${String((i+13)%24).padStart(2,'0')}:00 · ${v.toFixed(1)}%"></i>`).join('')}</div>`:''}
+  <div class="kv" style="margin-top:12px"><span>Used for</span><b>${x.use}</b></div><div class="kv"><span>Environment</span>${seg(x.env==='Live'?'Live':'Sandbox',[['Sandbox','Sandbox'],['Live','Live']],'ienv')}</div><div class="kv"><span>Connected</span>${tgl(x.on,'ion',x.id)}</div><div class="kv"><span>Who depends on it</span><b>${x.crit?'Every tenant, money movement':'Every tenant'}</b></div>${x.id==='paystack'&&!st.fail?`<div class="alert" style="background:#fff3dc;color:#7a4b00;margin-top:12px">${ic('alert')}<span><b>Degraded since 08:15.</b> GTBank payouts are slow. Move Flutterwave to first place in Routing to send new payouts there.</span></div>`:''}`}
+ if(tab==='keys')body=`<p class="sub">Write-only: a saved key can never be shown again, only replaced. Stored in the secrets vault.</p>${x.keys.map((k,i)=>`<div class="kv" style="align-items:center;flex-wrap:wrap"><span class="g"><b>${k[0]}</b><br><code style="font-size:12.5px;color:#475569">${esc(k[1])}</code>${k[3]?' <span class="chip c-ok">New</span>':''}<br><small class="mu">${/^\d/.test(k[2])?'Last rotated '+k[2]:k[2]}</small></span><button class="btn sm" data-act="irot" data-arg="${i}" ${/automatically|Renews/.test(k[2])?'disabled':''}>${ic('ref')} Rotate</button></div>`).join('')}<div class="alert" style="background:#f3efff;color:#3b1fb8;margin-top:12px">${ic('info')}<span>Rotation keeps the old key working for 24 hours, so nothing in flight fails. Reminder at 180 days.</span></div>`;
+ if(tab==='hooks')body=x.hook?`<label class="l">Endpoint that receives ${esc(x.n)} events</label><input class="inp" id="ihook" value="${esc(x.hook)}"><div class="kv" style="margin-top:10px"><span>Signing secret</span><b>whsec_••••${x.id.slice(0,4)} · verified on every call</b></div><div class="kv"><span>Events</span><span style="text-align:right">${x.ev.map(e=>`<span class="chip c-mu" style="margin:2px">${e}</span>`).join('')}</span></div><div class="kv"><span>Last delivery</span><b>${x.on?'200 OK · 14 s ago':'–'}</b></div><div class="kv"><span>Failed in 24 h</span><b>${x.id==='paystack'&&!st.fail?'7 (retried, all delivered)':'0'}</b></div><div class="row" style="margin-top:12px"><button class="btn" data-act="ihtest">${ic('send')} Send test event</button><button class="btn" data-act="ihsave">Save endpoint</button></div>`:`<div class="empty" style="padding:24px"><div class="ico i-pr">${ic('link')}</div><b>No webhooks</b><p class="mu">${esc(x.n)} is called by us; it doesn't send events back.</p></div>`;
+ if(tab==='routing'){const grp=st.int.filter(i=>i.cat===x.cat&&i.order).sort((a,b)=>iord(a)-iord(b));body=grp.length?`<p class="sub">If the first provider fails or is switched off, new transfers go to the next one. Changing the order needs a second approver.</p>${grp.map((g,i)=>`<div class="kv" style="align-items:center"><span class="g row" style="gap:10px"><b style="width:22px">${i+1}</b>${ilogo(g,28)}<span><b>${g.n}</b><br><small class="mu">${i?'Backup':'Primary'} · ${IST(g)[1]}</small></span></span><button class="btn sm" data-act="iup" data-arg="${g.id}" ${i?'':'disabled'} aria-label="Move up">↑</button><button class="btn sm" data-act="idn" data-arg="${g.id}" ${i<grp.length-1?'':'disabled'} aria-label="Move down">↓</button></div>`).join('')}<div class="kv"><span>Automatic fail-over</span><b>${x.cat==='fx'?'After 60 s without a fresh rate':'After 3 failures in 5 minutes'}</b></div>`:`<div class="empty" style="padding:24px"><div class="ico i-pr">${ic('ref')}</div><b>Single provider</b><p class="mu">There is no backup for ${esc(x.n)} yet. Add one from the catalogue to enable fail-over.</p></div>`}
+ if(tab==='log')body=`<table><tbody>${[['12:41:08','POST',x.id==='paystack'?'/transfer':'/v1/call','200',x.lat],['12:40:51','POST',x.id==='paystack'?'/transfer':'/v1/call',x.id==='paystack'&&!st.fail?'504':'200',x.id==='paystack'&&!st.fail?30000:x.lat-20],['12:40:12','GET','/status','200',90],['12:39:44','WEBHOOK','event received','200',12]].map(r=>`<tr><td class="mu">${r[0]}</td><td><b>${r[1]}</b> ${r[2]}</td><td><span class="chip ${r[3]==='200'?'c-ok':'c-bad'}">${r[3]}</span></td><td class="n mu">${r[4]>=1000?(r[4]/1000).toFixed(1)+' s':r[4]+' ms'}</td></tr>`).join('')}</tbody></table><p class="mu" style="font-size:12.5px;margin-top:8px">Personal data is removed from logs. Full traces in Grafana.</p>`;
+ return `<div class="ph"><div><h1>Integrations</h1><p>${st.int.length} services, ${st.int.filter(i=>i.on).length} connected · ${warn?warn+' needs attention':'all healthy'}</p></div><span class="sp"></span><div class="inpw" style="width:min(260px,100%)">${ic('srch')}<input id="iq" value="${esc(st.iq)}" placeholder="Search integrations" aria-label="Search integrations"></div><button class="btn pri" data-act="iadd">${ic('plus')} Add integration</button></div>
+ ${st.ipend.length?`<div class="card" style="margin-bottom:14px;border-color:#e2d9ff;background:#faf8ff"><h3 style="margin:0 0 6px">${st.ipend.length} change${st.ipend.length>1?'s':''} waiting for a second approver</h3>${st.ipend.map((p,i)=>`<div class="kv" style="align-items:center;flex-wrap:wrap"><span class="g"><b>${esc(p.label)}</b><br><small class="mu">Proposed by you, just now · reason: ${esc(p.why)}</small></span><button class="btn sm" data-act="iappr" data-arg="${i}">Approve as Raj Patel</button><button class="btn sm" data-act="iwd" data-arg="${i}">Withdraw</button></div>`).join('')}</div>`:''}
+ <div class="fchips" style="margin-bottom:12px">${ICAT.map(([k,l])=>`<button class="fchip ${st.icat===k?'on':''}" data-act="icat" data-arg="${k}">${l}<b>${cnt(k)}</b></button>`).join('')}</div>
+ <div class="qd" id="iqd"><div class="ql">${list.length?list.map(i=>{const s=IST(i);return `<button class="qi ${i===x?'on':''}" data-act="isel" data-arg="${i.id}">${ilogo(i)}<span class="g"><b>${i.n}</b><small>${i.use}</small></span><span class="chip ${s[2]}">${s[0]==='ok'?'●':s[0]==='warn'?'▲':''} ${s[1]}</span></button>`}).join(''):'<p class="mu" style="padding:16px">Nothing matches.</p>'}</div>
+ <div class="card"><div class="row" style="gap:12px;flex-wrap:wrap">${ilogo(x,46)}<div class="g"><h2 style="margin:0;font-size:20px">${x.n}</h2><small class="mu">${ICAT.find(c=>c[0]===x.cat)[1]} · ${x.env}${x.crit?' · moves money or decides compliance':''}</small></div><span class="chip ${sc_}">${sl}</span></div>
+ <div style="margin-top:12px">${tabs(tab,[['overview','Overview'],['keys','Keys',x.keys.length],['hooks','Webhooks'],['routing','Routing'],['log','Activity']],'itab')}</div>${body}</div></div>`};
+const iProp=(label,why,fn)=>{st.ipend.push({label,why,fn});audit('Proposed integration change',label,'—','awaiting approval · '+why);toast('Sent for approval. Nothing changes until a second person approves.');redraw()};
+const iReason=(title,text,act,arg)=>modal(`<div class="mh"><h2>${title}</h2><p>${text}</p></div><div class="mb"><label class="l" for="iwhy">Reason (required)</label><input class="inp" id="iwhy" placeholder="Why this change is needed"></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn pri" id="iwok" data-act="${act}" data-arg="${arg}" disabled>Send for approval</button></div>`);
+Object.assign(A,{
+ icat(k){st.icat=k;const l=st.int.filter(i=>k==='all'||i.cat===k);if(!l.find(i=>i.id===st.isel))st.isel=l[0].id;redraw()},
+ isel(id){st.isel=id;st.itab='overview';redraw()},
+ itab(k){st.itab=k;redraw()},
+ iint(id){st.isel=id;st.itab='overview';st.icat='all';go('integrations')},
+ ion(id){const x=st.int.find(i=>i.id===id);const to=!x.on;if(x.crit&&!to){iReason(`Switch off ${x.n}?`,`${x.n} moves money or decides compliance. Switching it off needs a second approver.${x.order?' New transfers will go to the next provider in Routing.':''}`,'ionOk',id);return}modal(`<div class="mh"><h2>${to?'Connect':'Disconnect'} ${x.n}?</h2><p>${x.use}</p></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn ${to?'pri':'red fill'}" data-act="ionGo" data-arg="${id}">${to?'Connect':'Disconnect'}</button></div>`)},
+ ionGo(id){const x=st.int.find(i=>i.id===id);x.on=x.on?0:1;if(x.on&&!x.up){x.up=100;x.lat=110;x.succ=100}audit((x.on?'Connected ':'Disconnected ')+'integration',x.n,x.on?'off':'on',x.on?'on':'off');$('#mdl').innerHTML='';toast(x.n+(x.on?' connected.':' disconnected.'));redraw()},
+ ionOk(id){const x=st.int.find(i=>i.id===id);const why=$('#iwhy').value.trim();$('#mdl').innerHTML='';iProp('Switch off '+x.n,why,()=>{x.on=0})},
+ ienv(v){const x=st.int.find(i=>i.id===st.isel);if(v===x.env)return;if(v==='Live'){iReason(`Move ${x.n} to live?`,'Live keys must be saved first. Real money and real customers will use it. Needs a second approver.','ienvOk',x.id);return}modal(`<div class="mh"><h2>Switch ${x.n} to sandbox?</h2><p>Sandbox uses test keys and mock responses. Live tenants will stop using it${x.order?' and fail over to the next provider':''}.</p></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn red fill" data-act="ienvSb" data-arg="${x.id}">Switch to sandbox</button></div>`)},
+ ienvSb(id){const x=st.int.find(i=>i.id===id);x.env='Sandbox';audit('Moved integration to sandbox',x.n,'env: live','env: sandbox');$('#mdl').innerHTML='';toast(x.n+' is now in sandbox.');redraw()},
+ ienvOk(id){const x=st.int.find(i=>i.id===id);const why=$('#iwhy').value.trim();$('#mdl').innerHTML='';iProp('Move '+x.n+' to live',why,()=>{x.env='Live'})},
+ irot(i){const x=st.int.find(z=>z.id===st.isel);const k=x.keys[+i];modal(`<div class="mh"><h2>Rotate ${esc(k[0])} for ${x.n}?</h2><p>Paste the new value from ${x.n}'s dashboard. The old one keeps working for 24 hours.</p></div><div class="mb"><label class="l" for="inew">New value (hidden once saved)</label><input class="inp" id="inew" type="password" placeholder="Paste here" autocomplete="off"><label class="l" for="iwhy" style="margin-top:12px">Reason (required)</label><input class="inp" id="iwhy" placeholder="For example: scheduled 180-day rotation"></div><div class="mf"><button class="btn" data-act="mclose">Cancel</button><button class="btn pri" id="iwok" data-act="irotOk" data-arg="${i}" disabled>Save new key</button></div>`)},
+ irotOk(i){const x=st.int.find(z=>z.id===st.isel);const k=x.keys[+i];const v=$('#inew').value||'newkey0000';k[1]=k[1].replace(/••••.{0,4}$/,'••••'+v.slice(-4));k[2]='26 Nov 2026';k[3]=1;audit('Rotated credential',x.n+' · '+k[0],'old key','new key saved, old valid 24 h · '+$('#iwhy').value.trim());$('#mdl').innerHTML='';toast('New key saved. The old one stops working tomorrow at '+now()+'.');redraw()},
+ ihtest(){toast('Test event sent. Reply 200 OK in 182 ms, signature verified.')},
+ ihsave(){const x=st.int.find(z=>z.id===st.isel);const v=$('#ihook').value.trim();if(!/^https:\/\//.test(v)){toast('The endpoint must start with https://');return}audit('Changed webhook endpoint',x.n,x.hook,v);x.hook=v;toast('Endpoint saved. A test event was sent and verified.');redraw()},
+ iup(id){A.imove(id,-1)},idn(id){A.imove(id,1)},
+ imove(id,d){const x=st.int.find(i=>i.id===id);const grp=st.int.filter(i=>i.cat===x.cat&&i.order).sort((a,b)=>iord(a)-iord(b));const j=grp.indexOf(x),k=j+d;const y=grp[k];st._mv=[x.id,y.id];iReason('Change fail-over order?',`${(d<0?x:y).n} becomes primary for ${ICAT.find(c=>c[0]===x.cat)[1].toLowerCase()}. New transfers use it straight after approval.`,'imoveOk',x.id+'|'+y.id)},
+ imoveOk(v){const [a,b]=v.split('|').map(id=>st.int.find(i=>i.id===id));const why=$('#iwhy').value.trim();$('#mdl').innerHTML='';iProp(`Fail-over order: ${iord(a)<iord(b)?b.n:a.n} first`,why,()=>{if(a.cat==='payout'){st.fail=!st.fail}else{const t=a.order;a.order=b.order;b.order=t}})},
+ iappr(i){const p=st.ipend.splice(+i,1)[0];p.fn();st.aud.unshift([`Today ${now()}`,'Raj Patel','Finance','Approved integration change',p.label,'awaiting approval','approved · '+p.why,1]);toast('Approved: '+p.label+'.');shell();redraw()},
+ iwd(i){st.ipend.splice(+i,1);toast('Withdrawn.');redraw()},
+ iadd(){modal(`<div class="mh"><h2>Add an integration</h2><p>Pick from the catalogue. It starts in sandbox; going live needs a second approver.</p></div><div class="mb">${[['Payments in','Apple Pay and Google Pay','Planned'],['Payouts','Moniepoint direct','Available'],['ID checks','Onfido (backup)','Available'],['Screening','Dow Jones Risk','Available'],['Messages','WhatsApp Business','Planned'],['Banking','ClearBank safeguarding','Available']].map(([c,n,s])=>`<div class="kv" style="align-items:center"><span class="g"><b>${n}</b><br><small class="mu">${c}</small></span>${s==='Planned'?'<span class="pln">PLANNED</span>':`<button class="btn sm" data-act="toast" data-arg="${n} added in sandbox. Add its test keys on the Keys tab.">Add in sandbox</button>`}</div>`).join('')}</div><div class="mf"><button class="btn" data-act="mclose">Close</button></div>`)}});
+document.addEventListener('input',e=>{const t=e.target;if(t.id==='iwhy'){const b=$('#iwok');if(b)b.disabled=t.value.trim().length<5}if(t.id==='iq'){st.iq=t.value;const p=t.selectionStart;redraw();const n=$('#iq');n.focus();n.setSelectionRange(p,p)}});
+
+/* ---------- command palette ---------- */
+const PITEMS=()=>[...S.filter(s=>!s.hide&&can(s.id)).map(s=>['Pages',s.t,()=>go(s.id),'Page']),...(can('tenant')?st.ten.map(t=>['Tenants',t.n,()=>A.topen(t.id),t.plan]):[]),...(can('compliance')?st.mlro.map(m=>['Cases',m.ref+' · '+T(m.ten).n,()=>{st.ctab='esc';st.msel=st.mlro.indexOf(m);go('compliance')},m.type]):[])];
+let psel=0;
+function openPal(){$('#palc').innerHTML=`<div class="pal" data-pal="bg"><div role="dialog" aria-label="Search"><div class="inpw">${ic('srch')}<input id="pq" placeholder="Search tenants, cases and pages" autocomplete="off"><span class="k">Esc</span></div><div class="pl" id="pl"></div></div></div>`;psel=0;palList('');setTimeout(()=>$('#pq').focus(),30)}
+function palList(q){const it=PITEMS().filter(x=>!q||x[1].toLowerCase().includes(q.toLowerCase())).slice(0,12);let g='';$('#pl').innerHTML=it.length?it.map((x,i)=>{const h=x[0]!==g?`<h6>${x[0]}</h6>`:'';g=x[0];return h+`<button class="${i===psel?'on':''}" data-pi="${i}"><span class="g">${esc(x[1])}</span><small class="mu">${esc(x[3])}</small></button>`}).join(''):'<p class="mu" style="padding:16px">Nothing found.</p>';$('#pl').items=it}
+
+/* ---------- events ---------- */
+document.addEventListener('click',e=>{
+ const pi=e.target.closest('[data-pi]');if(pi){const it=$('#pl').items[+pi.dataset.pi];$('#palc').innerHTML='';it[2]();return}
+ if(e.target.dataset&&e.target.dataset.pal==='bg'){$('#palc').innerHTML='';return}
+ if(e.target.classList.contains('modal')){$('#mdl').innerHTML='';return}
+ const b=e.target.closest('[data-go],[data-act]');
+ if(!b){if(!e.target.closest('#menu,#me'))$('#menu').innerHTML='';return}
+ if(b.disabled)return;
+ if(st.imp&&b.closest('#page')&&!['impEnd','ttab','topen','toast'].includes(b.dataset.act)&&!b.dataset.go&&b.dataset.act){if(!['ftog'].includes(b.dataset.act)){toast('Read-only tenant view: actions are disabled.');return}}
+ if(b.dataset.go){go(b.dataset.go);return}
+ const a=b.dataset.act;if(a==='mclose'){$('#mdl').innerHTML='';return}
+ if(A[a])A[a](b.dataset.arg,b,e);
+ if(a!=='me'&&!e.target.closest('#menu'))$('#menu').innerHTML=''});
+document.addEventListener('input',e=>{const t=e.target;
+ if(t.id==='tq'){st.tq=t.value;const p=t.selectionStart;redraw();const n=$('#tq');n.focus();n.setSelectionRange(p,p)}
+ if(t.id==='why'){st.why=t.value;document.querySelectorAll('.dec').forEach(b=>b.disabled=t.value.trim().length<20)}
+ if(t.id==='ir')$('#iok').disabled=t.value.trim().length<5;
+ if(t.id==='sn'||t.id==='sr')$('#sok').disabled=!($('#sr').value&&$('#sn').value.trim().toLowerCase()===$('#sn').dataset.n.toLowerCase());
+ if(t.id==='pr')$('#prok').disabled=t.value.trim().length<4;
+ if(t.id==='pw')$('#pwok').disabled=t.value.trim().length<5;
+ if(t.id==='bw')$('#bok').disabled=t.value.trim().length<5;
+ if(t.id==='bgr')$('#bgok').disabled=t.value.trim().length<5;
+ if(t.id==='pfa'){const v=+t.value||0;$('#pfc').textContent='£'+m0(v*1e6/st.mid);$('#pfn').textContent='₦'+(st.prefund+v).toFixed(1)+'M · covers '+((st.prefund+v)/130).toFixed(1)+' days'}
+ if(t.id==='wco')st.wz.co=t.value;
+ if(t.id==='wfca')st.wz.fca=t.value;
+ if(t.id==='wnm'){st.wz.nm=t.value}
+ if(t.id==='wsub'){st.wz.sub=t.value.toLowerCase();$('#wsubok').innerHTML=/^[a-z0-9-]{3,}$/.test(st.wz.sub)?(st.wz.sub==='mosaic'?'<span class="chip c-bad">Taken</span>':'<span class="chip c-ok">Available</span>'):'<span class="chip c-bad">3+ letters, numbers or -</span>'}
+ if(t.id==='wcol'){st.wz.col=t.value}
+ if(t.id==='wfl')st.wz.floor=+t.value;if(t.id==='wcp')st.wz.cap=+t.value;
+ if(t.id==='pq'){psel=0;palList(t.value)}});
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.id==='sr')$('#sok').disabled=!($('#sr').value&&$('#sn').value.trim().toLowerCase()===$('#sn').dataset.n.toLowerCase());
+ if(t.id==='tplan'){st.tplan=t.value;redraw()}
+ if(t.id==='rq'){st.rq=t.value;redraw()}
+ if(t.id==='wnm'||t.id==='wcol'){redraw()}});
+document.addEventListener('keydown',e=>{
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openPal();return}
+ if($('#palc').innerHTML){const it=$('#pl').items||[];if(e.key==='Escape')$('#palc').innerHTML='';if(e.key==='ArrowDown'){psel=Math.min(it.length-1,psel+1);palList($('#pq').value)}if(e.key==='ArrowUp'){psel=Math.max(0,psel-1);palList($('#pq').value)}if(e.key==='Enter'&&it[psel]){$('#palc').innerHTML='';it[psel][2]()}return}
+ if(e.key==='Escape'){closeAll();$('#nd').classList.remove('on');return}});
+window.addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(h!==cur)go(h,false)});
+go(location.hash.slice(1)||'overview',false);
+let open=null;try{open=localStorage.getItem('nxs')}catch(e){}
+if(open!=='0'&&innerWidth>1560)$('#nd').classList.add('on');
+}
+</script>
+</body>
+</html>

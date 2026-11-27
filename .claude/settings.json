@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(supabase db push*)", "Bash(supabase link*)", "Bash(supabase db reset --linked*)",
+      "Bash(vercel --prod*)", "Bash(vercel deploy --prod*)", "Bash(vercel promote*)", "Bash(vercel env pull*production*)",
+      "Bash(git push --force*)", "Bash(git push origin main*)", "Bash(git tag v*)", "Bash(gh pr merge*)",
+      "Read(./.env.production*)", "Read(./**/prod*.env)"
+    ]
+  }
+}
