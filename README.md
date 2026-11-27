@@ -3,7 +3,7 @@
 Multi-tenant, white-label cross-border remittance platform (UK/EU to Africa, Nigeria first).
 Stack: GitHub + Vercel + Supabase (London), with staging and production.
 
-> Status: **W1 scaffold** (P19-01-T1): tooling and empty packages. No business code yet.
+> Status: **W1 scaffold** (P19-01-T1): tooling, empty packages and placeholder pages. No business code yet.
 
 ## Start here
 - [`CLAUDE.md`](CLAUDE.md): rules for Claude Code and engineers (read first).
@@ -29,7 +29,7 @@ pnpm i
 supabase start
 cp .env.example .env.local   # local stack + mock connectors only
 pnpm db:reset
-pnpm dev
+pnpm dev                     # customer-web http://localhost:3000 · console http://localhost:3001
 ```
 `pnpm i` also points git at `.githooks` (pre-push guard, ADR-021).
 

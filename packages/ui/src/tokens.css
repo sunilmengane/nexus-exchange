@@ -1,0 +1,18 @@
+/* Design tokens (23 §0). Values from the :root palette in docs/mockups. Tenant theming overrides
+   the colour and typography tokens at runtime (14). */
+:root {
+  color-scheme: light;
+  --nx-color-primary: #1f6bff;
+  --nx-color-bg: #f4f6fa;
+  --nx-color-surface: #ffffff;
+  --nx-color-text: #0f1b2d;
+  --nx-color-muted: #5f6f86;
+  --nx-color-line: #e3e8ef;
+  --nx-font-sans: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --nx-font-size-body: 0.875rem;
+  --nx-font-size-title: 1.5rem;
+  --nx-space-2: 0.5rem;
+  --nx-space-4: 1rem;
+  --nx-space-8: 2rem;
+  --nx-radius-card: 0.75rem;
+}
