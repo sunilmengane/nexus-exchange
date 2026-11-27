@@ -1,0 +1,12 @@
+# Prose and generated or tool-owned files are not reformatted.
+**/*.md
+docs/
+supabase/
+pnpm-lock.yaml
+# Governance files keep their own formatting (CODEOWNERS paths, ADR-021).
+.claude/
+.github/
+pnpm-workspace.yaml
+**/.next/
+**/.turbo/
+**/next-env.d.ts

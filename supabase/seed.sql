@@ -1,0 +1,1 @@
+-- Local seed for `pnpm db:reset`. FAKE DATA ONLY (CLAUDE.md, G-CC-04). Populated from P22-01 onwards.

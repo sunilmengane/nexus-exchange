@@ -3,8 +3,7 @@
 Multi-tenant, white-label cross-border remittance platform (UK/EU to Africa, Nigeria first).
 Stack: GitHub + Vercel + Supabase (London), with staging and production.
 
-> Status: **repository skeleton only.** No application code yet. Next step is the W1 scaffold
-> (docs/specs/32-repo-and-environment-setup.md, SET-09 onwards).
+> Status: **W1 scaffold** (P19-01-T1): tooling and empty packages. No business code yet.
 
 ## Start here
 - [`CLAUDE.md`](CLAUDE.md): rules for Claude Code and engineers (read first).
@@ -22,8 +21,8 @@ docs/        specs/ · mockups/ · adr/ · runbooks/
 .claude/     settings.json (deny list from 24 §2)
 ```
 
-## Local development (target, once scaffolded)
-Prerequisites: Node 22, pnpm 9, Docker, Supabase CLI, Vercel CLI (no production access), Expo CLI.
+## Local development
+Prerequisites: Node 22 (>= 22.12), pnpm 9, Docker, Supabase CLI, Vercel CLI (no production access), Expo CLI.
 
 ```
 pnpm i
@@ -32,6 +31,7 @@ cp .env.example .env.local   # local stack + mock connectors only
 pnpm db:reset
 pnpm dev
 ```
+`pnpm i` also points git at `.githooks` (pre-push guard, ADR-021).
 
 No staging or production secrets on laptops, ever (G-CC-04).
 
