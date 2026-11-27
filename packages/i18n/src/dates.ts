@@ -52,3 +52,27 @@ export function formatWhen(iso: string, now: Date): string {
     at,
   );
 }
+
+/** "Mar 2025" (T03 joined column, T04 "customer since"). */
+export function formatMonthYear(iso: string): string {
+  return new Intl.DateTimeFormat(LOCALE, {
+    timeZone: ZONE,
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(iso));
+}
+
+/** "4 Sep 2025" */
+export function formatShortDate(iso: string): string {
+  return new Intl.DateTimeFormat(LOCALE, {
+    timeZone: ZONE,
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(iso));
+}
+
+/** Country name for an ISO 3166-1 alpha-2 code, e.g. "GB" -> "United Kingdom". */
+export function formatRegion(code: string): string {
+  return new Intl.DisplayNames([LOCALE], { type: 'region' }).of(code) ?? code;
+}

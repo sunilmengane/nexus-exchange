@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { formatLongDate, formatWhen, greetingKey } from './dates';
+import {
+  formatLongDate,
+  formatMonthYear,
+  formatRegion,
+  formatShortDate,
+  formatWhen,
+  greetingKey,
+} from './dates';
 
 describe('dates and greetings in London time', () => {
   it('greets by the London hour, including across the clocks change', () => {
@@ -20,5 +27,18 @@ describe('dates and greetings in London time', () => {
     expect(formatWhen('2026-11-24T13:47:00Z', now)).toBe('24 Nov');
     // 23:30 UTC on 25 Nov is still 25 Nov in London (GMT)
     expect(formatWhen('2026-11-25T23:30:00Z', now)).toBe('25 Nov');
+  });
+
+  it('formats month-year and short dates in London time (T03, T04)', () => {
+    expect(formatMonthYear('2025-03-10T09:00:00Z')).toBe('Mar 2025');
+    // 23:30 UTC on 31 Mar is 1 Apr in London (BST). September is avoided: newer CLDR data writes
+    // "Sept" for en-GB, so the expected text would depend on the Node/ICU version.
+    expect(formatMonthYear('2025-03-31T23:30:00Z')).toBe('Apr 2025');
+    expect(formatShortDate('2025-03-04T10:00:00Z')).toBe('4 Mar 2025');
+  });
+
+  it('names countries from ISO codes', () => {
+    expect(formatRegion('GB')).toBe('United Kingdom');
+    expect(formatRegion('NG')).toBe('Nigeria');
   });
 });
