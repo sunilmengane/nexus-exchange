@@ -6,6 +6,7 @@ import {
   convertFloor,
   customerRecipientView,
   customerStatusView,
+  toDecimalString,
   type Money,
   type TransferStatus,
 } from '@nexus/core';
@@ -65,6 +66,16 @@ function matchesFilter(
     case 'IN_PROGRESS':
       return !view.terminal && !view.needsCustomer;
   }
+}
+
+/** C11-01 search: recipient name, reference, or the amount sent ("300" matches £300.00). */
+function matchesQuery(r: TransferRecord, query: string): boolean {
+  const recipient = fx.recipients.find((x) => x.id === r.recipientId);
+  return (
+    (recipient?.name.toLowerCase().includes(query) ?? false) ||
+    refFor(r.createdAt, r.refSuffix).toLowerCase().includes(query) ||
+    toDecimalString(r.send).startsWith(query.replaceAll(',', '').replace(/^£/, ''))
+  );
 }
 
 /** Stable JSON of a request body, for comparing idempotent retries. */
@@ -170,13 +181,20 @@ export function createMockCustomerApi(options: { now?: () => Date } = {}): Custo
       );
     },
 
-    async listTransfers({ limit = 50, cursor = null, filter = 'ALL' } = {}): Promise<
-      Page<CustomerTransfer>
-    > {
+    async listTransfers({
+      limit = 50,
+      cursor = null,
+      filter = 'ALL',
+      q = '',
+      createdFrom,
+    } = {}): Promise<Page<CustomerTransfer>> {
       const size = Math.min(Math.max(1, limit), MAX_LIMIT);
+      const query = q.trim().toLowerCase();
       const ordered = [...records]
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-        .filter((r) => matchesFilter(filter, customerStatusView(r.status)));
+        .filter((r) => matchesFilter(filter, customerStatusView(r.status)))
+        .filter((r) => !createdFrom || r.createdAt.getTime() >= createdFrom.getTime())
+        .filter((r) => query === '' || matchesQuery(r, query));
       const start = cursor ? ordered.findIndex((r) => r.id === cursor) + 1 : 0;
       if (cursor && start === 0) throw new Error('invalid cursor');
       const slice = ordered.slice(start, start + size);

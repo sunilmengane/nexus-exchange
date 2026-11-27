@@ -10,7 +10,7 @@ import {
   type LinkProps,
   type NavSection,
 } from '@nexus/ui';
-import { ArrowLeftRight, House, Send, Users, Zap } from 'lucide-react';
+import { ArrowLeftRight, ArrowRightLeft, House, Send, Users, Zap } from 'lucide-react';
 import NextLink from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
@@ -41,6 +41,12 @@ const sections: NavSection[] = [
         label: t('customer.nav.recipients'),
         href: '/recipients',
         icon: <Users />,
+      },
+      {
+        id: 'activity',
+        label: t('customer.nav.activity'),
+        href: '/transfers',
+        icon: <ArrowRightLeft />,
       },
     ],
   },
