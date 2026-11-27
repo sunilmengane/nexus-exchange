@@ -142,6 +142,7 @@ export default async function OverviewPage({
           hrefs={{
             TRANSFERS_ON_HOLD: `/t/${tenantSlug}/transactions?filter=ON_HOLD`,
             FAILED_PAYOUTS: `/t/${tenantSlug}/transactions?filter=NEEDS_ACTION`,
+            KYC_TO_REVIEW: `/t/${tenantSlug}/customers?filter=NEEDS_REVIEW`,
           }}
         />
       </div>
