@@ -33,7 +33,7 @@ describe('VolumeChart', () => {
 
   it('reads each day with the arrow keys, value first', async () => {
     render(<VolumeChart points={points} />);
-    screen.getByRole('group').focus();
+    screen.getByRole('group', { name: /Daily volume chart/ }).focus();
     await userEvent.keyboard('{End}');
     expect(screen.getByRole('status').textContent).toBe('£40,000.0026 Nov');
     await userEvent.keyboard('{ArrowLeft}');
@@ -46,7 +46,7 @@ describe('VolumeChart', () => {
 
   it('clears the readout when focus leaves', async () => {
     render(<VolumeChart points={points} />);
-    const chart = screen.getByRole('group');
+    const chart = screen.getByRole('group', { name: /Daily volume chart/ });
     chart.focus();
     await userEvent.keyboard('{End}');
     fireEvent.blur(chart);
