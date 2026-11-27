@@ -37,3 +37,12 @@ export {
   formatRemaining,
   type CountdownTimerProps,
 } from './composites/countdown-timer';
+export {
+  AppShell,
+  type AppShellLabels,
+  type AppShellProps,
+  type LinkProps,
+  type NavItem,
+  type NavSection,
+} from './shell/app-shell';
+export { AccountChip, NotificationsLink, TopbarActions, TopbarSpacer } from './shell/topbar';
