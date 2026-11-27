@@ -66,6 +66,24 @@ export function convertFloor(send: Money, rate: string, to: CurrencyCode): Money
   return { minor: BigInt(destinationMinor.toFixed(0)), currency: to };
 }
 
+const AMOUNT_INPUT = /^(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.(\d*))?$/;
+
+/**
+ * Parses what a person typed in an amount field ("300", "1,250.5", ".75") into minor units.
+ * Returns null for anything that is not a plain non-negative amount with at most the currency's
+ * decimals: never rounds a typed amount, never guesses (e.g. "1,25" or "3.005" GBP are rejected).
+ */
+export function parseAmountInput(input: string, currency: CurrencyCode): bigint | null {
+  const text = input.trim();
+  if (text === '' || text === '.') return null;
+  const match = AMOUNT_INPUT.exec(text);
+  if (!match) return null;
+  const exp: number = CURRENCY_EXPONENT[currency];
+  const [wholeText = '', fraction = ''] = text.replaceAll(',', '').split('.');
+  if (fraction.length > exp) return null;
+  return BigInt(wholeText || '0') * 10n ** BigInt(exp) + BigInt(fraction.padEnd(exp, '0') || '0');
+}
+
 /** Exact decimal string for an amount, e.g. 30000n GBP -> "300.00". */
 export function toDecimalString({ minor, currency }: Money): string {
   const exp: number = CURRENCY_EXPONENT[currency]; // widened: future currencies may have 0 or 3

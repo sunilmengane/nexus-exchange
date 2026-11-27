@@ -4,6 +4,7 @@ import {
   convertFloor,
   formatMoney,
   formatRate,
+  parseAmountInput,
   parseRate,
   toDecimalString,
   toMinor,
@@ -51,6 +52,23 @@ describe('BR-MN-01 minor units', () => {
     expect(toDecimalString({ minor: 30000n, currency: 'GBP' })).toBe('300.00');
     expect(toDecimalString({ minor: 5n, currency: 'GBP' })).toBe('0.05');
     expect(toDecimalString({ minor: -240n, currency: 'GBP' })).toBe('-2.40');
+  });
+});
+
+describe('parseAmountInput (MoneyInput, 23 §1)', () => {
+  it('reads plain amounts, thousands separators and partial decimals exactly', () => {
+    expect(parseAmountInput('300', 'GBP')).toBe(30000n);
+    expect(parseAmountInput(' 1,250.5 ', 'GBP')).toBe(125050n);
+    expect(parseAmountInput('4820.55', 'GBP')).toBe(482055n);
+    expect(parseAmountInput('.75', 'GBP')).toBe(75n);
+    expect(parseAmountInput('12.', 'GBP')).toBe(1200n);
+    expect(parseAmountInput('0', 'GBP')).toBe(0n);
+  });
+
+  it('never rounds or guesses: ambiguous or over-precise input is rejected', () => {
+    for (const bad of ['', '.', '3.005', '1,25', '12,34.5', '-5', '1e3', '£300', '30 0', '1..2']) {
+      expect(parseAmountInput(bad, 'GBP'), bad).toBeNull();
+    }
   });
 });
 

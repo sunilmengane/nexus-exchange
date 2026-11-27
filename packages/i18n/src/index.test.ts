@@ -1,11 +1,27 @@
 import { describe, expect, it } from 'vitest';
+import { TRANSFER_STATUSES, customerStatusView } from '@nexus/core';
 import en from './messages/en.json';
-import { t, type MessageKey } from './index';
+import { hasMessage, t, type MessageKey } from './index';
 
 describe('i18n', () => {
-  it('returns a non-empty string for every key', () => {
+  it('has a non-empty message for every key', () => {
     for (const key of Object.keys(en) as MessageKey[]) {
-      expect(t(key).trim()).not.toBe('');
+      expect((en as Record<string, string>)[key]?.trim(), key).not.toBe('');
+    }
+  });
+
+  it('fills placeholders', () => {
+    expect(t('common.greeting.afternoon', { name: 'Tunde' })).toBe('Good afternoon, Tunde');
+  });
+
+  it('throws instead of showing a raw placeholder to a customer', () => {
+    expect(() => t('common.greeting.afternoon')).toThrow(/needs a value for \{name\}/);
+  });
+
+  it('has a customer label for every transfer status (07 §1.1)', () => {
+    for (const status of TRANSFER_STATUSES) {
+      const key = `transfer.status.${customerStatusView(status).label}`;
+      expect(hasMessage(key), key).toBe(true);
     }
   });
 });
