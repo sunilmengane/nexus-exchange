@@ -1,7 +1,7 @@
 // story: P19-05 · Serialises parsed values back to the 11 §1 wire format (amountMinor strings), for
 // the app's own route handlers. The inverse of the zod transforms in schemas.ts.
 import type { Money } from '@nexus/core';
-import type { Quote } from './schemas';
+import type { CreatedTransfer, CustomerTransfer, Quote } from './schemas';
 
 export interface WireMoney {
   amountMinor: string;
@@ -19,6 +19,18 @@ export function quoteToWire(q: Quote) {
     receive: moneyToWire(q.receive),
     fee: moneyToWire(q.fee),
     total: moneyToWire(q.total),
+  };
+}
+
+export function customerTransferToWire(t: CustomerTransfer) {
+  return { ...t, send: moneyToWire(t.send), receive: moneyToWire(t.receive) };
+}
+
+export function createdTransferToWire(t: CreatedTransfer) {
+  return {
+    ...customerTransferToWire(t),
+    quote: quoteToWire(t.quote),
+    lockExpiresAt: t.lockExpiresAt,
   };
 }
 
