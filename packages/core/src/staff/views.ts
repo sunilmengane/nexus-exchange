@@ -102,3 +102,63 @@ const CUSTOMER: Readonly<Record<CustomerStatus, StaffCustomerView>> = {
 export function staffCustomerView(status: CustomerStatus): StaffCustomerView {
   return CUSTOMER[status];
 }
+
+/**
+ * T3-02 timeline: what staff read for each status a transfer entered (i18n key suffix under
+ * `staff.transfer.event.`). Same masking as the status view: FROZEN reads "On hold", REJECTED reads
+ * "Cancelled" (rule 12, OQ-61), so the history never tells more than the current status does.
+ */
+const EVENT: Readonly<Record<TransferStatus, string>> = {
+  DRAFT: 'created',
+  PENDING_APPROVAL: 'sentForApproval',
+  AWAITING_PAYMENT: 'created',
+  PAYMENT_PROCESSING: 'paymentStarted',
+  AWAITING_TOP_UP: 'topUpRequested',
+  REQUOTE_REQUIRED: 'requoteRequested',
+  FUNDS_RECEIVED: 'paymentReceived',
+  SCREENING: 'checksStarted',
+  ON_HOLD: 'onHold',
+  READY_FOR_FX: 'checksPassed',
+  FX_BOOKED: 'converted',
+  AWAITING_LIQUIDITY: 'awaitingLiquidity',
+  PAYOUT_SUBMITTED: 'sentToBank',
+  PAYOUT_PENDING_CONFIRMATION: 'payoutUnconfirmed',
+  COMPLETED: 'delivered',
+  PAYOUT_FAILED: 'payoutFailed',
+  RETURNED: 'returned',
+  REFUND_PENDING: 'refundRequested',
+  REFUNDED: 'refunded',
+  CANCELLED: 'cancelled',
+  EXPIRED: 'expired',
+  REJECTED: 'cancelled',
+  FROZEN: 'onHold',
+};
+
+export function staffTransferEvent(status: TransferStatus): string {
+  return EVENT[status];
+}
+
+/**
+ * T3-02 "compliance status (generic unless permitted)". Every closed transfer reads CLOSED whatever
+ * closed it, so a rejection is indistinguishable from a cancellation (rule 12). Case references are
+ * added by the API only for `tenant.compliance.read` (02 §4.2); reasons never leave for non-MLRO.
+ */
+export type StaffComplianceStatus = 'NOT_CHECKED' | 'CHECKING' | 'IN_REVIEW' | 'CLEARED' | 'CLOSED';
+
+const NOT_CHECKED = new Set<TransferStatus>([
+  'DRAFT',
+  'PENDING_APPROVAL',
+  'AWAITING_PAYMENT',
+  'PAYMENT_PROCESSING',
+  'AWAITING_TOP_UP',
+  'REQUOTE_REQUIRED',
+  'FUNDS_RECEIVED',
+]);
+const CLOSED = new Set<TransferStatus>(['CANCELLED', 'EXPIRED', 'REJECTED']);
+
+export function staffComplianceStatus(status: TransferStatus): StaffComplianceStatus {
+  if (CLOSED.has(status)) return 'CLOSED';
+  if (status === 'ON_HOLD' || status === 'FROZEN') return 'IN_REVIEW';
+  if (status === 'SCREENING') return 'CHECKING';
+  return NOT_CHECKED.has(status) ? 'NOT_CHECKED' : 'CLEARED';
+}
