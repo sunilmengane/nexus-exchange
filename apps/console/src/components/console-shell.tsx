@@ -1,0 +1,87 @@
+'use client';
+// story: T1-01 · screen: T01–T15 shell (docs/mockups/tenant-console.html). Only pages that exist are
+// in the menu; each screen PR adds its own entry. The badge reads "Admin console" as in the mockup.
+import { t } from '@nexus/i18n';
+import { AccountChip, AppShell, TopbarSpacer, type LinkProps, type NavSection } from '@nexus/ui';
+import { ArrowLeftRight, House } from 'lucide-react';
+import NextLink from 'next/link';
+import { usePathname } from 'next/navigation';
+import type { ReactNode } from 'react';
+
+function Link({ href, className, onClick, children, 'aria-current': ariaCurrent }: LinkProps) {
+  return (
+    // Next's LinkProps types optional props without `| undefined`, so pass each one only when set.
+    <NextLink
+      href={href}
+      aria-current={ariaCurrent}
+      {...(className ? { className } : {})}
+      {...(onClick ? { onClick } : {})}
+    >
+      {children}
+    </NextLink>
+  );
+}
+
+export function ConsoleShell({
+  tenantSlug,
+  brandName,
+  person,
+  children,
+}: {
+  tenantSlug: string;
+  brandName: string;
+  person: { name: string; initials: string; role: string };
+  children: ReactNode;
+}) {
+  const pathname = usePathname();
+  const base = `/t/${tenantSlug}`;
+  const sections: NavSection[] = [
+    {
+      id: 'run',
+      title: t('console.nav.run'),
+      items: [
+        {
+          id: 'overview',
+          label: t('console.nav.overview'),
+          href: `${base}/overview`,
+          icon: <House />,
+        },
+      ],
+    },
+  ];
+  const active = sections.flatMap((s) => s.items).find((i) => pathname.startsWith(i.href));
+
+  return (
+    <AppShell
+      brand={{
+        name: brandName,
+        badge: t('console.badge'),
+        badgeTone: 'admin',
+        logo: <ArrowLeftRight className="size-5" strokeWidth={2.5} />,
+      }}
+      sections={sections}
+      activeItemId={active?.id}
+      linkComponent={Link}
+      labels={{
+        skipToContent: t('shell.skipToContent'),
+        mainNavigation: t('shell.mainNavigation'),
+        openMenu: t('shell.openMenu'),
+        closeMenu: t('shell.closeMenu'),
+      }}
+      footer={
+        <>
+          <p>{t('console.footer')}</p>
+          <p>{t('common.sampleData')}</p>
+        </>
+      }
+      topbar={
+        <>
+          <TopbarSpacer />
+          <AccountChip name={person.name} initials={person.initials} role={person.role} />
+        </>
+      }
+    >
+      {children}
+    </AppShell>
+  );
+}

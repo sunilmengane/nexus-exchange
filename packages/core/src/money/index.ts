@@ -110,6 +110,20 @@ export function formatMoney(money: Money, locale = 'en-GB'): string {
 }
 
 /**
+ * Compact display for dashboards (T1-01), e.g. 141_000_000n GBP -> "£1.41M", 6_000_000n -> "£60K".
+ * Three significant digits; Intl formats the exact decimal string, so no float is involved.
+ */
+export function formatMoneyCompact(money: Money, locale = 'en-GB'): string {
+  return new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency: money.currency,
+    currencyDisplay: 'narrowSymbol',
+    notation: 'compact',
+    maximumSignificantDigits: 3,
+  }).format(toDecimalString(money) as Intl.StringNumericLiteral);
+}
+
+/**
  * BR-MN-04: the customer rate shows 2 decimals for NGN per GBP and 4 for major pairs [CONFIG].
  * Display truncates so the shown rate never promises more than the booked one.
  */

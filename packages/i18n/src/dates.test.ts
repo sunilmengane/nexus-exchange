@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatLongDate, formatWhen, greetingKey } from './format';
+import { formatLongDate, formatWhen, greetingKey } from './dates';
 
 describe('dates and greetings in London time', () => {
   it('greets by the London hour, including across the clocks change', () => {
