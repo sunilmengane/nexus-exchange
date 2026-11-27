@@ -15,7 +15,7 @@ import {
 } from '@nexus/ui';
 import type { TenantTransfer } from '../../lib/api/schemas';
 
-const PAY_IN: Record<TenantTransfer['payInMethod'], MessageKey> = {
+export const PAY_IN: Record<TenantTransfer['payInMethod'], MessageKey> = {
   OPEN_BANKING: 'console.payIn.OPEN_BANKING',
   CARD: 'console.payIn.CARD',
   BANK_TRANSFER: 'console.payIn.BANK_TRANSFER',
