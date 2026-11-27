@@ -1,6 +1,7 @@
 // story: P19-04 (part) · rules: BR-MN-01..04 · golden values from docs/mockups (W01, W02)
 import { describe, expect, it } from 'vitest';
 import {
+  averageMoney,
   convertFloor,
   formatMoney,
   formatMoneyCompact,
@@ -101,5 +102,21 @@ describe('BR-MN-04 display', () => {
     expect(formatRate('1937.129999', 2)).toBe('1,937.12');
     expect(formatRate('1.17345', 4)).toBe('1.1734');
     expect(() => formatRate('abc', 2)).toThrow(RangeError);
+  });
+});
+
+describe('averageMoney (T04 statistics)', () => {
+  const gbp = (minor: bigint) => ({ minor, currency: 'GBP' as const });
+  it('divides exactly when it can', () => {
+    expect(averageMoney(gbp(1_428_000n), 48)).toEqual(gbp(29_750n));
+  });
+  it('rounds half to even at the minor unit', () => {
+    expect(averageMoney(gbp(5n), 2)).toEqual(gbp(2n)); // 2.5 -> 2
+    expect(averageMoney(gbp(7n), 2)).toEqual(gbp(4n)); // 3.5 -> 4
+    expect(averageMoney(gbp(1_428_000n), 52)).toEqual(gbp(27_462n)); // 27461.54
+  });
+  it('rejects a zero or fractional count', () => {
+    expect(() => averageMoney(gbp(100n), 0)).toThrow(RangeError);
+    expect(() => averageMoney(gbp(100n), 1.5)).toThrow(RangeError);
   });
 });
