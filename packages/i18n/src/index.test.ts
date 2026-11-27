@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { TRANSFER_STATUSES, customerStatusView } from '@nexus/core';
+import {
+  RECIPIENT_STATUSES,
+  TRANSFER_STATUSES,
+  customerRecipientView,
+  customerStatusView,
+} from '@nexus/core';
 import en from './messages/en.json';
 import { hasMessage, t, type MessageKey } from './index';
 
@@ -21,6 +26,13 @@ describe('i18n', () => {
   it('has a customer label for every transfer status (07 §1.1)', () => {
     for (const status of TRANSFER_STATUSES) {
       const key = `transfer.status.${customerStatusView(status).label}`;
+      expect(hasMessage(key), key).toBe(true);
+    }
+  });
+
+  it('has a customer label for every recipient status (07 §7)', () => {
+    for (const status of RECIPIENT_STATUSES) {
+      const key = `recipient.status.${customerRecipientView(status).label}`;
       expect(hasMessage(key), key).toBe(true);
     }
   });

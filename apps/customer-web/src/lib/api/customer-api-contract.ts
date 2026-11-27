@@ -22,6 +22,7 @@ export type TransferFilter = 'ALL' | 'IN_PROGRESS' | 'NEEDS_YOU' | 'DONE';
 /** Error codes the screens react to (RFC 7807 `code`, 11 §4). */
 export type ApiErrorCode =
   | 'NOT_FOUND'
+  | 'RECIPIENT_NOT_READY'
   | 'QUOTE_EXPIRED'
   | 'LIMIT_EXCEEDED'
   | 'VALIDATION'

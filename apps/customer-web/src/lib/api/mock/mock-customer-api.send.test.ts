@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../customer-api-contract';
 import type { CreateTransferRequest } from '../schemas';
 import { createMockCustomerApi } from './mock-customer-api';
-import { recipients } from './fixtures';
+import { RECIPIENT_IDS } from './fixtures';
 
 const T0 = new Date('2026-11-26T14:27:00Z');
 
@@ -16,7 +16,7 @@ async function setup() {
   });
   const request: CreateTransferRequest = {
     indicativeQuoteId: quote.id,
-    recipientId: recipients[0].id,
+    recipientId: RECIPIENT_IDS.ngozi,
     purpose: 'FAMILY_SUPPORT',
     payInMethod: 'OPEN_BANKING',
   };
@@ -146,5 +146,24 @@ describe('public config', () => {
     expect(corridor?.purposes).toContain('FAMILY_SUPPORT');
     expect(corridor?.payInMethods).toEqual(['OPEN_BANKING', 'CARD', 'WALLET']);
     expect((await api.getTenantConfig()).principalDisclosure).toContain('[PLACEHOLDER');
+  });
+});
+
+describe('recipients (C6-01, C7-05)', () => {
+  it('serialises customer statuses only and refuses to pay a recipient still being checked', async () => {
+    const { api, request } = await setup();
+    const list = await api.listRecipients();
+    expect(JSON.stringify(list)).not.toContain('PENDING_VERIFICATION');
+    const amaka = list.find((r) => r.id === RECIPIENT_IDS.amaka);
+    expect(amaka?.customerStatus).toEqual({
+      label: 'beingChecked',
+      tone: 'warning',
+      canSend: false,
+    });
+    expect(list.filter((r) => r.customerStatus.canSend)).toHaveLength(4);
+    const error = await rejection(
+      api.createTransfer({ ...request, recipientId: RECIPIENT_IDS.amaka }, 'key-0000000000000012'),
+    );
+    expect(error).toMatchObject({ code: 'RECIPIENT_NOT_READY', status: 422 });
   });
 });

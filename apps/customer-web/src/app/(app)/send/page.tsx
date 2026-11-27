@@ -28,11 +28,13 @@ export default async function SendPage({
     api.getTenantConfig(),
   ]);
   const corridor = corridors.find((c) => c.code === CORRIDOR);
+  // C7-05: only verified recipients can be paid; others are listed (with status) on W03.
+  const sendable = recipients.filter((r) => r.customerStatus.canSend);
   const wallet = wallets.find((w) => w.currency === 'GBP');
   // Prefill only values that are valid; anything else is ignored rather than trusted.
   const amountText =
     params.amount && parseAmountInput(params.amount, 'GBP') !== null ? params.amount : '';
-  const recipientId = recipients.some((r) => r.id === params.to) ? (params.to ?? '') : '';
+  const recipientId = sendable.some((r) => r.id === params.to) ? (params.to ?? '') : '';
 
   return (
     <>
@@ -43,7 +45,7 @@ export default async function SendPage({
         </Card>
       ) : (
         <SendMoneyForm
-          recipients={recipients}
+          recipients={sendable}
           corridor={corridor}
           remaining={limits.remaining}
           walletBalance={wallet?.balance ?? null}
