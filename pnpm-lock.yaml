@@ -126,12 +126,19 @@ importers:
 
   packages/db: {}
 
-  packages/i18n: {}
+  packages/i18n:
+    devDependencies:
+      '@nexus/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/test-utils: {}
 
   packages/ui:
     dependencies:
+      '@nexus/core':
+        specifier: workspace:*
+        version: link:../core
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1
