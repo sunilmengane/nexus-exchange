@@ -52,7 +52,10 @@ describe('transfers (T3-01)', () => {
       group: 'ON_HOLD',
     });
     const json = JSON.stringify(page, (_, v) => (typeof v === 'bigint' ? v.toString() : v));
-    for (const raw of ['ON_HOLD"', 'PAYOUT_FAILED', 'SCREENING', 'AWAITING_PAYMENT']) {
+    // Staff may see the ON_HOLD *group*, but no raw 07 state may leave the server: in particular
+    // nothing that tells a freeze or a compliance rejection apart (rule 12, OQ-61).
+    expect(page.data.every((t) => !('status' in t))).toBe(true);
+    for (const raw of ['FROZEN', 'REJECTED', 'PAYOUT_FAILED', 'SCREENING', 'AWAITING_PAYMENT']) {
       expect(json).not.toContain(raw);
     }
   });
