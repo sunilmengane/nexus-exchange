@@ -1,0 +1,76 @@
+// story: P19-04 (part) · rules: BR-MN-01..04 · golden values from docs/mockups (W01, W02)
+import { describe, expect, it } from 'vitest';
+import {
+  convertFloor,
+  formatMoney,
+  formatRate,
+  parseRate,
+  toDecimalString,
+  toMinor,
+} from './index';
+
+describe('BR-MN-03 convertFloor', () => {
+  it('golden W02: £300.00 at 1,937.12 gives exactly ₦581,136.00', () => {
+    expect(convertFloor({ minor: 30000n, currency: 'GBP' }, '1937.12', 'NGN')).toEqual({
+      minor: 58113600n,
+      currency: 'NGN',
+    });
+  });
+
+  it('rounds the recipient amount DOWN to the destination minor unit', () => {
+    // £0.01 × 1937.123456789 = ₦19.37123456789 -> floor -> ₦19.37
+    expect(convertFloor({ minor: 1n, currency: 'GBP' }, '1937.123456789', 'NGN').minor).toBe(1937n);
+    // £1.00 × 0.999999999999 = €0.999999999999 -> floor -> €0.99 (never rounds up)
+    expect(convertFloor({ minor: 100n, currency: 'GBP' }, '0.999999999999', 'EUR').minor).toBe(99n);
+  });
+
+  it('keeps precision for large amounts (no float drift)', () => {
+    // £9,999,999.99 × 1937.12 = ₦19,371,199,980.628.. -> ₦19,371,199,980.62
+    expect(convertFloor({ minor: 999999999n, currency: 'GBP' }, '1937.12', 'NGN').minor).toBe(
+      1937119998062n,
+    );
+  });
+
+  it('refuses negative amounts and malformed rates', () => {
+    expect(() => convertFloor({ minor: -1n, currency: 'GBP' }, '1937.12', 'NGN')).toThrow(
+      RangeError,
+    );
+    expect(() => parseRate('1,937.12')).toThrow(RangeError);
+    expect(() => parseRate('1.0000000000001')).toThrow(RangeError); // 13 places > NUMERIC(24,12)
+    expect(() => parseRate('-1')).toThrow(RangeError);
+  });
+});
+
+describe('BR-MN-01 minor units', () => {
+  it('parses API amount strings and rejects decimals', () => {
+    expect(toMinor('482055')).toBe(482055n);
+    expect(() => toMinor('4820.55')).toThrow(RangeError);
+  });
+
+  it('renders exact decimal strings', () => {
+    expect(toDecimalString({ minor: 30000n, currency: 'GBP' })).toBe('300.00');
+    expect(toDecimalString({ minor: 5n, currency: 'GBP' })).toBe('0.05');
+    expect(toDecimalString({ minor: -240n, currency: 'GBP' })).toBe('-2.40');
+  });
+});
+
+describe('BR-MN-04 display', () => {
+  it('formats amounts with symbol and thousands separators (golden W01)', () => {
+    expect(formatMoney({ minor: 482055n, currency: 'GBP' })).toBe('£4,820.55');
+    expect(formatMoney({ minor: 125000n, currency: 'EUR' })).toBe('€1,250.00');
+    expect(formatMoney({ minor: 58113600n, currency: 'NGN' })).toBe('₦581,136.00');
+  });
+
+  it('formats amounts beyond Number.MAX_SAFE_INTEGER exactly', () => {
+    expect(formatMoney({ minor: 900719925474099312n, currency: 'GBP' })).toBe(
+      '£9,007,199,254,740,993.12',
+    );
+  });
+
+  it('shows NGN-per-GBP rates with 2 decimals, truncated not rounded', () => {
+    expect(formatRate('1937.12', 2)).toBe('1,937.12');
+    expect(formatRate('1937.129999', 2)).toBe('1,937.12');
+    expect(formatRate('1.17345', 4)).toBe('1.1734');
+    expect(() => formatRate('abc', 2)).toThrow(RangeError);
+  });
+});

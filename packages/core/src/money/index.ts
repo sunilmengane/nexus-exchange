@@ -1,0 +1,104 @@
+// story: P19-04 (part) · rules: BR-MN-01, BR-MN-02, BR-MN-03, BR-MN-04 · CLAUDE.md rule 1
+// Money is integer minor units (bigint) + ISO currency. Rates are decimal strings with up to 12
+// fractional digits (NUMERIC(24,12)) computed with decimal.js. No JS `number` touches an amount or a
+// rate anywhere here. Still to come in P19-04: fee ceil (send amount in receive-mode), banker's
+// rounding for revenue splits with the PLATFORM_ROUNDING residual, per-currency payout rounding unit.
+import Decimal from 'decimal.js';
+
+/** Currencies live at launch. BR-MN-01: all have 2 decimals; the exponent will come from the
+ *  `currency` master table once it exists. */
+export const CURRENCY_EXPONENT = { GBP: 2, EUR: 2, NGN: 2, USD: 2 } as const;
+export type CurrencyCode = keyof typeof CURRENCY_EXPONENT;
+
+export function isCurrencyCode(value: string): value is CurrencyCode {
+  return Object.hasOwn(CURRENCY_EXPONENT, value);
+}
+
+export interface Money {
+  /** Integer minor units, e.g. 30000n for £300.00. Serialised as a string in JSON (rule 1). */
+  readonly minor: bigint;
+  readonly currency: CurrencyCode;
+}
+
+/**
+ * Private decimal.js instance: 40 significant digits comfortably holds bigint minor units times a
+ * NUMERIC(24,12) rate, and nothing we configure leaks into other users of the global Decimal.
+ * Every rounding decision is explicit at the call site (BR-MN-03), never a library default.
+ */
+const Dec = Decimal.clone({
+  precision: 40,
+  rounding: Decimal.ROUND_DOWN,
+  toExpNeg: -40,
+  toExpPos: 40,
+});
+
+const RATE_PATTERN = /^\d+(?:\.\d{1,12})?$/;
+
+/** Validates a rate string: non-negative, at most 12 fractional digits (NUMERIC(24,12)). */
+export function parseRate(rate: string): Decimal {
+  const trimmed = rate.trim();
+  if (!RATE_PATTERN.test(trimmed)) {
+    throw new RangeError(
+      `Invalid rate "${rate}": expected a non-negative decimal with at most 12 places`,
+    );
+  }
+  return new Dec(trimmed);
+}
+
+/** Parses minor units from a JSON string or bigint (API amounts are strings, rule 1). */
+export function toMinor(value: string | bigint): bigint {
+  if (typeof value === 'bigint') return value;
+  if (!/^-?\d+$/.test(value)) throw new RangeError(`Invalid minor-unit amount "${value}"`);
+  return BigInt(value);
+}
+
+/**
+ * BR-MN-03: the recipient amount rounds DOWN (floor) to the destination minor unit.
+ * `rate` is destination major units per 1 source major unit (e.g. "1937.12" NGN per GBP).
+ */
+export function convertFloor(send: Money, rate: string, to: CurrencyCode): Money {
+  if (send.minor < 0n) throw new RangeError('Send amount cannot be negative');
+  const shift = CURRENCY_EXPONENT[to] - CURRENCY_EXPONENT[send.currency];
+  const destinationMinor = new Dec(send.minor.toString())
+    .times(parseRate(rate))
+    .times(new Dec(10).pow(shift))
+    .toDecimalPlaces(0, Decimal.ROUND_FLOOR);
+  return { minor: BigInt(destinationMinor.toFixed(0)), currency: to };
+}
+
+/** Exact decimal string for an amount, e.g. 30000n GBP -> "300.00". */
+export function toDecimalString({ minor, currency }: Money): string {
+  const exp: number = CURRENCY_EXPONENT[currency]; // widened: future currencies may have 0 or 3
+  const sign = minor < 0n ? '-' : '';
+  const abs = minor < 0n ? -minor : minor;
+  if (exp === 0) return `${sign}${abs}`;
+  const factor = 10n ** BigInt(exp);
+  return `${sign}${abs / factor}.${(abs % factor).toString().padStart(exp, '0')}`;
+}
+
+/**
+ * BR-MN-04: amounts with currency symbol and thousands separators, e.g. "£4,820.55", "₦581,136.00".
+ * Intl formats the exact decimal STRING, so amounts never pass through a float.
+ */
+export function formatMoney(money: Money, locale = 'en-GB'): string {
+  const exp = CURRENCY_EXPONENT[money.currency];
+  return new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency: money.currency,
+    currencyDisplay: 'narrowSymbol',
+    minimumFractionDigits: exp,
+    maximumFractionDigits: exp,
+  }).format(toDecimalString(money) as Intl.StringNumericLiteral);
+}
+
+/**
+ * BR-MN-04: the customer rate shows 2 decimals for NGN per GBP and 4 for major pairs [CONFIG].
+ * Display truncates so the shown rate never promises more than the booked one.
+ */
+export function formatRate(rate: string, decimals: number, locale = 'en-GB'): string {
+  const truncated = parseRate(rate).toDecimalPlaces(decimals, Decimal.ROUND_DOWN).toFixed(decimals);
+  return new Intl.NumberFormat(locale, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(truncated as Intl.StringNumericLiteral);
+}
