@@ -1,4 +1,4 @@
-// story: T1-01, T1-02, T2-01, T3-01 · 11 §1 conventions, §3.3 tenant console · CLAUDE.md rules 1, 11, 12
+// story: T1-01, T1-02, T2-01, T3-01, T3-02 · 11 §1 conventions, §3.3 tenant console · CLAUDE.md rules 1, 11, 12
 // Wire schemas for the tenant console API (/v1/tenant). Every response is parsed here, exactly as the
 // real client will parse real responses (P19-02 replaces these with generated contract types).
 // Staff views carry staff labels only; PII arrives already masked (rule 11).
@@ -85,6 +85,63 @@ export const tenantTransferSchema = z.object({
   createdAt: isoInstant,
 });
 
+/** Rule 11 guard: masked payment instruments never carry a full card or account number. */
+const maskedText = z.string().refine((v) => !/\d{5,}/.test(v), 'must be masked');
+
+/**
+ * GET /v1/tenant/transfers/{id} (T3-02, 11 §5 TenantTransferView). The quote is the immutable
+ * snapshot; the tenant sees its own margin, the Client's only when `tenant.showClientMargin` is on
+ * (14 §, default off). Timeline and compliance use staff views (rule 12); `caseRef` is present only
+ * for `tenant.compliance.read` (02 §4.2) and never a reason.
+ */
+export const tenantTransferDetailSchema = tenantTransferSchema.extend({
+  recipient: tenantTransferSchema.shape.recipient.extend({
+    accountMasked: z.string().regex(/^•+\d{4}$/),
+    nameCheck: z.enum(['MATCHED', 'NOT_CHECKED']),
+  }),
+  quote: z.object({
+    fee: moneySchema,
+    total: moneySchema,
+    customerRate: z.string().regex(/^\d+(?:\.\d{1,12})?$/),
+    tenantMarginBps: z.number().int().min(0).max(10_000),
+    tenantRevenue: moneySchema,
+    clientRevenue: moneySchema.optional(),
+  }),
+  payment: z.object({ instrument: maskedText.nullable() }),
+  timeline: z
+    .array(
+      z.object({
+        /** i18n key suffix under `staff.transfer.event.` */
+        event: z.string().regex(/^[a-z][A-Za-z]+$/),
+        state: z.enum(['DONE', 'CURRENT', 'FAILED']),
+        at: isoInstant,
+        actor: z.object({
+          type: z.enum(['CUSTOMER', 'STAFF', 'SYSTEM', 'PARTNER']),
+          name: z.string().min(1).nullable(),
+        }),
+      }),
+    )
+    .min(1),
+  payoutAttempts: z.array(
+    z.object({
+      attempt: z.number().int().positive(),
+      partner: z.string().min(1),
+      partnerRef: z.string().min(1),
+      result: z.enum(['SUBMITTED', 'ACCEPTED', 'REJECTED']),
+      /** The partner's own words (e.g. "Account closed"), shown to staff as data. */
+      partnerMessage: z.string().nullable(),
+      at: isoInstant,
+    }),
+  ),
+  compliance: z.object({
+    status: z.enum(['NOT_CHECKED', 'CHECKING', 'IN_REVIEW', 'CLEARED', 'CLOSED']),
+    caseRef: z
+      .string()
+      .regex(/^CASE-\d+$/)
+      .nullable(),
+  }),
+});
+
 export const tenantCustomerSchema = z.object({
   id: z.uuid(),
   ref: z.string().regex(/^(CUS|BUS)-\d{5}$/),
@@ -112,6 +169,7 @@ export type Tenant = z.infer<typeof tenantSchema>;
 export type Dashboard = z.infer<typeof dashboardSchema>;
 export type AttentionItem = z.infer<typeof attentionItemSchema>;
 export type TenantTransfer = z.infer<typeof tenantTransferSchema>;
+export type TenantTransferDetail = z.infer<typeof tenantTransferDetailSchema>;
 export type TenantCustomer = z.infer<typeof tenantCustomerSchema>;
 export type TransferGroup = TenantTransfer['staffStatus']['group'];
 export type CustomerGroup = TenantCustomer['staffStatus']['group'];
