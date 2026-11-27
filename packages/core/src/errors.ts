@@ -15,6 +15,10 @@ export const ERRORS = define({
   NOT_FOUND: { status: 404, title: 'Not found' },
   CONFLICT_VERSION: { status: 412, title: 'The resource has changed' },
   IDEMPOTENCY_KEY_REUSED: { status: 409, title: 'Idempotency key used with a different request' },
+  IDEMPOTENCY_KEY_IN_USE: {
+    status: 409,
+    title: 'A request with this idempotency key is still being processed',
+  },
   INVALID_STATE_TRANSITION: { status: 409, title: 'Not possible in the current state' },
   SELF_APPROVAL_FORBIDDEN: { status: 403, title: 'You cannot approve your own change' },
   MAKER_CHECKER_REQUIRED: { status: 409, title: 'A second person must approve this' },
