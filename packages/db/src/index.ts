@@ -10,3 +10,6 @@ export {
   type DatabaseOptions,
 } from './database';
 export { withTenant } from './with-tenant';
+
+// Query building for modules, so apps depend on @nexus/db only, never on kysely directly.
+export { sql, type Generated, type Kysely, type Transaction } from 'kysely';
