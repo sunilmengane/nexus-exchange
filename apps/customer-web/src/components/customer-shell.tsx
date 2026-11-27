@@ -2,8 +2,15 @@
 // story: P19-05 · screen: W01–W08 shell (docs/mockups/web-portal.html). Only pages that exist are
 // in the menu; each screen PR adds its own entry.
 import { t } from '@nexus/i18n';
-import { AccountChip, AppShell, TopbarSpacer, type LinkProps, type NavSection } from '@nexus/ui';
-import { ArrowLeftRight, House } from 'lucide-react';
+import {
+  AccountChip,
+  AppShell,
+  Button,
+  TopbarSpacer,
+  type LinkProps,
+  type NavSection,
+} from '@nexus/ui';
+import { ArrowLeftRight, House, Send, Zap } from 'lucide-react';
 import NextLink from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
@@ -26,7 +33,10 @@ const sections: NavSection[] = [
   {
     id: 'personal',
     title: t('customer.nav.personal'),
-    items: [{ id: 'home', label: t('customer.nav.home'), href: '/home', icon: <House /> }],
+    items: [
+      { id: 'home', label: t('customer.nav.home'), href: '/home', icon: <House /> },
+      { id: 'send', label: t('customer.nav.send'), href: '/send', icon: <Zap /> },
+    ],
   },
 ];
 
@@ -66,6 +76,12 @@ export function CustomerShell({
       topbar={
         <>
           <TopbarSpacer />
+          <Button asChild className="hidden min-[600px]:inline-flex">
+            <NextLink href="/send">
+              <Send aria-hidden="true" />
+              {t('customer.nav.send')}
+            </NextLink>
+          </Button>
           <AccountChip name={person.name} initials={person.initials} role={person.role} />
         </>
       }
