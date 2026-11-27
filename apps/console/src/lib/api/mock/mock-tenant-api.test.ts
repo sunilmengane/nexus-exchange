@@ -185,7 +185,9 @@ describe('customer 360 (T2-02)', () => {
       nationalities: ['GB', 'NG'],
       occupation: 'Civil engineer',
     });
-    expect(JSON.stringify(d)).not.toContain('tunde.a@');
+    const wire = JSON.stringify(d, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
+    expect(wire).not.toContain('tunde.a@');
+    expect(wire).not.toContain('7700'); // no unmasked phone digits
     expect(d?.emailMasked).toBe('t•••@mail.co.uk');
   });
 
