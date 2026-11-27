@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "api:generate": "tsx scripts/generate-contract.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

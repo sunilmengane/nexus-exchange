@@ -1,0 +1,85 @@
+// story: P19-02 · 15 §7 (health) · 34 G-1 (contract) · rule 11
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createApp, openApiDocument } from '../../app';
+import type { HealthCheck } from './health';
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const json = async (res: Response) => (await res.json()) as Record<string, unknown>;
+
+describe('health (15 §7)', () => {
+  const check = (name: string, run: HealthCheck['run']): HealthCheck => ({ name, run });
+
+  it('/health answers ok', async () => {
+    const res = await createApp().request('/health');
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ status: 'ok' });
+  });
+
+  it('/health/deep is 200 when every check passes', async () => {
+    const app = createApp({ healthChecks: [check('database', async () => undefined)] });
+    const res = await app.request('/health/deep');
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ status: 'ok', checks: [{ name: 'database', status: 'ok' }] });
+  });
+
+  it('/health/deep is 503 naming the failed check, without its error', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const app = createApp({
+      healthChecks: [
+        check('database', async () => undefined),
+        check('queues', async () => {
+          throw new Error('connection string postgres://secret@host');
+        }),
+      ],
+    });
+    const res = await app.request('/health/deep');
+    expect(res.status).toBe(503);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({
+      status: 'fail',
+      checks: [
+        { name: 'database', status: 'ok' },
+        { name: 'queues', status: 'fail' },
+      ],
+    });
+    expect(text).not.toContain('secret');
+  });
+
+  it('a check that overruns its time limit fails and is told to stop', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let aborted = false;
+    const app = createApp({
+      healthChecks: [
+        check(
+          'rates',
+          (signal) =>
+            new Promise<void>(() => {
+              signal.addEventListener('abort', () => {
+                aborted = true;
+              });
+            }),
+        ),
+      ],
+    });
+    const pending = app.request('/health/deep');
+    await vi.advanceTimersByTimeAsync(2_000);
+    const res = await pending;
+    vi.useRealTimers();
+    expect(res.status).toBe(503);
+    expect(aborted).toBe(true);
+  });
+});
+
+describe('OpenAPI contract (P19-02)', () => {
+  it('documents the health routes and the Problem schema as OpenAPI 3.1', () => {
+    const doc = openApiDocument(createApp());
+    expect(doc.openapi).toBe('3.1.0');
+    expect(Object.keys(doc.paths ?? {})).toEqual(['/health', '/health/deep']);
+    expect(doc.components?.schemas).toHaveProperty('Problem');
+  });
+});

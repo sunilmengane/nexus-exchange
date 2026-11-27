@@ -1,7 +1,7 @@
 # P19-01-T2 · 32 SET-32 · 15 §5 · 24 G-GH-05. Job names are the G-GH-05 check names.
 # On GitHub Free nothing makes these "required" (ADR-021): the admin merges only when all are green.
 # Still to come, each with its story: test-integration and test-isolation (P22-02/P22-07),
-# api-contract (P19-02), e2e-smoke (W1 row 18), e2e-money (first money story).
+# e2e-smoke (W1 row 18), e2e-money (first money story).
 name: ci
 on:
   pull_request:
@@ -45,6 +45,24 @@ jobs:
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+
+  # P19-02 · 34 G-1: the OpenAPI contract is generated from the routes. Regenerate it and fail if the
+  # committed packages/api-contract/openapi.json differs, so the contract never drifts from the code.
+  api-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v7
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm api:generate
+      - name: Contract matches the code
+        run: |
+          if ! git diff --exit-code -- packages/api-contract; then
+            echo "::error::packages/api-contract is out of date. Run 'pnpm api:generate' and commit the result."
+            exit 1
+          fi
 
   # Migrations from scratch on an empty local database, then pgTAP (19 §2: RLS coverage, isolation,
   # ledger invariants). Uses only the CLI's local stack: no staging or production access (G-CC-05).
