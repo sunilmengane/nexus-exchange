@@ -1,14 +1,19 @@
-// story: P19-02 · 08 §3 · 11 §1 (correlation) · The per-request context every handler receives.
-// Today it carries the request id and arrival time. Identity (P22-02/T-identity) adds the verified
+// story: P19-02, P16-01 · 08 §3 · 11 §1 (correlation) · The per-request context every handler
+// receives: request id, arrival time, and the caller's IP and user agent for the audit log. Identity (P22-02/T-identity) adds the verified
 // actor and tenant from the token; `withTenant()` (P22-02) opens the tenant's transaction from it.
 // Handlers never read the tenant from the URL or body (rule 4).
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import type { MiddlewareHandler } from 'hono';
 
 export interface RequestContext {
   /** Echoed as `X-Request-Id` and written to every log line and error response. */
   readonly requestId: string;
   readonly receivedAt: Date;
+  /** Client IP as the platform edge reports it (audit, P16-01); null when absent or malformed. */
+  readonly ip: string | null;
+  /** At most 512 characters (audit.audit_event.user_agent). */
+  readonly userAgent: string | null;
 }
 
 export interface AppEnv {
@@ -25,11 +30,31 @@ export function requestIdFrom(header: string | undefined): string {
   return header && SAFE_REQUEST_ID.test(header) ? header : randomUUID();
 }
 
+/**
+ * The client IP from the platform edge: Vercel sets X-Real-IP and puts the client first in
+ * X-Forwarded-For. Anything that is not a plain IP address is dropped rather than stored.
+ */
+export function clientIpFrom(
+  realIp: string | undefined,
+  forwardedFor: string | undefined,
+): string | null {
+  const candidate = realIp?.trim() || forwardedFor?.split(',')[0]?.trim() || '';
+  return isIP(candidate) ? candidate : null;
+}
+
+export const USER_AGENT_MAX = 512;
+
 /** Builds the RequestContext and sets the response headers every API response carries. */
 export function requestContext(now: () => Date = () => new Date()): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const requestId = requestIdFrom(c.req.header('x-request-id'));
-    c.set('ctx', { requestId, receivedAt: now() });
+    const userAgent = c.req.header('user-agent');
+    c.set('ctx', {
+      requestId,
+      receivedAt: now(),
+      ip: clientIpFrom(c.req.header('x-real-ip'), c.req.header('x-forwarded-for')),
+      userAgent: userAgent ? userAgent.slice(0, USER_AGENT_MAX) : null,
+    });
     c.header('X-Request-Id', requestId);
     // Money and personal data: never cached by browsers or proxies, never MIME-sniffed.
     c.header('Cache-Control', 'no-store');

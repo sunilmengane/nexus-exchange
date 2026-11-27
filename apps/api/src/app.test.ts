@@ -3,7 +3,7 @@ import { AppError } from '@nexus/core';
 import { createRoute, z } from '@hono/zod-openapi';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app';
-import { requestIdFrom } from './http/context';
+import { clientIpFrom, requestIdFrom, USER_AGENT_MAX } from './http/context';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -53,6 +53,31 @@ describe('request context (11 §1)', () => {
     expect(requestIdFrom('bad id\nINJECTED log line')).toMatch(/^[0-9a-f-]{36}$/);
     expect(requestIdFrom('short')).not.toBe('short');
     expect(requestIdFrom('x'.repeat(65))).toHaveLength(36);
+  });
+});
+
+describe('caller metadata for the audit log (P16-01)', () => {
+  it('takes the client IP from the edge headers and drops anything that is not an IP', () => {
+    expect(clientIpFrom('203.0.113.7', undefined)).toBe('203.0.113.7');
+    expect(clientIpFrom(undefined, '198.51.100.2, 10.0.0.1')).toBe('198.51.100.2');
+    expect(clientIpFrom(undefined, '2001:db8::1')).toBe('2001:db8::1');
+    expect(clientIpFrom('not-an-ip', undefined)).toBeNull();
+    expect(clientIpFrom(undefined, "1.2.3.4'; drop table x")).toBeNull();
+    expect(clientIpFrom(undefined, undefined)).toBeNull();
+  });
+
+  it('puts IP and a truncated user agent on the request context', async () => {
+    const app = createApp();
+    let seen: { ip: string | null; userAgent: string | null } | undefined;
+    app.get('/test/meta', (c) => {
+      seen = { ip: c.get('ctx').ip, userAgent: c.get('ctx').userAgent };
+      return c.json({});
+    });
+    await app.request('/test/meta', {
+      headers: { 'X-Real-IP': '203.0.113.9', 'User-Agent': 'x'.repeat(600) },
+    });
+    expect(seen?.ip).toBe('203.0.113.9');
+    expect(seen?.userAgent).toHaveLength(USER_AGENT_MAX);
   });
 });
 
