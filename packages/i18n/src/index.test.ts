@@ -19,6 +19,10 @@ describe('i18n', () => {
     expect(t('common.greeting.afternoon', { name: 'Tunde' })).toBe('Good afternoon, Tunde');
   });
 
+  it('names the key when a bundle is out of date with the messages', () => {
+    expect(() => t('no.such.key' as MessageKey)).toThrow('i18n: unknown message key "no.such.key"');
+  });
+
   it('throws instead of showing a raw placeholder to a customer', () => {
     expect(() => t('common.greeting.afternoon')).toThrow(/needs a value for \{name\}/);
   });

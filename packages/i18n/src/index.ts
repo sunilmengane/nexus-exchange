@@ -12,7 +12,9 @@ const PLACEHOLDER = /\{(\w+)\}/g;
  * value throws, so a missing name can never render as "{name}" to a customer.
  */
 export function t(key: MessageKey, values?: MessageValues): string {
-  const message: string = en[key];
+  const message: string | undefined = en[key];
+  // Keys are type-checked; this only fires if a bundle is out of date with the message file.
+  if (message === undefined) throw new Error(`i18n: unknown message key "${key}"`);
   return message.replace(PLACEHOLDER, (_, name: string) => {
     const value = values?.[name];
     if (value === undefined) throw new Error(`i18n: message "${key}" needs a value for {${name}}`);
