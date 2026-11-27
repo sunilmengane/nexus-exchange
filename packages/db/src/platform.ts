@@ -7,10 +7,11 @@ import { inContext } from './database';
 
 export type { PlatformContext } from './context';
 
-export function withPlatform<DB, T>(
+export async function withPlatform<DB, T>(
   db: Kysely<DB>,
   ctx: PlatformContext,
   fn: (trx: Transaction<DB>) => Promise<T>,
 ): Promise<T> {
+  // async: a malformed context rejects the promise like any other failure, never throws early.
   return inContext(db, platformSettings(ctx), fn);
 }
