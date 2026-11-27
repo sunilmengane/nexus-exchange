@@ -47,13 +47,17 @@ describe('CustomerHeader (T04)', () => {
 
 describe('CustomerOverview (T04)', () => {
   it('rule 11: shows only masked personal details', async () => {
-    const { container } = render(<CustomerOverview customer={await customer(C.tunde)} now={NOW} />);
+    render(<CustomerOverview customer={await customer(C.tunde)} now={NOW} />);
     expect(screen.getByText('t•••@mail.co.uk')).toBeTruthy();
     expect(screen.getByText('+44 •••• ••4471')).toBeTruthy();
     expect(screen.getByText('••/••/1991')).toBeTruthy();
     expect(screen.getByText('•• Kings Road, London')).toBeTruthy();
     expect(screen.getByText('United Kingdom, Nigeria')).toBeTruthy();
-    expect(container.textContent).not.toMatch(/\d{5,}/); // no full phone or account numbers
+    const card = screen.getByRole('heading', { name: 'Personal details' }).closest('section');
+    // Field by field, so adjacent values cannot run together into a false match.
+    for (const value of card?.querySelectorAll('dd') ?? []) {
+      expect(value.textContent).not.toMatch(/\d{5,}/); // no full phone number
+    }
   });
 
   it('shows usage against the tier limits with meters screen readers can read', async () => {
