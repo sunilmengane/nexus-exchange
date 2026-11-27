@@ -1,6 +1,7 @@
 /**
  * Module boundaries (08 §3-4, CLAUDE.md rule 13). Runs in `pnpm lint`.
- * The service-client rule (only packages/db/admin) is added with P22-02, when that client exists.
+ * The service-client rule (only packages/db/admin, G-SB-04) is added with the first story that
+ * creates the Supabase service client; packages/db does not create one yet.
  */
 module.exports = {
   forbidden: [
@@ -44,6 +45,22 @@ module.exports = {
         path: '^apps/api/src/modules/[^/]+/',
         pathNot: ['^apps/api/src/modules/$1/', '^apps/api/src/modules/[^/]+/index\\.ts$'],
       },
+    },
+    {
+      name: 'platform-db-only-in-platform-code',
+      comment:
+        'withPlatform() / the app_platform pool (@nexus/db/platform) only in platform modules, ' +
+        'platform routes and workers (08 §7, P22-02). Module list: OQ-63 default.',
+      severity: 'error',
+      from: {
+        pathNot: [
+          '^packages/db/',
+          '^apps/api/src/http/platform/',
+          '^apps/api/src/worker/',
+          '^apps/api/src/modules/(platform-settings|integrations|jobs|reconciliation|reporting|billing|audit)/',
+        ],
+      },
+      to: { path: '^packages/db/src/platform\\.ts$' },
     },
   ],
   options: {
