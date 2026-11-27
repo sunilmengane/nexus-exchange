@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   convertFloor,
   formatMoney,
+  formatMoneyCompact,
   formatRate,
   parseAmountInput,
   parseRate,
@@ -69,6 +70,16 @@ describe('parseAmountInput (MoneyInput, 23 §1)', () => {
     for (const bad of ['', '.', '3.005', '1,25', '12,34.5', '-5', '1e3', '£300', '30 0', '1..2']) {
       expect(parseAmountInput(bad, 'GBP'), bad).toBeNull();
     }
+  });
+});
+
+describe('formatMoneyCompact (T1-01 tiles and axes)', () => {
+  it('shows three significant digits with a compact suffix', () => {
+    // The suffix case comes from CLDR and differs between ICU versions ("£1.41m" / "£1.41M").
+    expect(formatMoneyCompact({ minor: 141_000_000n, currency: 'GBP' })).toMatch(/^£1\.41m$/i);
+    expect(formatMoneyCompact({ minor: 6_000_000n, currency: 'GBP' })).toMatch(/^£60k$/i);
+    expect(formatMoneyCompact({ minor: 0n, currency: 'GBP' })).toBe('£0');
+    expect(formatMoneyCompact({ minor: 99_950n, currency: 'GBP' })).toMatch(/^£1k$/i);
   });
 });
 

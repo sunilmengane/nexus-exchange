@@ -38,7 +38,7 @@ export function StatCard({
 }: {
   label: ReactNode;
   value: ReactNode;
-  trend?: Trend;
+  trend?: Trend | undefined;
   /** Short change text, e.g. "11.8%". Shown with an arrow for its trend. */
   change?: ReactNode;
   caption?: ReactNode;

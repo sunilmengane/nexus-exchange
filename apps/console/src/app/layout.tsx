@@ -1,4 +1,4 @@
-// story: P19-05 · screen: placeholder (root layout)
+// story: P19-05 · console root layout: fonts and design tokens.
 import type { Metadata } from 'next';
 import { Inter } from 'next/font/google';
 import type { ReactNode } from 'react';
@@ -9,7 +9,7 @@ import './globals.css';
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' });
 
 export const metadata: Metadata = {
-  title: `${t('placeholder.title')} · ${t('placeholder.console.subtitle')}`,
+  title: { template: `%s · ${t('console.title')}`, default: t('console.title') },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
