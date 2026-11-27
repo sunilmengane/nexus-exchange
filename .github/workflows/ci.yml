@@ -1,7 +1,7 @@
 # P19-01-T2 · 32 SET-32 · 15 §5 · 24 G-GH-05. Job names are the G-GH-05 check names.
 # On GitHub Free nothing makes these "required" (ADR-021): the admin merges only when all are green.
-# Still to come, each with its story: test-integration and test-isolation (P22-02/P22-07),
-# e2e-smoke (W1 row 18), e2e-money (first money story).
+# Still to come, each with its story: test-isolation (P22-07), e2e-smoke (W1 row 18),
+# e2e-money (first money story).
 name: ci
 on:
   pull_request:
@@ -45,6 +45,27 @@ jobs:
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+
+  # P22-02 · EC-RT-04 · 19: database tests through the local Supavisor transaction pooler as app_user,
+  # exactly like the API (withTenant isolation, 50 concurrent requests across two tenants). Only
+  # Postgres and the pooler are started; local credentials come from supabase/seed.sql (fake, local).
+  test-integration:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://app_user.pooler-dev:local_app_user_only@127.0.0.1:56429/postgres
+      DATABASE_URL_PLATFORM: postgresql://app_platform.pooler-dev:local_app_platform_only@127.0.0.1:56429/postgres
+      DATABASE_URL_DIRECT: postgresql://postgres:postgres@127.0.0.1:56422/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v3
+        with: { version: '${{ env.SUPABASE_CLI_VERSION }}' }
+      - name: Start Postgres and the pooler, apply migrations + seed
+        run: supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v7
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:integration
 
   # P19-02 · 34 G-1: the OpenAPI contract is generated from the routes. Regenerate it and fail if the
   # committed packages/api-contract/openapi.json differs, so the contract never drifts from the code.
