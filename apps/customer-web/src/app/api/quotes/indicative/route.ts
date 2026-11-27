@@ -1,0 +1,24 @@
+// story: C7-01 (indicative quote) via P19-05 · 11 §3.2 POST /customer/quotes/indicative
+// The browser's calculator calls this route; it calls the CustomerApi on the server, so the browser
+// never touches data directly (rule 4). Body and response use the 11 §1 wire format.
+import { z } from 'zod';
+import { getCustomerApi } from '../../../../lib/api/customer-api';
+import { moneySchema } from '../../../../lib/api/schemas';
+import { problem, quoteToWire } from '../../../../lib/api/wire';
+
+const requestSchema = z.object({ send: moneySchema, to: z.literal('NGN') });
+
+export async function POST(request: Request) {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return problem(400, 'INVALID_JSON', 'Request body is not JSON');
+  }
+  const parsed = requestSchema.safeParse(body);
+  if (!parsed.success || parsed.data.send.minor <= 0n) {
+    return problem(422, 'INVALID_AMOUNT', 'Send amount must be a positive GBP amount');
+  }
+  const quote = await getCustomerApi().createIndicativeQuote(parsed.data);
+  return Response.json(quoteToWire(quote), { headers: { 'cache-control': 'no-store' } });
+}
