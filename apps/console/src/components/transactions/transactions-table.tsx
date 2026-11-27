@@ -1,6 +1,7 @@
-// story: T3-01 · screen: T02 (docs/mockups/screens/T02-transactions.png)
+// story: T3-01, T3-02 · screen: T02 (docs/mockups/screens/T02-transactions.png)
 // Reference, customer, recipient, amounts, pay-in method, staff status (07 §1.1 via staffStatus,
-// rule 12 / OQ-61) and when. Rows link to the transfer detail once T3-02 exists.
+// rule 12 / OQ-61) and when. The reference is a link that opens the transfer panel (T3-02); it
+// stretches over the row so the whole row is clickable, while keyboard users tab one link per row.
 import { formatWhen, hasMessage, t, type MessageKey } from '@nexus/i18n';
 import {
   InitialsAvatar,
@@ -12,7 +13,9 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  cn,
 } from '@nexus/ui';
+import NextLink from 'next/link';
 import type { TenantTransfer } from '../../lib/api/schemas';
 
 export const PAY_IN: Record<TenantTransfer['payInMethod'], MessageKey> = {
@@ -30,9 +33,14 @@ export function staffStatusText(label: string): string {
 export function TransactionsTable({
   transfers,
   now,
+  hrefFor,
+  selectedId = null,
 }: {
   transfers: readonly TenantTransfer[];
   now: Date;
+  /** URL that opens a transfer's panel, keeping the list's filter, search and page. */
+  hrefFor: (id: string) => string;
+  selectedId?: string | null;
 }) {
   return (
     <Table aria-label={t('console.nav.transactions')}>
@@ -50,8 +58,22 @@ export function TransactionsTable({
       </TableHeader>
       <TableBody>
         {transfers.map((tr) => (
-          <TableRow key={tr.id}>
-            <TableCell className="font-semibold">{tr.ref}</TableCell>
+          <TableRow
+            key={tr.id}
+            className={cn('hover:bg-muted/60 relative', tr.id === selectedId && 'bg-muted')}
+          >
+            <TableCell className="font-semibold">
+              <NextLink
+                href={hrefFor(tr.id)}
+                scroll={false}
+                data-transfer-link={tr.id}
+                aria-label={t('console.txd.open', { ref: tr.ref })}
+                aria-current={tr.id === selectedId ? 'true' : undefined}
+                className="focus-visible:ring-ring rounded-sm after:absolute after:inset-0 focus-visible:ring-2 focus-visible:outline-none"
+              >
+                {tr.ref}
+              </NextLink>
+            </TableCell>
             <TableCell className="min-w-44 whitespace-normal">
               <div className="flex items-center gap-2">
                 <InitialsAvatar
