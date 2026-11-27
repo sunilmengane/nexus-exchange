@@ -12,10 +12,10 @@
     "format": "echo \"TODO(W1 scaffold): prettier --check .\" && exit 1",
     "typecheck": "echo \"TODO(W1 scaffold): turbo run typecheck\" && exit 1",
     "test": "echo \"TODO(W1 scaffold): unit + integration\" && exit 1",
-    "test:db": "supabase test db",
+    "test:db": "echo \"TODO(W1 scaffold): supabase init, then supabase test db\" && exit 1",
     "test:isolation": "echo \"TODO(W1 scaffold): tenant isolation suite\" && exit 1",
     "test:e2e": "echo \"TODO(W1 scaffold): playwright test\" && exit 1",
-    "db:reset": "supabase db reset",
+    "db:reset": "echo \"TODO(W1 scaffold): supabase init, then supabase db reset\" && exit 1",
     "db:types": "echo \"TODO(W1 scaffold): generate Kysely types from local DB\" && exit 1",
     "api:generate": "echo \"TODO(W1 scaffold): generate OpenAPI + client into packages/api-contract\" && exit 1"
   }

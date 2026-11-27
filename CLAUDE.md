@@ -31,7 +31,7 @@ pnpm db:types                # regenerate Kysely types from the local DB
 ```
 (Create these scripts in the scaffold step if missing.)
 
-**Current status:** repository skeleton only. Every root script except `test:db` and `db:reset` is a stub that exits 1 until the W1 scaffold (`feat/P19-01a-scaffold`, see `34-w0-w1-kickoff-plan.md` §2 and prompt "Scaffold" in `33` §2). `supabase/config.toml` does not exist yet. Each app/package README says what it will hold.
+**Current status:** repository skeleton only (P19-01a skeleton step). Every root script, including `test:db` and `db:reset`, is a stub that exits 1. They become real in the W1 scaffold, story P19-01-T1 (`34-w0-w1-kickoff-plan.md` §2 row 2 and prompt "Scaffold" in `33` §2), which also runs `supabase init` to create `supabase/config.toml`. Each app/package README says what it will hold. Delete this paragraph when the scaffold lands.
 
 Single test (once scaffolded): `pnpm --filter <package> exec vitest run <file> -t "<name>"`. Root scripts fan out via `turbo run <task>`.
 

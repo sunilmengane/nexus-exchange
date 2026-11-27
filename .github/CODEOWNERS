@@ -1,18 +1,21 @@
-# G-GH-06. PLACEHOLDER: replace the team below with the named senior reviewer(s)
-# once the Client's GitHub org `nexus-exchange` exists.
-/apps/api/src/modules/ledger/**       @nexus-exchange/senior-reviewers
-/apps/api/src/modules/payments/**     @nexus-exchange/senior-reviewers
-/apps/api/src/modules/transfers/**    @nexus-exchange/senior-reviewers
-/apps/api/src/modules/fx/**           @nexus-exchange/senior-reviewers
-/apps/api/src/modules/payouts/**      @nexus-exchange/senior-reviewers
-/apps/api/src/modules/wallet/**       @nexus-exchange/senior-reviewers
-/apps/api/src/modules/pricing/**      @nexus-exchange/senior-reviewers
-/apps/api/src/modules/compliance/**   @nexus-exchange/senior-reviewers
-/apps/api/src/modules/identity/**     @nexus-exchange/senior-reviewers
-/packages/core/money/**               @nexus-exchange/senior-reviewers
-/supabase/migrations/**               @nexus-exchange/senior-reviewers
-/supabase/config.toml                 @nexus-exchange/senior-reviewers
-/.github/**                           @nexus-exchange/senior-reviewers
-**/vercel.json                        @nexus-exchange/senior-reviewers
-/CLAUDE.md                            @nexus-exchange/senior-reviewers
-/docs/specs/**                        @nexus-exchange/senior-reviewers
+# G-GH-06. Interim owner is the repo admin, because GitHub ignores owners it cannot
+# resolve. Switch to @nexus-exchange/senior-reviewers once that org/team exists (OQ-55).
+/apps/api/src/modules/ledger/**       @sunilmengane
+/apps/api/src/modules/payments/**     @sunilmengane
+/apps/api/src/modules/transfers/**    @sunilmengane
+/apps/api/src/modules/fx/**           @sunilmengane
+/apps/api/src/modules/payouts/**      @sunilmengane
+/apps/api/src/modules/wallet/**       @sunilmengane
+/apps/api/src/modules/pricing/**      @sunilmengane
+/apps/api/src/modules/compliance/**   @sunilmengane
+/apps/api/src/modules/identity/**     @sunilmengane
+/packages/core/money/**               @sunilmengane
+/packages/core/state-machines/**      @sunilmengane
+/packages/db/admin/**                 @sunilmengane
+/supabase/migrations/**               @sunilmengane
+/supabase/config.toml                 @sunilmengane
+/.github/**                           @sunilmengane
+**/vercel.json                        @sunilmengane
+/CLAUDE.md                            @sunilmengane
+/docs/specs/**                        @sunilmengane
+/.claude/settings.json                @sunilmengane
