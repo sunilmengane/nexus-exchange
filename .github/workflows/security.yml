@@ -1,0 +1,37 @@
+# P19-01-T2 · 32 SET-33 · 15 §5 step 4 · 24 G-GH-09. On GitHub Free (ADR-021) CodeQL and dependency
+# review are unavailable for private repos, and there is no push protection: gitleaks here is the
+# secret check, and `pnpm audit` plus Dependabot alerts cover dependencies.
+name: security
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1' # Mondays 06:00 UTC: catch new advisories with no code change
+permissions:
+  contents: read
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 } # gitleaks scans every commit in the PR, not just the tip
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v7
+        with: { node-version-file: .nvmrc }
+      - name: Production dependencies, high and critical only (15 §5)
+        run: pnpm audit --prod --audit-level=high
