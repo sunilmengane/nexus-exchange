@@ -137,7 +137,13 @@ export default async function OverviewPage({
 
       <div className="mt-3.5 grid items-start gap-3.5 min-[1100px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <VolumeChart points={dashboard.dailyVolume} />
-        <AttentionList items={attention} />
+        <AttentionList
+          items={attention}
+          hrefs={{
+            TRANSFERS_ON_HOLD: `/t/${tenantSlug}/transactions?filter=ON_HOLD`,
+            FAILED_PAYOUTS: `/t/${tenantSlug}/transactions?filter=NEEDS_ACTION`,
+          }}
+        />
       </div>
     </>
   );
