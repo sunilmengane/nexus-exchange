@@ -1,0 +1,21 @@
+# G-GH-04: PR title starts with a story id from docs/specs/28 (e.g. "C7-03: …", "P19-01-T1: …").
+name: pr-title
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+permissions: {}
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check title starts with a story id
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          id='[A-Z]+[0-9]*(-[A-Z]+)?-[0-9]{2}[a-z]?(-T[0-9]+)?'
+          if [[ "$TITLE" =~ ^${id}((\ \+\ |,\ )${id})*:\ .+ ]]; then
+            echo "OK: $TITLE"
+          else
+            echo "::error::PR title must start with a story id, e.g. 'C7-03: quote lock' or 'P19-01a: skeleton' (G-GH-04). Got: $TITLE"
+            exit 1
+          fi

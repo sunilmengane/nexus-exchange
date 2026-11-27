@@ -1,0 +1,35 @@
+# G-GH-02/10 on GitHub Free (ADR-021): main is not protected, so detect pushes that did not come
+# from a merged PR (or rewrote history) and open an issue.
+name: main-guard
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+jobs:
+  main-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const problems = [];
+            if (context.payload.forced) problems.push('history on `main` was rewritten (force push)');
+            for (const c of context.payload.commits ?? []) {
+              const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                ...context.repo, commit_sha: c.id,
+              });
+              if (!prs.some(p => p.merged_at && p.base.ref === 'main')) {
+                problems.push(`commit ${c.id.slice(0, 7)} has no merged PR into main`);
+              }
+            }
+            if (!problems.length) { core.info('Every commit came from a merged PR.'); return; }
+            const body = [
+              `Push to \`main\` by @${context.actor} broke G-GH-02/10 (ADR-021):`,
+              ...problems.map(p => `- ${p}`),
+              '', `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+            ].join('\n');
+            await github.rest.issues.create({ ...context.repo, title: 'main-guard: direct push to main', body });
+            core.setFailed(problems.join('; '));

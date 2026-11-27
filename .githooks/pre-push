@@ -1,0 +1,17 @@
+#!/bin/sh
+# ADR-021: local stand-in for branch and tag protection on GitHub Free.
+# Refuses any push to or deletion of main and any v* tag. Enable once per clone:
+#   git config core.hooksPath .githooks
+# Merge to main through a PR on GitHub; releases are tagged by release.yml (ADR-019, OQ-58).
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main)
+      echo "pre-push: refusing to push to main (G-GH-02, ADR-021). Open a PR instead." >&2
+      status=1 ;;
+    refs/tags/v*)
+      echo "pre-push: refusing to push release tag ${remote_ref#refs/tags/} (G-GH-07, ADR-021)." >&2
+      status=1 ;;
+  esac
+done
+exit $status

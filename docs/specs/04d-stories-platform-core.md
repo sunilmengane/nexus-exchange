@@ -59,7 +59,7 @@ These are engineering-facing stories. "System" = scheduler, worker, webhook inta
 - **P8-06** Person identity matching service (G-09): deterministic keys (doc number hash, normalised name+DOB hash, email/phone hash) → `person_identity`.
 
 ## P9 KYC/KYB
-- **P9-01** Applicant lifecycle with provider (Sumsub): create applicant, SDK access token for web/mobile, webhook results, fetch documents/images into our S3 (encrypted) for retention.
+- **P9-01** Applicant lifecycle with provider (Sumsub): create applicant, SDK access token for web/mobile, webhook results, fetch documents/images into the private Supabase Storage `documents` bucket (encrypted, ADR-016) for retention.
 - **P9-02** Dojah for NIN/BVN/CAC lookups where needed (e.g. NG-side customers, NG businesses).
 - **P9-03** Registry lookups (Companies House API, Kyckr) with caching 24 h.
 - **P9-04** Tier evaluation & limit service.
@@ -92,7 +92,7 @@ These are engineering-facing stories. "System" = scheduler, worker, webhook inta
 - **P15-01** Usage counters (daily rollups), plan evaluation, invoice generation, PDF rendering, VAT.
 
 ## P16 Audit
-- **P16-01** Audit interceptor on every write/sensitive read: actor, tenant, action, target, before/after (masked), IP, UA, request id; hash chain per day (`hash = sha256(prev_hash || canonical_json)`), daily anchor hash stored in S3 Object Lock bucket.
+- **P16-01** Audit interceptor on every write/sensitive read: actor, tenant, action, target, before/after (masked), IP, UA, request id; hash chain per day (`hash = sha256(prev_hash || canonical_json)`), daily anchor hash stored in an `audit.anchor` table and written to the Client-owned off-platform UK bucket (15 §8), with object lock / retention if the vendor supports it.
 
 ## P17 Security & data protection
 - **P17-01** Field-level encryption (application-level envelope encryption, ADR-016: data keys wrapped by a KMS key via Vercel OIDC, or libsodium master key fallback; per-tenant data keys) for: national ID numbers, document numbers, DOB, account numbers (store hash for search + last4).
