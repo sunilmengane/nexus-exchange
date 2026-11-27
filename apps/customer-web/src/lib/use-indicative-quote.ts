@@ -28,7 +28,10 @@ export async function fetchIndicativeQuote(send: Money, signal?: AbortSignal): P
 }
 
 /** `sendMinor` null or not positive: no request (the field is empty or invalid). */
-export function useIndicativeQuote(sendMinor: bigint | null, debounceMs = 300) {
+export function useIndicativeQuote(
+  sendMinor: bigint | null,
+  { debounceMs = 300, refreshMs }: { debounceMs?: number; refreshMs?: number } = {},
+) {
   const settled = useDebouncedValue(sendMinor, debounceMs);
   const enabled = settled !== null && settled > 0n;
   return useQuery({
@@ -36,7 +39,9 @@ export function useIndicativeQuote(sendMinor: bigint | null, debounceMs = 300) {
     queryFn: ({ signal }) =>
       fetchIndicativeQuote({ minor: settled ?? 0n, currency: 'GBP' }, signal),
     enabled,
-    staleTime: 30_000, // M01: indicative quotes refresh every 30 s
+    staleTime: 30_000,
+    // BR-QT-01: while the customer edits, the indicative quote refreshes (every 30 s on W02)
+    refetchInterval: enabled && refreshMs ? refreshMs : false,
     placeholderData: (previous) => previous,
   });
 }
