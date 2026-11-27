@@ -13,6 +13,9 @@ export default defineConfig({
         },
       },
       {
+        // The Next.js apps' tsconfig sets "jsx": "preserve" (Next compiles JSX itself). Tests need it
+        // compiled, so the dom project sets the automatic React runtime explicitly.
+        oxc: { jsx: { runtime: 'automatic', importSource: 'react' } },
         test: {
           name: 'dom',
           include: ['{apps,packages}/*/src/**/*.test.tsx'],
