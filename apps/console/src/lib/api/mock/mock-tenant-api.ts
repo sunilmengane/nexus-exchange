@@ -1,0 +1,204 @@
+// story: T1-01, T1-02, T2-01, T3-01 · Mock TenantApi on SAMPLE data. It plays the server: raw states
+// leave only as staff views (rule 12, OQ-61), emails leave masked (rule 11), money as strings (11 §1),
+// and everything is parsed back through the wire schemas so screens cross the real boundary.
+import {
+  percentChange,
+  pointsChange,
+  staffCustomerView,
+  staffTransferView,
+  toDecimalString,
+  type Money,
+} from '@nexus/core';
+import type { CustomerFilter, TenantApi } from '../tenant-api-contract';
+import {
+  attentionItemSchema,
+  dashboardSchema,
+  pageSchema,
+  staffProfileSchema,
+  tenantCustomerSchema,
+  tenantSchema,
+  tenantTransferSchema,
+  type AttentionItem,
+  type Page,
+  type Period,
+} from '../schemas';
+import * as fx from './fixtures';
+
+const MAX_LIMIT = 200; // 11 §1
+
+const wire = (m: Money) => ({ amountMinor: m.minor.toString(), currency: m.currency });
+const gbp = (minor: string): Money => ({ minor: BigInt(minor), currency: 'GBP' });
+
+/** Rule 11: "tunde.a@mail.co.uk" -> "t•••@mail.co.uk". */
+export function maskEmail(email: string): string {
+  const [local = '', domain = ''] = email.split('@');
+  return `${local.slice(0, 1)}•••@${domain}`;
+}
+
+function refFor(createdAt: Date, suffix: string): string {
+  const y = String(createdAt.getUTCFullYear()).slice(2);
+  const m = String(createdAt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(createdAt.getUTCDate()).padStart(2, '0');
+  return `NX-${y}${m}${d}-${suffix}`;
+}
+
+/** Deterministic daily volumes for the chart (sample): £30k–£60k a day. */
+function sampleDailyVolume(end: Date, days: number) {
+  let seed = 7;
+  return Array.from({ length: days }, (_, i) => {
+    seed = (seed * 48271) % 2147483647;
+    const minor = 3_000_000n + BigInt(seed % 3_000_000);
+    const date = new Date(end.getTime() - (days - 1 - i) * 86_400_000);
+    return { date: date.toISOString().slice(0, 10), volume: wire({ minor, currency: 'GBP' }) };
+  });
+}
+
+function paginate<T extends { id: string }>(
+  items: readonly T[],
+  limit: number,
+  cursor: string | null,
+) {
+  const size = Math.min(Math.max(1, limit), MAX_LIMIT);
+  const start = cursor ? items.findIndex((i) => i.id === cursor) + 1 : 0;
+  if (cursor && start === 0) throw new Error('invalid cursor');
+  const slice = items.slice(start, start + size);
+  const last = slice.at(-1);
+  return { slice, nextCursor: last && start + size < items.length ? last.id : null };
+}
+
+export function createMockTenantApi(options: { now?: () => Date } = {}): TenantApi {
+  const now = options.now ?? (() => new Date());
+  const customerOf = (id: string) => {
+    const customer = fx.customers.find((c) => c.id === id);
+    if (!customer) throw new Error(`fixture customer ${id} missing`);
+    return customer;
+  };
+
+  function serialiseTransfer(f: fx.TransferFixture) {
+    const createdAt = new Date(now().getTime() - f.minutesAgo * 60_000);
+    const customer = customerOf(f.customerId);
+    return {
+      id: f.id,
+      ref: refFor(createdAt, f.refSuffix),
+      customer: { id: customer.id, name: customer.name, country: 'GB' },
+      recipient: { name: f.recipient.name, country: 'NG', bankName: f.recipient.bankName },
+      send: wire(gbp(f.sendMinor)),
+      receive: wire({ minor: BigInt(f.receiveMinor), currency: 'NGN' }),
+      payInMethod: f.payInMethod,
+      staffStatus: staffTransferView(f.status),
+      createdAt: createdAt.toISOString(),
+    };
+  }
+
+  function serialiseCustomer(c: fx.CustomerFixture) {
+    return {
+      id: c.id,
+      ref: c.ref,
+      name: c.name,
+      emailMasked: maskEmail(c.email),
+      type: c.type,
+      tier: c.tier,
+      staffStatus: staffCustomerView(c.status),
+      riskBand: c.riskBand,
+      sentLifetime: wire(gbp(c.sentLifetimeMinor)),
+      joinedAt: new Date(now().getTime() - c.joinedDaysAgo * 86_400_000).toISOString(),
+    };
+  }
+
+  return {
+    async getTenant() {
+      return tenantSchema.parse(fx.tenant);
+    },
+
+    async getStaffProfile() {
+      return staffProfileSchema.parse(fx.staff);
+    },
+
+    async getDashboard(period: Period) {
+      const d = fx.dashboard[period];
+      return dashboardSchema.parse({
+        period,
+        volume: wire(gbp(d.volume[0])),
+        volumeChange: percentChange(BigInt(d.volume[0]), BigInt(d.volume[1])),
+        transfers: d.transfers[0],
+        transfersChange: percentChange(BigInt(d.transfers[0]), BigInt(d.transfers[1])),
+        revenue: wire(gbp(d.revenue[0])),
+        revenueChange: percentChange(BigInt(d.revenue[0]), BigInt(d.revenue[1])),
+        newCustomers: d.newCustomers[0],
+        newCustomersChange: percentChange(BigInt(d.newCustomers[0]), BigInt(d.newCustomers[1])),
+        successRateBps: d.successBps[0],
+        successRateChange: pointsChange(d.successBps[0], d.successBps[1]),
+        dailyVolume: sampleDailyVolume(now(), 30),
+      });
+    },
+
+    async getAttention() {
+      // Derived from the same sample data the lists show, so the numbers always agree.
+      const views = fx.transfers.map((f) => ({ f, v: staffTransferView(f.status) }));
+      const held = views.filter(({ v }) => v.group === 'ON_HOLD');
+      const items: AttentionItem[] = [];
+      if (held.length > 0) {
+        items.push({
+          kind: 'TRANSFERS_ON_HOLD',
+          count: held.length,
+          minutes: Math.max(...held.map(({ f }) => f.minutesAgo)),
+        });
+      }
+      const kyc = fx.customers.filter(
+        (c) => staffCustomerView(c.status).group === 'NEEDS_REVIEW',
+      ).length;
+      if (kyc > 0) items.push({ kind: 'KYC_TO_REVIEW', count: kyc });
+      const failed = fx.transfers.filter((f) => f.status === 'PAYOUT_FAILED').length;
+      if (failed > 0) items.push({ kind: 'FAILED_PAYOUTS', count: failed });
+      items.push({ kind: 'TICKETS_NEAR_DEADLINE', ...fx.supportAttention.ticketsNearDeadline });
+      items.push({ kind: 'COMPLAINTS_DUE', ...fx.supportAttention.complaintsDue });
+      return items.map((i) => attentionItemSchema.parse(i));
+    },
+
+    async listTransfers({ limit = 50, cursor = null, filter = 'ALL', q = '' } = {}): Promise<
+      Page<ReturnType<typeof tenantTransferSchema.parse>>
+    > {
+      const query = q.trim().toLowerCase();
+      const rows = [...fx.transfers]
+        .sort((a, b) => a.minutesAgo - b.minutesAgo)
+        .map(serialiseTransfer)
+        .filter((r) => filter === 'ALL' || r.staffStatus.group === filter)
+        .filter(
+          (r) =>
+            query === '' ||
+            r.ref.toLowerCase().includes(query) ||
+            r.customer.name.toLowerCase().includes(query) ||
+            r.recipient.name.toLowerCase().includes(query) ||
+            toDecimalString(gbp(r.send.amountMinor)).startsWith(
+              query.replace(/^£/, '').replaceAll(',', ''),
+            ),
+        );
+      const { slice, nextCursor } = paginate(rows, limit, cursor);
+      return pageSchema(tenantTransferSchema).parse({ data: slice, nextCursor });
+    },
+
+    async listCustomers({ limit = 50, cursor = null, filter = 'ALL', q = '' } = {}) {
+      const query = q.trim().toLowerCase();
+      const rows = [...fx.customers]
+        .sort((a, b) => a.joinedDaysAgo - b.joinedDaysAgo || a.name.localeCompare(b.name))
+        .filter((c) => {
+          const f: CustomerFilter = filter;
+          if (f === 'ALL') return true;
+          if (f === 'INDIVIDUAL' || f === 'BUSINESS') return c.type === f;
+          return staffCustomerView(c.status).group === f;
+        })
+        // Search by name, reference or exact email (11 §1 `q`). Matching an email never returns it
+        // unmasked: results carry emailMasked only (rule 11).
+        .filter(
+          (c) =>
+            query === '' ||
+            c.name.toLowerCase().includes(query) ||
+            c.ref.toLowerCase().includes(query) ||
+            c.email.toLowerCase() === query,
+        )
+        .map(serialiseCustomer);
+      const { slice, nextCursor } = paginate(rows, limit, cursor);
+      return pageSchema(tenantCustomerSchema).parse({ data: slice, nextCursor });
+    },
+  };
+}

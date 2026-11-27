@@ -10,11 +10,14 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@nexus/core": "workspace:*",
     "@nexus/i18n": "workspace:*",
     "@nexus/ui": "workspace:*",
+    "lucide-react": "1.82.0",
     "next": "15.5.29",
     "react": "19.1.10",
-    "react-dom": "19.1.10"
+    "react-dom": "19.1.10",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.5",

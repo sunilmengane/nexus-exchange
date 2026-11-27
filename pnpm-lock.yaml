@@ -52,12 +52,18 @@ importers:
 
   apps/console:
     dependencies:
+      '@nexus/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@nexus/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
       '@nexus/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      lucide-react:
+        specifier: 1.82.0
+        version: 1.82.0(@types/react@19.3.3)(react@19.1.10)
       next:
         specifier: 15.5.29
         version: 15.5.29(@types/node@22.20.7)(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
@@ -67,6 +73,9 @@ importers:
       react-dom:
         specifier: 19.1.10
         version: 19.1.10(react@19.1.10)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@tailwindcss/postcss':
         specifier: 4.3.5
