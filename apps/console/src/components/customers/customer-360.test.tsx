@@ -55,7 +55,9 @@ describe('CustomerOverview (T04)', () => {
     expect(screen.getByText('United Kingdom, Nigeria')).toBeTruthy();
     const card = screen.getByRole('heading', { name: 'Personal details' }).closest('section');
     // Field by field, so adjacent values cannot run together into a false match.
-    for (const value of card?.querySelectorAll('dd') ?? []) {
+    const values = [...(card?.querySelectorAll('dd') ?? [])];
+    expect(values).toHaveLength(6);
+    for (const value of values) {
       expect(value.textContent).not.toMatch(/\d{5,}/); // no full phone number
     }
   });
