@@ -108,6 +108,54 @@ export const customerTransferSchema = z.object({
 export const pageSchema = <T extends z.ZodType>(item: T) =>
   z.object({ data: z.array(item), nextCursor: z.string().nullable() });
 
+/** BR-TR-02 purpose codes. Each corridor enables a subset (09 §6 corridor.purpose_list). */
+export const PURPOSE_CODES = [
+  'FAMILY_SUPPORT',
+  'EDUCATION',
+  'MEDICAL',
+  'PROPERTY',
+  'BUSINESS_INVOICE',
+  'SAVINGS',
+  'GIFT',
+  'OTHER',
+] as const;
+export const purposeSchema = z.enum(PURPOSE_CODES);
+
+export const PAY_IN_METHODS = ['OPEN_BANKING', 'CARD', 'WALLET'] as const;
+export const payInMethodSchema = z.enum(PAY_IN_METHODS);
+
+/** GET /v1/public/corridors (11 §3.1): enabled corridors for the tenant. */
+export const corridorSchema = z.object({
+  code: z.string(),
+  country: z.string().length(2),
+  sendCurrency: z.string().refine(isCurrencyCode),
+  receiveCurrency: z.string().refine(isCurrencyCode),
+  purposes: z.array(purposeSchema).min(1),
+  payInMethods: z.array(payInMethodSchema).min(1),
+});
+
+/** GET /v1/public/tenant-config (11 §3.1): the agent disclosure is G-01 (14 §5). */
+export const tenantConfigSchema = z.object({
+  brandName: z.string().min(1),
+  principalDisclosure: z.string().min(1),
+});
+
+/** POST /v1/customer/transfers body (11 §3.2), subset used by W02. */
+export const createTransferRequestSchema = z.object({
+  indicativeQuoteId: z.uuid(),
+  recipientId: z.uuid(),
+  purpose: purposeSchema,
+  purposeDetail: z.string().max(140).optional(),
+  reference: z.string().max(18).optional(),
+  payInMethod: payInMethodSchema,
+});
+
+/** The created transfer: quote LOCKED, lockExpiresAt set (C7-07, rule 8). */
+export const createdTransferSchema = customerTransferSchema.extend({
+  quote: quoteSchema,
+  lockExpiresAt: isoInstant,
+});
+
 export type Profile = z.infer<typeof profileSchema>;
 export type Limits = z.infer<typeof limitsSchema>;
 export type Wallet = z.infer<typeof walletSchema>;
@@ -115,6 +163,12 @@ export type Recipient = z.infer<typeof recipientSchema>;
 export type Quote = z.infer<typeof quoteSchema>;
 export type CustomerTransfer = z.infer<typeof customerTransferSchema>;
 export type TransferAction = CustomerTransfer['actions'][number];
+export type Purpose = z.infer<typeof purposeSchema>;
+export type PayInMethod = z.infer<typeof payInMethodSchema>;
+export type Corridor = z.infer<typeof corridorSchema>;
+export type TenantConfig = z.infer<typeof tenantConfigSchema>;
+export type CreateTransferRequest = z.infer<typeof createTransferRequestSchema>;
+export type CreatedTransfer = z.infer<typeof createdTransferSchema>;
 export interface Page<T> {
   data: T[];
   nextCursor: string | null;

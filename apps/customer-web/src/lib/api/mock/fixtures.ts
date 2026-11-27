@@ -158,3 +158,34 @@ export const CUSTOMER_ACTIONS: Partial<Record<TransferStatus, readonly string[]>
   REQUOTE_REQUIRED: ['ACCEPT_REQUOTE', 'CANCEL'],
   AWAITING_TOP_UP: ['TOP_UP', 'REFUND'],
 };
+
+/** GET /v1/public/corridors: the one launch corridor (UK -> Nigeria, bank payout). */
+export const corridors = [
+  {
+    code: 'GB-NG-BANK',
+    country: 'NG',
+    sendCurrency: 'GBP',
+    receiveCurrency: 'NGN',
+    purposes: [
+      'FAMILY_SUPPORT',
+      'EDUCATION',
+      'MEDICAL',
+      'PROPERTY',
+      'BUSINESS_INVOICE',
+      'SAVINGS',
+      'GIFT',
+      'OTHER',
+    ],
+    payInMethods: ['OPEN_BANKING', 'CARD', 'WALLET'],
+  },
+] as const;
+
+/**
+ * GET /v1/public/tenant-config. The licensed principal and its FCA reference are not decided
+ * (00 CF-01, G-01): they are [PLACEHOLDER] config, never invented in code.
+ */
+export const tenantConfig = {
+  brandName: 'Nexus Exchange',
+  principalDisclosure:
+    'Nexus Exchange acts as an agent of [PLACEHOLDER licensed principal], authorised and regulated by the Financial Conduct Authority (FRN [PLACEHOLDER]).',
+} as const;
