@@ -259,5 +259,12 @@
   "console.attention.businessDaysLeft": "{days} business days left",
   "common.duration.minutes": "{m} min",
   "common.duration.hours": "{h} h",
-  "common.duration.hoursMinutes": "{h} h {m} min"
+  "common.duration.hoursMinutes": "{h} h {m} min",
+  "console.chart.title": "Daily volume",
+  "console.chart.subtitle": "Volume sent each day, last 30 days, in pounds",
+  "console.chart.summary": "Daily volume chart, {days} days from {first} to {last}",
+  "console.chart.keyboardHint": "Use the left and right arrow keys to read each day; Home and End jump to the first and last day.",
+  "console.chart.showTable": "Show as table",
+  "console.chart.date": "Date",
+  "console.chart.volume": "Volume sent"
 }

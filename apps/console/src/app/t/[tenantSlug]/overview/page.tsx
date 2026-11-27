@@ -7,6 +7,7 @@ import { cn, PageHeader, StatCard } from '@nexus/ui';
 import type { Metadata } from 'next';
 import NextLink from 'next/link';
 import { AttentionList } from '../../../../components/overview/attention-list';
+import { VolumeChart } from '../../../../components/overview/volume-chart';
 import { PERIODS, type Period } from '../../../../lib/api/schemas';
 import { getTenantApi } from '../../../../lib/api/tenant-api';
 
@@ -134,7 +135,8 @@ export default async function OverviewPage({
         />
       </section>
 
-      <div className="mt-3.5 max-w-xl">
+      <div className="mt-3.5 grid items-start gap-3.5 min-[1100px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <VolumeChart points={dashboard.dailyVolume} />
         <AttentionList items={attention} />
       </div>
     </>
