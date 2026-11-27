@@ -15,12 +15,12 @@ import {
 } from '@nexus/ui';
 import type { TenantCustomer } from '../../lib/api/schemas';
 
-const TYPE: Record<TenantCustomer['type'], MessageKey> = {
+export const TYPE: Record<TenantCustomer['type'], MessageKey> = {
   INDIVIDUAL: 'console.cust.type.INDIVIDUAL',
   BUSINESS: 'console.cust.type.BUSINESS',
 };
 
-const RISK: Record<NonNullable<TenantCustomer['riskBand']>, MessageKey> = {
+export const RISK: Record<NonNullable<TenantCustomer['riskBand']>, MessageKey> = {
   LOW: 'console.cust.risk.LOW',
   MEDIUM: 'console.cust.risk.MEDIUM',
   HIGH: 'console.cust.risk.HIGH',
