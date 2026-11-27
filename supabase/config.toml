@@ -6,7 +6,9 @@ project_id = "nexus-exchange"
 # Ports use the 564xx range (not the CLI default 543xx) so Nexus runs beside other local Supabase projects.
 
 [api]
-enabled = true
+# Data API (PostgREST) OFF (P22-01, 08 §2, CLAUDE.md rule 4): browsers and mobile never query tables;
+# everything goes through apps/api. Staging/production: disable it in the project settings too (runbook).
+enabled = false
 # Port to use for the API URL.
 port = 56421
 # Schemas to expose in your API. Tables, views and stored procedures in this schema will get API
@@ -21,7 +23,7 @@ max_rows = 1000
 # `postgres` are reachable through the Data API roles (`anon`, `authenticated`, `service_role`)
 # without explicit GRANTs, matching the cloud default. Set to `false` to require explicit GRANTs
 # instead. Left unset, a fresh project falls back to `true`.
-# auto_expose_new_tables = true
+auto_expose_new_tables = false
 
 [api.tls]
 # Enable HTTPS endpoints locally using a self-signed certificate.
