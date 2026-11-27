@@ -1,2 +1,8 @@
+# LF everywhere: Prettier (`pnpm format`) expects LF, and Windows checkouts would otherwise get CRLF.
+* text=auto eol=lf
+# Binary assets are never converted.
+*.png binary
+*.jpg binary
+*.pdf binary
 # Hooks must keep LF endings or sh fails on Windows checkouts (ADR-021).
 .githooks/* text eol=lf
