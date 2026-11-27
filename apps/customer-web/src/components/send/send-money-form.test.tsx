@@ -126,10 +126,9 @@ describe('SendMoneyForm (W02)', () => {
     expect(screen.getByRole('button', { name: 'Continue to your bank · £302.40' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Cancel transfer' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Confirm and pay/ })).toBeNull();
-    // the form is locked while the quote is locked
-    expect((screen.getByRole('radio', { name: /Kunle Bello/ }) as HTMLInputElement).disabled).toBe(
-      true,
-    );
+    // The form is locked while the quote is locked. The fields are disabled by their <fieldset>, which
+    // the `disabled` property does not reflect, so check the :disabled state instead.
+    expect(screen.getByRole('radio', { name: /Kunle Bello/ }).matches(':disabled')).toBe(true);
   });
 
   it('cancel uses the CANCEL action and then offers to start again', async () => {
