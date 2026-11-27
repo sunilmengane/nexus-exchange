@@ -20,7 +20,7 @@
     "test:e2e": "echo \"not scaffolded yet (W1 row 18 hello slice): playwright test\" && exit 1",
     "db:reset": "supabase db reset",
     "db:types": "echo \"not scaffolded yet (P22-01): generate Kysely types from the local DB\" && exit 1",
-    "api:generate": "echo \"not scaffolded yet (P19-02): generate OpenAPI + client into packages/api-contract\" && exit 1"
+    "api:generate": "pnpm --filter @nexus/api api:generate"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

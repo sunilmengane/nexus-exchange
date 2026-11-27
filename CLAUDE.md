@@ -29,9 +29,9 @@ pnpm lint && pnpm typecheck  # must pass before any commit
 pnpm api:generate            # regenerate OpenAPI + client after route changes (CI fails on drift)
 pnpm db:types                # regenerate Kysely types from the local DB
 ```
-Scripts that print "not scaffolded yet (<story>)" and exit 1 arrive with that story (`test:isolation`, `test:e2e`, `db:types`, `api:generate`).
+Scripts that print "not scaffolded yet (<story>)" and exit 1 arrive with that story (`test:isolation`, `test:e2e`, `db:types`).
 
-Single test: `pnpm test <file> -t "<name>"` (one Vitest run at the root covers `{apps,packages}/*/src/**/*.test.ts`). `typecheck`, `build` and `dev` fan out via turbo; `lint` is ESLint + dependency-cruiser at the root. `pnpm i` sets `core.hooksPath` to `.githooks` (ADR-021). Placeholder pages: customer-web on :3000, console on :3001.
+Single test: `pnpm test <file> -t "<name>"` (one Vitest run at the root covers `{apps,packages}/*/src/**/*.test.ts`). `typecheck`, `build` and `dev` fan out via turbo; `lint` is ESLint + dependency-cruiser at the root. `pnpm i` sets `core.hooksPath` to `.githooks` (ADR-021). Ports: customer-web :3000, console :3001, api :3002.
 
 ## Where code goes (08 §3–4)
 - `apps/api/src/http` holds routes, `src/worker` holds job handlers (`/internal/jobs/*`), and `src/modules/<context>` holds the bounded contexts (identity, tenancy, platform-settings, customers, kyc, documents, recipients, pricing, payments, transfers, fx, payouts, wallet, ledger, compliance, …). Each module owns one Postgres schema of the same name. See the module map in `08-architecture.md` §4 for the allowed dependencies.

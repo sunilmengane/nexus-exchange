@@ -1,6 +1,6 @@
 # 11 — API Specification (contract guide)
 
-The OpenAPI 3.1 document `packages/api-contract/openapi.yaml` is the source of truth. This file defines conventions and the endpoint catalogue Claude Code must implement in it. Generate server validation (zod) and the typed client from it; never hand-write request types twice.
+The OpenAPI 3.1 document `packages/api-contract/openapi.json` is **generated** from the zod-openapi route definitions in `apps/api` (`pnpm api:generate`; CI job `api-contract` fails on drift, P19-02). The zod schemas on the routes are the single definition of request and response types; the typed client is generated from the document. This file defines the conventions and the endpoint catalogue the routes must implement; never hand-write request types twice.
 
 ## 1. Conventions
 - Base paths: `/v1/public/*` (no auth, tenant from Host), `/v1/me/*` and `/v1/customer/*` (customer token), `/v1/tenant/*` (tenant staff; tenant from token), `/v1/platform/*` (platform staff), `/v1/webhooks/{provider}` (provider signatures), `/v1/internal/*` (cluster-internal only, health/metrics).
