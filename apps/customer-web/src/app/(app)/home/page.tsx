@@ -20,8 +20,9 @@ import {
   TableHeader,
   TableRow,
 } from '@nexus/ui';
-import { TriangleAlert } from 'lucide-react';
+import { Send, TriangleAlert } from 'lucide-react';
 import type { Metadata } from 'next';
+import NextLink from 'next/link';
 import { QuoteCalculator } from '../../../components/quote-calculator';
 import { getCustomerApi } from '../../../lib/api/customer-api';
 import type { CustomerTransfer } from '../../../lib/api/schemas';
@@ -95,6 +96,16 @@ export default async function HomePage() {
               </span>
             ))}
           </p>
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            <NextLink
+              href="/send"
+              className="inline-flex h-[38px] items-center gap-2 rounded-[10px] bg-white/20 px-3.5 text-sm font-semibold hover:bg-white/30 [&_svg]:size-4"
+            >
+              <Send aria-hidden="true" />
+              {t('home.actions.send')}
+            </NextLink>
+          </div>
 
           <div className="mt-5 rounded-lg bg-white/15 p-3">
             <div className="flex justify-between text-[13px]">

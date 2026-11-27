@@ -15,6 +15,7 @@ import {
   RateDisplay,
   Skeleton,
 } from '@nexus/ui';
+import NextLink from 'next/link';
 import { useId, useState } from 'react';
 import { useIndicativeQuote } from '../lib/use-indicative-quote';
 
@@ -100,6 +101,13 @@ export function QuoteCalculator({
           {' · '}
           {data.deliveryEstimate.text}
         </p>
+      ) : null}
+      {hasAmount && !overLimit ? (
+        <Button asChild size="lg" className="mt-3 w-full">
+          <NextLink href={`/send?amount=${encodeURIComponent(text.trim())}`}>
+            {t('home.calculator.send')}
+          </NextLink>
+        </Button>
       ) : null}
     </Card>
   );
