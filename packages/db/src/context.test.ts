@@ -76,9 +76,14 @@ describe('withTenant', () => {
         },
       },
     ) as never;
-    const call = () =>
-      withTenant(db, { tenantId: 'nope', actorType: 'SYSTEM', actorId: null }, async () => 1);
-    expect(call).not.toThrow();
-    await expect(call()).rejects.toBeInstanceOf(InvalidDbContextError);
+    let result: Promise<number> | undefined;
+    expect(() => {
+      result = withTenant(
+        db,
+        { tenantId: 'nope', actorType: 'SYSTEM', actorId: null },
+        async () => 1,
+      );
+    }).not.toThrow();
+    await expect(result).rejects.toBeInstanceOf(InvalidDbContextError);
   });
 });
