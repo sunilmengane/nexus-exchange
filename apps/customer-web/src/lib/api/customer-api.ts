@@ -6,10 +6,12 @@ import { createMockCustomerApi } from './mock/mock-customer-api';
 export { ApiError } from './customer-api-contract';
 export type { ApiErrorCode, CustomerApi, TransferFilter } from './customer-api-contract';
 
-// One instance per server process, so a transfer created on one request is visible on the next.
-let instance: CustomerApi | undefined;
+// One mock per server process. Next.js bundles each route handler and page separately, so a
+// module-level variable would give each bundle its own mock (a quote issued by one route would be
+// unknown to the next). globalThis is shared by every bundle in the process.
+const holder = globalThis as typeof globalThis & { __nexusMockCustomerApi?: CustomerApi };
 
 export function getCustomerApi(): CustomerApi {
-  instance ??= createMockCustomerApi();
-  return instance;
+  holder.__nexusMockCustomerApi ??= createMockCustomerApi();
+  return holder.__nexusMockCustomerApi;
 }

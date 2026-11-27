@@ -10,6 +10,7 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@hookform/resolvers": "7.0.9",
     "@nexus/core": "workspace:*",
     "@nexus/i18n": "workspace:*",
     "@nexus/ui": "workspace:*",
@@ -18,6 +19,7 @@
     "next": "15.5.29",
     "react": "19.1.10",
     "react-dom": "19.1.10",
+    "react-hook-form": "7.92.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
