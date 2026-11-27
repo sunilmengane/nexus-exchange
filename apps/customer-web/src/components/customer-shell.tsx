@@ -1,0 +1,76 @@
+'use client';
+// story: P19-05 · screen: W01–W08 shell (docs/mockups/web-portal.html). Only pages that exist are
+// in the menu; each screen PR adds its own entry.
+import { t } from '@nexus/i18n';
+import { AccountChip, AppShell, TopbarSpacer, type LinkProps, type NavSection } from '@nexus/ui';
+import { ArrowLeftRight, House } from 'lucide-react';
+import NextLink from 'next/link';
+import { usePathname } from 'next/navigation';
+import type { ReactNode } from 'react';
+
+function Link({ href, className, onClick, children, 'aria-current': ariaCurrent }: LinkProps) {
+  return (
+    // Next's LinkProps types optional props without `| undefined`, so pass each one only when set.
+    <NextLink
+      href={href}
+      aria-current={ariaCurrent}
+      {...(className ? { className } : {})}
+      {...(onClick ? { onClick } : {})}
+    >
+      {children}
+    </NextLink>
+  );
+}
+
+const sections: NavSection[] = [
+  {
+    id: 'personal',
+    title: t('customer.nav.personal'),
+    items: [{ id: 'home', label: t('customer.nav.home'), href: '/home', icon: <House /> }],
+  },
+];
+
+export function CustomerShell({
+  person,
+  children,
+}: {
+  person: { name: string; initials: string; role: string };
+  children: ReactNode;
+}) {
+  const pathname = usePathname();
+  const active = sections.flatMap((s) => s.items).find((i) => pathname.startsWith(i.href));
+
+  return (
+    <AppShell
+      brand={{
+        name: t('common.brand'),
+        badge: t('customer.shell.badge'),
+        badgeTone: 'personal',
+        logo: <ArrowLeftRight className="size-5" strokeWidth={2.5} />,
+      }}
+      sections={sections}
+      activeItemId={active?.id}
+      linkComponent={Link}
+      labels={{
+        skipToContent: t('shell.skipToContent'),
+        mainNavigation: t('shell.mainNavigation'),
+        openMenu: t('shell.openMenu'),
+        closeMenu: t('shell.closeMenu'),
+      }}
+      footer={
+        <>
+          <p>{t('customer.shell.footer')}</p>
+          <p>{t('common.sampleData')}</p>
+        </>
+      }
+      topbar={
+        <>
+          <TopbarSpacer />
+          <AccountChip name={person.name} initials={person.initials} role={person.role} />
+        </>
+      }
+    >
+      {children}
+    </AppShell>
+  );
+}
