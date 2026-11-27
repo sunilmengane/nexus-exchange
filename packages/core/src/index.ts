@@ -1,4 +1,5 @@
 // Pure TypeScript domain: money, pricing math, state machines, rules, errors. No I/O, no framework (08 §3).
 export * from './money';
 export * from './recipient/status';
+export * from './staff/views';
 export * from './transfer/status';
