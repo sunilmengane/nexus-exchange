@@ -170,3 +170,93 @@ describe('transfer detail (T3-02)', () => {
     }
   });
 });
+
+describe('customer 360 (T2-02)', () => {
+  it('returns null for an unknown id, as for another tenant (404)', async () => {
+    expect(await api.getCustomer('c1000000-0000-4000-8000-999999999999')).toBeNull();
+  });
+
+  it('rule 11: personal details arrive masked, never in full', async () => {
+    const d = await api.getCustomer(C.tunde);
+    expect(d?.personal).toEqual({
+      phoneMasked: '+44 •••• ••4471',
+      dateOfBirthMasked: '••/••/1991',
+      addressMasked: '•• Kings Road, London',
+      nationalities: ['GB', 'NG'],
+      occupation: 'Civil engineer',
+    });
+    expect(JSON.stringify(d)).not.toContain('tunde.a@');
+    expect(d?.emailMasked).toBe('t•••@mail.co.uk');
+  });
+
+  it('stats: delivered count, half-even average, last active and open tickets', async () => {
+    const d = await api.getCustomer(C.tunde);
+    expect(d?.stats).toEqual({
+      transferCount: 52,
+      averageTransfer: { minor: 27_462n, currency: 'GBP' }, // £14,280 / 52 = £274.615…
+      lastActiveAt: '2026-11-26T14:02:00.000Z',
+      openTickets: 1,
+    });
+  });
+
+  it('limits: rolling windows against the tier limits from 06 §6.1, counting transfers in flight', async () => {
+    const d = await api.getCustomer(C.tunde);
+    expect(d?.limits.windows).toEqual([
+      {
+        window: 'ROLLING_30_DAYS',
+        used: { minor: 45_000n, currency: 'GBP' }, // £300 + £150, both still in flight
+        limit: { minor: 1_500_000n, currency: 'GBP' },
+      },
+      {
+        window: 'ROLLING_365_DAYS',
+        used: { minor: 1_473_000n, currency: 'GBP' },
+        limit: { minor: 10_000_000n, currency: 'GBP' },
+      },
+    ]);
+  });
+
+  it('every customer stays inside their tier limits (the sample data is possible)', async () => {
+    for (const id of Object.values(C)) {
+      const d = await api.getCustomer(id);
+      for (const w of d?.limits.windows ?? []) {
+        if (w.limit) expect(w.used.minor).toBeLessThanOrEqual(w.limit.minor);
+      }
+    }
+  });
+
+  it('recipients come from the same transfers the lists show, with a failed payout flagged', async () => {
+    const d = await api.getCustomer(C.tunde);
+    expect(d?.recipients).toEqual([
+      expect.objectContaining({
+        name: 'Ngozi Adeyemi',
+        accountMasked: '••3456',
+        transferCount: 1,
+        lastPayoutFailedAt: null,
+      }),
+      expect.objectContaining({
+        name: 'Chinedu Okafor',
+        accountMasked: '••7781',
+        transferCount: 1,
+        lastPayoutFailedAt: '2026-11-26T09:15:00.000Z',
+      }),
+    ]);
+    const tx = await api.listTransfers({ customerId: C.tunde });
+    expect(tx.data.map((t) => t.recipient.name).sort()).toEqual([
+      'Chinedu Okafor',
+      'Ngozi Adeyemi',
+    ]);
+  });
+
+  it('a business has no personal block (T2-06) and a business limit with no 365-day cap', async () => {
+    const d = await api.getCustomer(C.okon);
+    expect(d?.personal).toBeNull();
+    expect(d?.limits.windows[1]?.limit).toBeNull();
+  });
+
+  it('a customer still in KYC has no tier, so no limits yet', async () => {
+    const d = await api.getCustomer(C.daniel);
+    expect(d?.limits.windows).toEqual([]);
+    expect(d?.stats.averageTransfer).toBeNull();
+    expect(d?.personal?.dateOfBirthMasked).toBeNull();
+  });
+});

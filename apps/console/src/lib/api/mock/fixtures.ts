@@ -1,4 +1,4 @@
-// story: T1-01, T2-01, T3-01, T3-02 · SAMPLE DATA ONLY (CLAUDE.md: never real personal data). People, banks
+// story: T1-01, T2-01, T2-02, T3-01, T3-02 · SAMPLE DATA ONLY (CLAUDE.md: never real personal data). People, banks
 // and amounts follow docs/mockups (T01–T03) so screens can be compared side by side. Raw states and
 // full emails stay on this "server" side; the mock maps and masks them before anything leaves.
 import type { CustomerStatus, TransferStatus } from '@nexus/core';
@@ -57,7 +57,7 @@ export const customers: readonly CustomerFixture[] = [
     name: 'Ada Okoro',
     email: 'ada.o@mail.co.uk',
     type: 'INDIVIDUAL',
-    tier: 'T1',
+    tier: 'T2',
     status: 'ACTIVE',
     riskBand: 'LOW',
     sentLifetimeMinor: '641000',
@@ -121,7 +121,7 @@ export const customers: readonly CustomerFixture[] = [
     status: 'RESTRICTED',
     riskBand: 'LOW',
     sentLifetimeMinor: '987000',
-    joinedDaysAgo: 380,
+    joinedDaysAgo: 350,
   },
   {
     id: C.grace,
@@ -375,6 +375,150 @@ export const transferDetails: readonly TransferDetailFixture[] = [
 export const sampleCustomerRate = '1937.12';
 export const sampleTenantMarginBps = 40;
 export const samplePayoutPartner = 'Paystack';
+
+/**
+ * Tier limits from 06 §6.1 / 25 (`kyc.tier1`, `kyc.tier2`, `limits.biz_monthly`): placeholders for
+ * the MLRO (OQ-27). Rolling 30 and 365 days, minor units; null = set per approval.
+ */
+export const tierLimits: Readonly<Record<string, { days30: string; days365: string | null }>> = {
+  T1: { days30: '100000', days365: '1200000' },
+  T2: { days30: '1500000', days365: '10000000' },
+  T3: { days30: '6000000', days365: '50000000' },
+  B2: { days30: '6000000', days365: null },
+};
+
+export interface DeviceFixture {
+  kind: 'APP' | 'WEB';
+  name: string;
+  appVersion: string | null;
+  trusted: boolean;
+  lastSeenMinutesAgo: number;
+  city: string | null;
+}
+
+export interface CustomerDetailFixture {
+  phone: { countryCode: string; last4: string };
+  birthYear: number | null;
+  /** Street and town only; the house number and postcode stay on the server (rule 11). */
+  street: string | null;
+  nationalities: readonly string[];
+  occupation: string | null;
+  tierReviewedDaysAgo: number | null;
+  /** Delivered transfers, lifetime (sample ledger figure behind `sentLifetimeMinor`). */
+  transferCount: number;
+  lastActiveMinutesAgo: number | null;
+  openTickets: number;
+  devices: readonly DeviceFixture[];
+}
+
+const app = (lastSeenMinutesAgo: number, city = 'London'): DeviceFixture => ({
+  kind: 'APP',
+  name: 'iPhone 15',
+  appVersion: '2.4.1',
+  trusted: true,
+  lastSeenMinutesAgo,
+  city,
+});
+const web = (lastSeenMinutesAgo: number, city = 'London'): DeviceFixture => ({
+  kind: 'WEB',
+  name: 'Chrome on Mac',
+  appVersion: null,
+  trusted: false,
+  lastSeenMinutesAgo,
+  city,
+});
+const person = (
+  last4: string,
+  birthYear: number | null,
+  street: string | null,
+  nationalities: readonly string[],
+  occupation: string | null,
+  tierReviewedDaysAgo: number | null,
+  transferCount: number,
+  lastActiveMinutesAgo: number | null,
+  openTickets: number,
+  devices: readonly DeviceFixture[],
+): CustomerDetailFixture => ({
+  phone: { countryCode: '+44', last4 },
+  birthYear,
+  street,
+  nationalities,
+  occupation,
+  tierReviewedDaysAgo,
+  transferCount,
+  lastActiveMinutesAgo,
+  openTickets,
+  devices,
+});
+
+/** T04 detail per customer (sample, like the mockup's Tunde Adebayo). */
+export const customerDetails: Readonly<Record<string, CustomerDetailFixture>> = {
+  [C.tunde]: person(
+    '4471',
+    1991,
+    'Kings Road, London',
+    ['GB', 'NG'],
+    'Civil engineer',
+    84,
+    52,
+    25,
+    1,
+    [app(25), web(12_960)],
+  ),
+  [C.ada]: person('2190', 1988, 'Mile End Road, London', ['GB'], 'Pharmacist', 60, 21, 39, 0, [
+    app(39),
+  ]),
+  [C.femi]: person(
+    '8834',
+    1979,
+    'Deansgate, Manchester',
+    ['NG'],
+    'Software developer',
+    200,
+    64,
+    56,
+    0,
+    [web(56, 'Manchester')],
+  ),
+  [C.kemi]: person('6612', 1996, 'High Street, Croydon', ['GB', 'NG'], 'Nurse', null, 0, 366, 0, [
+    app(366),
+  ]),
+  [C.okon]: person('3001', null, null, [], null, 120, 37, 325, 0, [web(325)]),
+  [C.daniel]: person('7745', null, null, [], null, null, 0, 1_440, 0, [app(1_440, 'Leeds')]),
+  [C.chioma]: person(
+    '5129',
+    1985,
+    'Broad Street, Birmingham',
+    ['GB'],
+    'Accountant',
+    300,
+    33,
+    1_557,
+    0,
+    [app(1_557, 'Birmingham')],
+  ),
+  [C.grace]: person('9020', 1993, 'Old Kent Road, London', ['NG'], 'Teacher', 95, 14, 347, 0, [
+    app(347),
+  ]),
+  [C.samuel]: person('4418', 1990, 'Queen Street, Cardiff', ['GB'], 'Engineer', 140, 29, 1_123, 0, [
+    web(1_123, 'Cardiff'),
+  ]),
+  [C.tobi]: person(
+    '1176',
+    1999,
+    'London Road, Leicester',
+    ['GB', 'NG'],
+    'Student',
+    210,
+    18,
+    1_342,
+    0,
+    [app(1_342, 'Leicester')],
+  ),
+  [C.musa]: person('6603', 1983, 'Bold Street, Liverpool', ['NG'], 'Doctor', 180, 41, 1_695, 0, [
+    app(1_695, 'Liverpool'),
+  ]),
+};
 
 /** Sample aggregates for the dashboard (the real ones come from the ledger, T1-05). */
 export const dashboard = {

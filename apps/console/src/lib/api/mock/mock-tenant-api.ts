@@ -1,7 +1,8 @@
-// story: T1-01, T1-02, T2-01, T3-01, T3-02 · Mock TenantApi on SAMPLE data. It plays the server: raw states
+// story: T1-01, T1-02, T2-01, T2-02, T3-01, T3-02 · Mock TenantApi on SAMPLE data. It plays the server: raw states
 // leave only as staff views (rule 12, OQ-61), emails leave masked (rule 11), money as strings (11 §1),
 // and everything is parsed back through the wire schemas so screens cross the real boundary.
 import {
+  averageMoney,
   percentChange,
   pointsChange,
   staffComplianceStatus,
@@ -18,6 +19,7 @@ import {
   dashboardSchema,
   pageSchema,
   staffProfileSchema,
+  tenantCustomerDetailSchema,
   tenantCustomerSchema,
   tenantSchema,
   tenantTransferDetailSchema,
@@ -112,6 +114,13 @@ function sampleHistory(status: TransferStatus): TransferStatus[] {
       throw new Error(`no sample history for ${status}`);
   }
 }
+
+/** Transfers that count against a customer's limits: everything not refunded or closed. */
+const NOT_COUNTED = new Set<TransferStatus>(['REFUNDED', 'CANCELLED', 'EXPIRED', 'REJECTED']);
+
+/** Sample device ids: stable per customer and position. */
+const deviceId = (customerId: string, i: number) =>
+  `e${customerId.slice(1, -2)}${String(i).padStart(2, '0')}`;
 
 export function createMockTenantApi(options: { now?: () => Date } = {}): TenantApi {
   const now = options.now ?? (() => new Date());
@@ -218,6 +227,93 @@ export function createMockTenantApi(options: { now?: () => Date } = {}): TenantA
     };
   }
 
+  function serialiseCustomerDetail(c: fx.CustomerFixture, d: fx.CustomerDetailFixture) {
+    const ago = (minutes: number) => new Date(now().getTime() - minutes * 60_000).toISOString();
+    const own = fx.transfers
+      .map((f, i) => ({ f, d: fx.transferDetails[i] }))
+      .filter(({ f }) => f.customerId === c.id);
+    const counted = own.filter(({ f }) => !NOT_COUNTED.has(f.status));
+    const sum = (items: typeof own) =>
+      items.reduce((total, { f }) => total + BigInt(f.sendMinor), 0n);
+    // Sample: every sample transfer is within 30 days and every customer joined within 365 days,
+    // so the 30-day window is the counted transfers and the 365-day window adds the delivered
+    // lifetime total to what is still in flight.
+    const inFlight = counted.filter(({ f }) => f.status !== 'COMPLETED');
+    const used30 = sum(counted);
+    const used365 = BigInt(c.sentLifetimeMinor) + sum(inFlight);
+    const limits = c.tier ? fx.tierLimits[c.tier] : undefined;
+    const lifetime = gbp(c.sentLifetimeMinor);
+
+    const byRecipient = new Map<string, typeof own>();
+    for (const item of own) {
+      byRecipient.set(item.f.recipient.name, [
+        ...(byRecipient.get(item.f.recipient.name) ?? []),
+        item,
+      ]);
+    }
+
+    return {
+      ...serialiseCustomer(c),
+      stats: {
+        transferCount: d.transferCount,
+        averageTransfer: d.transferCount > 0 ? wire(averageMoney(lifetime, d.transferCount)) : null,
+        lastActiveAt: d.lastActiveMinutesAgo === null ? null : ago(d.lastActiveMinutesAgo),
+        openTickets: d.openTickets,
+      },
+      personal:
+        c.type === 'BUSINESS'
+          ? null
+          : {
+              phoneMasked: `${d.phone.countryCode} •••• ••${d.phone.last4}`,
+              dateOfBirthMasked: d.birthYear === null ? null : `••/••/${d.birthYear}`,
+              addressMasked: d.street === null ? null : `•• ${d.street}`,
+              nationalities: d.nationalities,
+              occupation: d.occupation,
+            },
+      limits: {
+        reviewedAt: d.tierReviewedDaysAgo === null ? null : ago(d.tierReviewedDaysAgo * 1_440),
+        windows: limits
+          ? [
+              {
+                window: 'ROLLING_30_DAYS',
+                used: wire(gbp(used30.toString())),
+                limit: wire(gbp(limits.days30)),
+              },
+              {
+                window: 'ROLLING_365_DAYS',
+                used: wire(gbp(used365.toString())),
+                limit: limits.days365 === null ? null : wire(gbp(limits.days365)),
+              },
+            ]
+          : [],
+      },
+      devices: d.devices.map((device, i) => ({
+        id: deviceId(c.id, i),
+        kind: device.kind,
+        name: device.name,
+        appVersion: device.appVersion,
+        trusted: device.trusted,
+        lastSeenAt: ago(device.lastSeenMinutesAgo),
+        city: device.city,
+      })),
+      recipients: [...byRecipient.values()].map((items) => {
+        const first = items[0];
+        if (!first?.d) throw new Error('fixture transfer detail missing');
+        const failed = items.filter(({ f }) => f.status === 'PAYOUT_FAILED');
+        return {
+          name: first.f.recipient.name,
+          country: 'NG',
+          bankName: first.f.recipient.bankName,
+          accountMasked: `••${first.d.accountLast4}`,
+          nameCheck: 'MATCHED',
+          transferCount: items.length,
+          lastPayoutFailedAt:
+            failed.length === 0 ? null : ago(Math.min(...failed.map(({ f }) => f.minutesAgo))),
+        };
+      }),
+    };
+  }
+
   return {
     async getTenant() {
       return tenantSchema.parse(fx.tenant);
@@ -268,12 +364,19 @@ export function createMockTenantApi(options: { now?: () => Date } = {}): TenantA
       return items.map((i) => attentionItemSchema.parse(i));
     },
 
-    async listTransfers({ limit = 50, cursor = null, filter = 'ALL', q = '' } = {}): Promise<
+    async listTransfers({
+      limit = 50,
+      cursor = null,
+      filter = 'ALL',
+      q = '',
+      customerId,
+    }: Parameters<TenantApi['listTransfers']>[0] = {}): Promise<
       Page<ReturnType<typeof tenantTransferSchema.parse>>
     > {
       const query = q.trim().toLowerCase();
       const rows = [...fx.transfers]
         .sort((a, b) => a.minutesAgo - b.minutesAgo)
+        .filter((f) => customerId === undefined || f.customerId === customerId)
         .map(serialiseTransfer)
         .filter((r) => filter === 'ALL' || r.staffStatus.group === filter)
         .filter(
@@ -296,6 +399,13 @@ export function createMockTenantApi(options: { now?: () => Date } = {}): TenantA
       const d = fx.transferDetails[i];
       if (!f || !d) return null;
       return tenantTransferDetailSchema.parse(serialiseTransferDetail(f, d));
+    },
+
+    async getCustomer(id: string) {
+      const c = fx.customers.find((x) => x.id === id);
+      const d = fx.customerDetails[id];
+      if (!c || !d) return null;
+      return tenantCustomerDetailSchema.parse(serialiseCustomerDetail(c, d));
     },
 
     async listCustomers({ limit = 50, cursor = null, filter = 'ALL', q = '' } = {}) {
