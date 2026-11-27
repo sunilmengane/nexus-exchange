@@ -90,7 +90,7 @@ export default async function CustomersPage({
             }
           />
         ) : (
-          <CustomersTable customers={page.data} now={now} />
+          <CustomersTable customers={page.data} now={now} hrefFor={(id) => `${path}/${id}`} />
         )}
       </Card>
       {cursor || page.nextCursor ? (

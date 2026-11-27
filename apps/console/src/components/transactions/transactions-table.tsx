@@ -35,23 +35,26 @@ export function TransactionsTable({
   now,
   hrefFor,
   selectedId = null,
+  compact = false,
 }: {
   transfers: readonly TenantTransfer[];
   now: Date;
   /** URL that opens a transfer's panel, keeping the list's filter, search and page. */
   hrefFor: (id: string) => string;
   selectedId?: string | null;
+  /** T04 transfers tab: one customer's transfers, so no customer, recipient-gets or paid-by. */
+  compact?: boolean;
 }) {
   return (
     <Table aria-label={t('console.nav.transactions')}>
       <TableHeader>
         <TableRow>
           <TableHead>{t('console.tx.reference')}</TableHead>
-          <TableHead>{t('console.tx.customer')}</TableHead>
+          {compact ? null : <TableHead>{t('console.tx.customer')}</TableHead>}
           <TableHead>{t('console.tx.recipient')}</TableHead>
           <TableHead numeric>{t('console.tx.sent')}</TableHead>
-          <TableHead numeric>{t('console.tx.recipientGets')}</TableHead>
-          <TableHead>{t('console.tx.paidBy')}</TableHead>
+          {compact ? null : <TableHead numeric>{t('console.tx.recipientGets')}</TableHead>}
+          {compact ? null : <TableHead>{t('console.tx.paidBy')}</TableHead>}
           <TableHead>{t('console.tx.status')}</TableHead>
           <TableHead>{t('console.tx.created')}</TableHead>
         </TableRow>
@@ -74,21 +77,23 @@ export function TransactionsTable({
                 {tr.ref}
               </NextLink>
             </TableCell>
-            <TableCell className="min-w-44 whitespace-normal">
-              <div className="flex items-center gap-2">
-                <InitialsAvatar
-                  name={tr.customer.name}
-                  tone="warning"
-                  className="size-7 text-[11px]"
-                />
-                <span>
-                  {tr.customer.name}{' '}
-                  <span className="text-muted-foreground text-xs font-semibold">
-                    ({tr.customer.country})
+            {compact ? null : (
+              <TableCell className="min-w-44 whitespace-normal">
+                <div className="flex items-center gap-2">
+                  <InitialsAvatar
+                    name={tr.customer.name}
+                    tone="warning"
+                    className="size-7 text-[11px]"
+                  />
+                  <span>
+                    {tr.customer.name}{' '}
+                    <span className="text-muted-foreground text-xs font-semibold">
+                      ({tr.customer.country})
+                    </span>
                   </span>
-                </span>
-              </div>
-            </TableCell>
+                </div>
+              </TableCell>
+            )}
             <TableCell className="text-muted-foreground min-w-48 whitespace-normal">
               {tr.recipient.name}{' '}
               <span className="text-xs font-semibold">({tr.recipient.country})</span> ·{' '}
@@ -97,10 +102,14 @@ export function TransactionsTable({
             <TableCell numeric className="font-semibold">
               <MoneyText minor={tr.send.minor} currency={tr.send.currency} />
             </TableCell>
-            <TableCell numeric>
-              <MoneyText minor={tr.receive.minor} currency={tr.receive.currency} />
-            </TableCell>
-            <TableCell className="text-muted-foreground">{t(PAY_IN[tr.payInMethod])}</TableCell>
+            {compact ? null : (
+              <TableCell numeric>
+                <MoneyText minor={tr.receive.minor} currency={tr.receive.currency} />
+              </TableCell>
+            )}
+            {compact ? null : (
+              <TableCell className="text-muted-foreground">{t(PAY_IN[tr.payInMethod])}</TableCell>
+            )}
             <TableCell>
               <StatusChip tone={tr.staffStatus.tone}>
                 {staffStatusText(tr.staffStatus.label)}
