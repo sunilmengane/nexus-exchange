@@ -1,0 +1,93 @@
+// story: P19-02 · 11 §4 (error model, RFC 7807) · CLAUDE.md rules 11, 12
+// The stable error codes every API response uses, with their HTTP status and a short title for
+// developers. Clients choose their own wording from the code; titles are never shown to customers,
+// and nothing here may carry a compliance reason (rule 12: CUSTOMER_FROZEN means "needs attention").
+// 11 §4 is non-exhaustive: new codes are added here, never invented ad hoc in a handler.
+
+const define = <const T extends Record<string, { status: number; title: string }>>(t: T) => t;
+
+export const ERRORS = define({
+  VALIDATION_FAILED: { status: 400, title: 'The request is not valid' },
+  UNAUTHENTICATED: { status: 401, title: 'Sign-in required' },
+  FORBIDDEN: { status: 403, title: 'Not allowed' },
+  STEP_UP_REQUIRED: { status: 403, title: 'Additional verification required' },
+  IMPERSONATION_READ_ONLY: { status: 403, title: 'Read-only session' },
+  NOT_FOUND: { status: 404, title: 'Not found' },
+  CONFLICT_VERSION: { status: 412, title: 'The resource has changed' },
+  IDEMPOTENCY_KEY_REUSED: { status: 409, title: 'Idempotency key used with a different request' },
+  INVALID_STATE_TRANSITION: { status: 409, title: 'Not possible in the current state' },
+  SELF_APPROVAL_FORBIDDEN: { status: 403, title: 'You cannot approve your own change' },
+  MAKER_CHECKER_REQUIRED: { status: 409, title: 'A second person must approve this' },
+  RATE_LIMITED: { status: 429, title: 'Too many requests' },
+  TENANT_NOT_LIVE: { status: 403, title: 'This service is not available yet' },
+  FEATURE_NOT_ENABLED: { status: 403, title: 'Feature not enabled' },
+  PLAN_LIMIT_REACHED: { status: 403, title: 'Plan limit reached' },
+  CUSTOMER_NOT_ACTIVE: { status: 403, title: 'Account not active' },
+  CUSTOMER_FROZEN: { status: 403, title: 'Account needs attention' },
+  KYC_TIER_INSUFFICIENT: { status: 403, title: 'Verification level too low' },
+  LIMIT_EXCEEDED: { status: 422, title: 'Limit exceeded' },
+  AMOUNT_BELOW_MIN: { status: 422, title: 'Amount below the minimum' },
+  AMOUNT_ABOVE_MAX: { status: 422, title: 'Amount above the maximum' },
+  CORRIDOR_DISABLED: { status: 422, title: 'Corridor not available' },
+  CORRIDOR_PAUSED: { status: 503, title: 'Corridor paused' },
+  RATES_UNAVAILABLE: { status: 503, title: 'Rates unavailable' },
+  QUOTE_EXPIRED: { status: 409, title: 'Quote expired' },
+  QUOTE_ALREADY_USED: { status: 409, title: 'Quote already used' },
+  EXPOSURE_CAP_REACHED: { status: 503, title: 'Temporarily unavailable' },
+  PROMO_INVALID: { status: 422, title: 'Promo code not valid' },
+  PROMO_EXHAUSTED: { status: 422, title: 'Promo code used up' },
+  RECIPIENT_NOT_VERIFIED: { status: 422, title: 'Recipient not verified' },
+  RECIPIENT_BLOCKED: { status: 422, title: 'Recipient not available' },
+  NAME_MISMATCH: { status: 422, title: 'Account name does not match' },
+  INVALID_ACCOUNT_NUMBER: { status: 422, title: 'Account number not valid' },
+  BANK_DISABLED: { status: 422, title: 'Bank not available' },
+  INSUFFICIENT_FUNDS: { status: 422, title: 'Insufficient funds' },
+  PAYMENT_METHOD_UNAVAILABLE: { status: 422, title: 'Payment method not available' },
+  PRICING_OUT_OF_BOUNDS: { status: 422, title: 'Outside the allowed range' },
+  DOCUMENT_REJECTED: { status: 422, title: 'Document rejected' },
+  PROVIDER_UNAVAILABLE: { status: 503, title: 'A partner service is unavailable' },
+  INTERNAL_ERROR: { status: 500, title: 'Something went wrong' },
+});
+
+export type ErrorCode = keyof typeof ERRORS;
+export const ERROR_CODES = Object.keys(ERRORS) as ErrorCode[];
+
+export function isErrorCode(value: string): value is ErrorCode {
+  return Object.hasOwn(ERRORS, value);
+}
+
+/** A field-level problem, e.g. `{ path: "amount", code: "TOO_SMALL" }` (11 §4 `fields`). */
+export interface FieldError {
+  readonly path: string;
+  readonly code: string;
+}
+
+/**
+ * A known, expected failure. Handlers throw it; the API turns it into an RFC 7807 response.
+ * `detail` is for developers and must never contain PII, secrets or compliance reasons.
+ * `extra` carries the code's documented extension members (e.g. LIMIT_EXCEEDED `limitWindow`).
+ */
+export class AppError extends Error {
+  readonly code: ErrorCode;
+  readonly status: number;
+  readonly detail: string | undefined;
+  readonly fields: readonly FieldError[] | undefined;
+  readonly extra: Readonly<Record<string, string | number | boolean>> | undefined;
+
+  constructor(
+    code: ErrorCode,
+    options: {
+      detail?: string;
+      fields?: readonly FieldError[];
+      extra?: Readonly<Record<string, string | number | boolean>>;
+    } = {},
+  ) {
+    super(options.detail ?? ERRORS[code].title);
+    this.name = 'AppError';
+    this.code = code;
+    this.status = ERRORS[code].status;
+    this.detail = options.detail;
+    this.fields = options.fields;
+    this.extra = options.extra;
+  }
+}
