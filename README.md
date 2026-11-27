@@ -36,4 +36,4 @@ pnpm dev
 No staging or production secrets on laptops, ever (G-CC-04).
 
 ## Branches and releases
-Feature branch (`feat/NX-123-short-name`) → PR → `main` (= staging) → tag `vX.Y.Z` (= production). See 24 §1.
+Feature branch (`feat/<storyId>-short-name`, e.g. `feat/C7-03-quote-lock`) → PR → `main` (= staging) → tag `vX.Y.Z` (= production). See 24 §1.

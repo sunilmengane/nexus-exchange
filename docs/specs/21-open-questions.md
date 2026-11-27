@@ -71,6 +71,7 @@ Each item has a **default** that the build follows until answered, so developmen
 | OQ-55 | A | **Named people**: release managers and the two production approvers; CODEOWNERS for money/auth/migrations | OnPoint tech lead + Sunil; Client representative for money releases | Guardrails 24 can't be switched on without names | S | W1 |
 | OQ-56 | B | **Client UAT testers** and their availability in W8 | 2 Client testers, 3 days in W8 | UAT duration | C | W6 |
 | OQ-57 | B | **Backlog tool** | GitHub Projects loaded from [28](28-story-backlog.md) | Import format | S | W0 |
+| OQ-58 | A | **Production approvals and secrets on GitHub Free** (ADR-021): private repos get no environment protection, so a production secret in GitHub is readable by any branch's workflow. Upgrade (GitHub Pro / Team org), or deploy production outside GitHub Actions? | No production secret in GitHub; staging only via repo secrets | Release flow (`release.yml`, ADR-019), W1 exit check 3 | Sunil | Before W1 row 17 |
 
 ### Decisions already taken (for traceability)
 Tenants are agents with sub-ledgers (18 Nov); two-layer pricing (18 Nov); ~~Dev/UAT/Prod on Client AWS (18 Nov)~~ superseded 26 Nov by Vercel + Supabase staging/prod (pending OQ-35); mockups adopted as baseline (26 Nov); OAP dropped (18 Nov); four-month plan, web M2, mobile month 4 (21/25 Nov); UK/EU → Africa, Nigeria first both directions (21 Nov); partner licences at launch, own FCA licence in parallel (21 Nov); per-tenant feature switches incl. custom domain and white-label app (21 Nov).

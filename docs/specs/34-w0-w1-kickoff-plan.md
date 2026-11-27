@@ -126,10 +126,11 @@ Follow [32](32-repo-and-environment-setup.md) SET-15…37 with these specifics:
 Once W1 exits: P22-04 auth hooks + P1-01 (identity, alias model per OQ-38 default) and P2-01/02/06 (tenancy + isolation suite) start Monday in parallel, then P21 settings registry and P3 ledger core. These four are the critical path to M1.5.
 
 ## 8. W1 exit check (from 32 §7)
+On GitHub Free (ADR-021), "required" means "run on every PR and green before the admin merges". Checks 1, 3 and 4 use the ADR-021 controls.
 1. A Claude Code PR shows every required check, a Vercel preview and a Supabase preview branch.
 2. Merge to `main` migrates staging first, then deploys it; E2E smoke passes.
-3. Tag `v0.1.0` asks for two approvals, migrates and deploys production; Instant Rollback rehearsed.
-4. A deliberate table without RLS fails `test-db`; a fake secret push is blocked.
+3. Tag `v0.1.0` asks for two approvals, migrates and deploys production; Instant Rollback rehearsed (GitHub Free: blocked on OQ-58; staging rollback rehearsed instead).
+4. A deliberate table without RLS fails `test-db`; a fake secret push is blocked (GitHub Free: gitleaks fails the PR check).
 5. No laptop or preview holds a production secret.
 
 ## 9. Starting the first Claude Code session

@@ -157,6 +157,7 @@ Customer   web/mobile            api (Vercel)                 Postgres/pgmq     
 | ADR-016 | Field and document encryption at app level (envelope encryption, data keys wrapped by a KMS key reached via Vercel OIDC, or a libsodium master key in Vercel env as fallback) | Supabase-only encryption at rest (no per-tenant keys) | New — decision **OQ-42** |
 | ADR-017 | Connector credentials in **Supabase Vault** (rotatable from S15 without deploys); platform secrets (DB URL, service role, job token) in Vercel env vars per environment | All in Vercel env (rotation needs redeploy) | New |
 | ADR-018 | Support assistant on the Anthropic API (server-side only, tool use, PII masking) | No assistant; third-party chatbot | New — scope decision **OQ-37** |
+| ADR-021 | GitHub Free private repo: compensating controls for rulesets, CODEOWNERS, push protection and CodeQL ([adr](../adr/ADR-021-github-free-compensating-controls.md)) | GitHub Pro / Team org | New — production approvals open as **OQ-58** |
 
 ## 8. Fixed egress IPs (providers that allow-list)
 Vercel functions do not have fixed outbound IPs by default. Options (decision OQ-36):

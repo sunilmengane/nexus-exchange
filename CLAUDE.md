@@ -68,9 +68,10 @@ Single test (once scaffolded): `pnpm --filter <package> exec vitest run <file> -
 16. **Assistant (26):** server-side only; tools run under the customer's RLS; PII masked before any model call; never asks for credentials; always offers a person.
 
 ## How to work
-- **One story (or sub-task) per branch and PR**: branch `feat/<ID>-short-name` (also `fix/`, `chore/`, `hotfix/`; ID is a spec story id like `C7-03`/`P19-01a` or `NX-123`) cut from fresh `main`, PR title starts with the story id. Target < 400 changed lines.
+- **One story (or sub-task) per branch and PR**: branch `feat/<storyId>-short-name` (also `fix/`, `chore/`, `hotfix/`; story ids from `28`, e.g. `C7-03`, `P19-01a`; never `NX-`, the transfer reference prefix) cut from fresh `main`, PR title starts with the story id. Target < 400 changed lines.
 - For each slice: spec → route + zod schema (OpenAPI) → migration (+ RLS + pgTAP) → domain + unit tests → service + integration tests → UI → E2E → docs.
 - Reference ids in code and tests: story (`C7-03`), rule (`BR-FX-01`), edge case (`EC-QT-04`), screen (`M11`). Edge-case test names start with the EC id. Page components start with `// story: C7-03 · screen: M11`.
+- **GitHub Free (ADR-021):** GitHub enforces no branch protection, required checks or CODEOWNERS here. Never merge, push to `main`, push `v*` tags or bypass hooks; report any red check or `needs-senior-review` label instead of working around it. Run `git config core.hooksPath .githooks` once per clone.
 - Fill in the PR template checklist; run Claude review on the diff; a human approves; CODEOWNERS paths need their owner.
 - Ask before: changing the stack, adding a dependency (native code especially), changing ledger templates, relaxing any rule above, adding scope not in the specs.
 
