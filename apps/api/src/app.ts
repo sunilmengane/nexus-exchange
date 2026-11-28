@@ -6,12 +6,15 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { requestContext, type AppEnv } from './http/context';
 import { logUnexpected, problem, problemSchema, toAppError } from './http/problem';
 import { registerHealthRoutes, type HealthCheck } from './http/routes/health';
+import { registerJobRoutes, type WorkerDeps } from './worker/routes';
 
 export interface AppDeps {
   /** Dependency checks for /health/deep (database from P22-02, then queues and rates). */
   healthChecks?: readonly HealthCheck[];
   /** Test seam for RequestContext.receivedAt. */
   now?: () => Date;
+  /** /internal/jobs/* (P22-03); left out when the platform pool or job secrets are not configured. */
+  worker?: WorkerDeps;
 }
 
 export const API_INFO = {
@@ -39,6 +42,8 @@ export function createApp(deps: AppDeps = {}) {
   app.openAPIRegistry.register('Problem', problemSchema);
 
   registerHealthRoutes(app, deps.healthChecks ?? []);
+  // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).
+  if (deps.worker) registerJobRoutes(app, deps.worker);
 
   app.notFound((c) => problem(c, new AppError('NOT_FOUND')));
   app.onError((error, c) => {
