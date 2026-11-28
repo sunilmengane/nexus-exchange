@@ -118,7 +118,14 @@ select throws_ok(
 
 -- Platform roles: app_readonly sees every tenant's events (reporting, break-glass).
 set local role app_readonly;
-select is((select count(*)::int from audit.audit_event), 2, 'app_readonly reads all tenants');
+-- Count only this test's two tenants: the log is append-only, so a local database keeps events
+-- from earlier runs and local tests.
+select is(
+  (select count(*)::int from audit.audit_event
+   where tenant_id in ('a0000000-0000-4000-8000-00000000000a', 'b0000000-0000-4000-8000-00000000000b')),
+  2,
+  'app_readonly reads all tenants'
+);
 reset role;
 
 select * from finish();
