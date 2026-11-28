@@ -7,3 +7,10 @@ export {
   type DrainResult,
   type OutboxMessage,
 } from './drain';
+export {
+  assertJobSecrets,
+  signJobToken,
+  verifyJobAuthorization,
+  type JobAuthSecrets,
+} from './job-token';
+export { registerJobRoutes, type WorkerDeps } from './routes';
