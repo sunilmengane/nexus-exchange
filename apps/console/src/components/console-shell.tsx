@@ -3,7 +3,7 @@
 // in the menu; each screen PR adds its own entry. The badge reads "Admin console" as in the mockup.
 import { t } from '@nexus/i18n';
 import { AccountChip, AppShell, TopbarSpacer, type LinkProps, type NavSection } from '@nexus/ui';
-import { ArrowLeftRight, ArrowRightLeft, House, Users } from 'lucide-react';
+import { ArrowLeftRight, ArrowRightLeft, House, Users, LogOut } from 'lucide-react';
 import NextLink from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
@@ -95,6 +95,17 @@ export function ConsoleShell({
         <>
           <TopbarSpacer />
           <AccountChip name={person.name} initials={person.initials} role={person.role} />
+          {/* P1-05: a plain form, so signing out works without JavaScript and only by POST. */}
+          <form action="/logout" method="post">
+            <button
+              type="submit"
+              aria-label={t('console.signOut')}
+              title={t('console.signOut')}
+              className="bg-card hover:bg-muted focus-visible:ring-ring grid size-10 place-items-center rounded-[10px] border focus-visible:ring-2 focus-visible:outline-none"
+            >
+              <LogOut className="size-[18px]" aria-hidden="true" />
+            </button>
+          </form>
         </>
       }
     >
