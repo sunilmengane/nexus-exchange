@@ -6,6 +6,7 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { requestContext, type AppEnv } from './http/context';
 import { logUnexpected, problem, problemSchema, toAppError } from './http/problem';
 import { registerHealthRoutes, type HealthCheck } from './http/routes/health';
+import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
 import { registerJobRoutes, type WorkerDeps } from './worker/routes';
 
@@ -17,6 +18,8 @@ export interface AppDeps {
   /** /v1/tenant/* (T2-01): auth, the app_user pool and the field-encryption keyring. Without it the
    *  routes still exist (and are in the contract) but refuse every request with 401. */
   tenant?: TenantRouteDeps;
+  /** POST /v1/me/login (C2-03); without it the route refuses every request with 401. */
+  customerLogin?: CustomerLoginDeps;
   /** /internal/jobs/* (P22-03); left out when the platform pool or job secrets are not configured. */
   worker?: WorkerDeps;
 }
@@ -53,6 +56,7 @@ export function createApp(deps: AppDeps = {}) {
 
   registerHealthRoutes(app, deps.healthChecks ?? []);
   registerTenantCustomerRoutes(app, deps.tenant);
+  registerCustomerLoginRoute(app, deps.customerLogin);
   // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).
   if (deps.worker) registerJobRoutes(app, deps.worker);
 
