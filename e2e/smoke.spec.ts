@@ -44,8 +44,11 @@ test.describe('tenant console', () => {
   test('overview shows the KPIs and what needs attention', async ({ page }) => {
     await page.goto(CONSOLE);
     await expect(page).toHaveURL(/\/t\/nexus\/overview$/);
-    await expect(page.getByText('Volume sent')).toBeVisible();
-    await expect(page.getByText('Needs attention')).toBeVisible();
+    // "Volume sent" is also the chart's title, so look inside the KPI region.
+    await expect(
+      page.getByRole('region', { name: 'Key figures' }).getByText('Volume sent'),
+    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Needs attention' })).toBeVisible();
   });
 
   test('a transfer opens in the side panel and Escape closes it', async ({ page }) => {
