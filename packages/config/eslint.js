@@ -14,6 +14,8 @@ export default defineConfig(
       '**/next-env.d.ts',
       'docs/**',
       'supabase/**',
+      'playwright-report/**',
+      'test-results/**',
     ],
   },
   js.configs.recommended,

@@ -29,7 +29,7 @@ pnpm lint && pnpm typecheck  # must pass before any commit
 pnpm api:generate            # regenerate OpenAPI + client after route changes (CI fails on drift)
 pnpm db:types                # regenerate Kysely types from the local DB
 ```
-Scripts that print "not scaffolded yet (<story>)" and exit 1 arrive with that story (`test:isolation`, `test:e2e`, `db:types`).
+Scripts that print "not scaffolded yet (<story>)" and exit 1 arrive with that story (`test:isolation`, `db:types`). `pnpm test:e2e` (Playwright, `e2e/`) needs `pnpm exec playwright install chromium` once.
 
 Single test: `pnpm test <file> -t "<name>"` (one Vitest run at the root covers `{apps,packages}/*/src/**/*.test.ts(x)`; `*.integration.test.ts` runs only in `pnpm test:integration`). `typecheck`, `build` and `dev` fan out via turbo; `lint` is ESLint + dependency-cruiser at the root. `pnpm i` sets `core.hooksPath` to `.githooks` (ADR-021). Ports: customer-web :3000, console :3001, api :3002.
 
