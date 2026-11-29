@@ -4,6 +4,10 @@ import { expect, test } from '@playwright/test';
 import { CONSOLE, signInToConsole } from './sign-in';
 import { LOCAL_STAFF } from './totp';
 
+// One sign-in at a time: Supabase refuses an authenticator code that was already used.
+// Each sign-in may wait for a fresh 30-second code window, hence the longer timeout.
+test.describe.configure({ mode: 'serial', timeout: 75_000 });
+
 test('a signed-out visitor is sent to sign in, then back to the page they asked for', async ({
   page,
 }) => {
