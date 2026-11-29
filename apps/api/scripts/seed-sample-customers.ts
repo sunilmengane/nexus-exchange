@@ -4,6 +4,7 @@
 // customer 360 keeps working), with names encrypted exactly as real customers' are (P17-01).
 // Emails use the reserved .test domain. Re-running changes nothing.
 import { createDatabase, sql, type Kysely } from '@nexus/db';
+import { loginAlias } from '../src/modules/identity';
 import {
   encryptField,
   ensureTenantDataKey,
@@ -11,6 +12,13 @@ import {
   searchHash,
   tenantKeys,
 } from '../src/security';
+
+/** The sample customer who can sign in (FAKE, local only; e2e/totp.ts uses the same values). */
+export const SAMPLE_CUSTOMER_LOGIN = {
+  email: 'tunde.a@mail.test',
+  password: 'local-customer-only-password',
+  totpSecret: 'NEXUSLOCALCUSTOMERTOTPSEEDONLYAB',
+} as const;
 
 const TENANT = '10000000-0000-4000-8000-000000000001';
 
@@ -145,6 +153,8 @@ const SAMPLES: readonly Sample[] = [
 
 async function seed(admin: Kysely<unknown>) {
   const provider = envKeyProvider(env('FIELD_ENC_KEY'));
+  const aliasKey = env('LOGIN_ALIAS_KEY');
+  const platformDomain = env('PLATFORM_DOMAIN');
   await admin.transaction().execute(async (trx) => {
     await ensureTenantDataKey(trx, provider, TENANT);
     const { rows } = await sql<{ wrapped_key: string }>`
@@ -157,12 +167,12 @@ async function seed(admin: Kysely<unknown>) {
         values (${cid}, ${TENANT}, ${type}, ${status}, ${ref}, ${tier}, ${risk},
                 now() - make_interval(days => ${days}))
         on conflict (id) do nothing returning id`.execute(trx);
-      if (inserted.rows.length === 0) continue; // already seeded
+      const fresh = inserted.rows.length > 0;
 
-      if (type === 'BUSINESS') {
+      if (fresh && type === 'BUSINESS') {
         await sql`insert into customer.business (customer_id, tenant_id, legal_name)
                   values (${cid}, ${TENANT}, ${name})`.execute(trx);
-      } else {
+      } else if (fresh) {
         const [first = '', ...rest] = name.split(' ');
         const last = rest.join(' ');
         await sql`
@@ -176,8 +186,10 @@ async function seed(admin: Kysely<unknown>) {
       if (email) {
         const authUser = cid.replace(/^c1/, 'e1');
         const account = cid.replace(/^c1/, 'f1');
-        await sql`insert into auth.users (id, email) values (${authUser}, ${email})
-                  on conflict (id) do nothing`.execute(trx);
+        // Customers sign in with a tenant-specific alias login (08 §9, OQ-38), never their real email.
+        const alias = loginAlias(TENANT, email, aliasKey, platformDomain);
+        await sql`insert into auth.users (id, email) values (${authUser}, ${alias})
+                  on conflict (id) do update set email = excluded.email`.execute(trx);
         await sql`insert into identity.user_account (id, auth_user_id, actor_type, tenant_id, email_ci)
                   values (${account}, ${authUser}, 'CUSTOMER', ${TENANT}, ${email})
                   on conflict do nothing`.execute(trx);
@@ -186,6 +198,36 @@ async function seed(admin: Kysely<unknown>) {
                   on conflict do nothing`.execute(trx);
       }
     }
+
+    // Tunde can sign in on the customer website (C2-03): password and an authenticator (TOTP)
+    // factor whose secret is published here. FAKE and local only, like the staff member in seed.sql.
+    const tunde = 'e1000000-0000-4000-8000-000000000001';
+    await sql`
+      update auth.users set
+        instance_id = '00000000-0000-0000-0000-000000000000', aud = 'authenticated',
+        role = 'authenticated',
+        encrypted_password = extensions.crypt(${SAMPLE_CUSTOMER_LOGIN.password}, extensions.gen_salt('bf')),
+        email_confirmed_at = coalesce(email_confirmed_at, now()),
+        raw_app_meta_data = '{"provider":"email","providers":["email"]}',
+        raw_user_meta_data = '{}', created_at = coalesce(created_at, now()), updated_at = now(),
+        confirmation_token = '', recovery_token = '', email_change_token_new = '', email_change = ''
+      where id = ${tunde}`.execute(trx);
+    await sql`
+      insert into auth.identities
+        (id, user_id, provider_id, provider, identity_data, last_sign_in_at, created_at, updated_at)
+      select gen_random_uuid(), u.id, u.id::text, 'email',
+             jsonb_build_object('sub', u.id::text, 'email', u.email, 'email_verified', true),
+             now(), now(), now()
+      from auth.users u where u.id = ${tunde}
+      on conflict (provider_id, provider) do update set identity_data = excluded.identity_data`.execute(
+      trx,
+    );
+    await sql`
+      insert into auth.mfa_factors
+        (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
+      values ('e1000000-0000-4000-8000-0000000000f1', ${tunde}, 'Local authenticator', 'totp',
+              'verified', now(), now(), ${SAMPLE_CUSTOMER_LOGIN.totpSecret})
+      on conflict (id) do nothing`.execute(trx);
   });
 }
 

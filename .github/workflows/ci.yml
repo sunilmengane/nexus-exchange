@@ -89,6 +89,11 @@ jobs:
           echo "DATABASE_URL_DIRECT=postgresql://postgres:postgres@127.0.0.1:56422/postgres" >> "$GITHUB_ENV"
           echo "::add-mask::$(openssl rand -base64 32 | tee /tmp/field-key)"
           echo "FIELD_ENC_KEY=$(cat /tmp/field-key)" >> "$GITHUB_ENV" && rm /tmp/field-key
+          # Customer sign-in (C2-03): alias logins keyed for this run only (OQ-38).
+          echo "SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE_KEY" >> "$GITHUB_ENV"
+          echo "PLATFORM_DOMAIN=nexus.test" >> "$GITHUB_ENV"
+          echo "::add-mask::$(openssl rand -base64 32 | tee /tmp/alias-key)"
+          echo "LOGIN_ALIAS_KEY=$(cat /tmp/alias-key)" >> "$GITHUB_ENV" && rm /tmp/alias-key
       - uses: pnpm/action-setup@v5
       - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
