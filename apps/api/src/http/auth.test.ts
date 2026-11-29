@@ -1,0 +1,141 @@
+// story: P1-02, P1-05 · 11 §2 · rules 4, 11 · Token verification with a local ES256 key pair, and
+// the authenticate / requirePermission middleware on a test route.
+import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair, type CryptoKey } from 'jose';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from '../app';
+import {
+  authenticate,
+  requirePermission,
+  supabaseTokenVerifier,
+  tenantContextOf,
+  type ActorResolver,
+  type ResolvedAccount,
+  type TokenVerifier,
+} from './auth';
+
+const SUPABASE = 'http://127.0.0.1:56421';
+const ISSUER = `${SUPABASE}/auth/v1`;
+const STAFF_USER = 'e0000000-0000-4000-8000-000000000001';
+const TENANT = 'a0000000-0000-4000-8000-00000000000a';
+
+let signingKey: CryptoKey;
+let otherKey: CryptoKey;
+let verify: TokenVerifier;
+
+beforeAll(async () => {
+  const pair = await generateKeyPair('ES256');
+  const other = await generateKeyPair('ES256');
+  signingKey = pair.privateKey;
+  otherKey = other.privateKey;
+  const jwk = { ...(await exportJWK(pair.publicKey)), kid: 'k1', alg: 'ES256' };
+  verify = supabaseTokenVerifier({ supabaseUrl: SUPABASE }, createLocalJWKSet({ keys: [jwk] }));
+});
+
+function token(
+  claims: Record<string, unknown> = {},
+  opts: { key?: CryptoKey; issuer?: string; audience?: string; expires?: string } = {},
+) {
+  return new SignJWT({ aal: 'aal2', ...claims })
+    .setProtectedHeader({ alg: 'ES256', kid: 'k1' })
+    .setSubject(STAFF_USER)
+    .setIssuer(opts.issuer ?? ISSUER)
+    .setAudience(opts.audience ?? 'authenticated')
+    .setIssuedAt()
+    .setExpirationTime(opts.expires ?? '5m')
+    .sign(opts.key ?? signingKey);
+}
+
+describe('supabaseTokenVerifier', () => {
+  it('accepts a Supabase-signed token and reads the subject and assurance level', async () => {
+    expect(await verify(await token())).toEqual({ authUserId: STAFF_USER, aal: 'aal2' });
+    expect((await verify(await token({ aal: 'aal1' }))).aal).toBe('aal1');
+  });
+
+  it('refuses another signer, another issuer or audience, and expired tokens', async () => {
+    await expect(verify(await token({}, { key: otherKey }))).rejects.toThrow();
+    await expect(
+      verify(await token({}, { issuer: 'https://evil.test/auth/v1' })),
+    ).rejects.toThrow();
+    await expect(verify(await token({}, { audience: 'anon' }))).rejects.toThrow();
+    await expect(verify(await token({}, { expires: '-1m' }))).rejects.toThrow();
+  });
+
+  it('refuses a shared-secret (HS256) token, even one with the right claims', async () => {
+    const hs = await new SignJWT({ aal: 'aal2' })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setSubject(STAFF_USER)
+      .setIssuer(ISSUER)
+      .setAudience('authenticated')
+      .setExpirationTime('5m')
+      .sign(new TextEncoder().encode('super-secret-jwt-token-with-at-least-32-characters-long'));
+    await expect(verify(hs)).rejects.toThrow();
+  });
+});
+
+describe('authenticate + requirePermission', () => {
+  const staff: ResolvedAccount = {
+    accountId: 'f0000000-0000-4000-8000-000000000001',
+    actorType: 'TENANT_STAFF',
+    tenantId: TENANT,
+    status: 'ACTIVE',
+    permissions: ['tenant.transfer.read', 'tenant.dashboard.read'],
+  };
+
+  function appFor(account: ResolvedAccount | null) {
+    const resolveActor: ActorResolver = async () => account;
+    const app = createApp();
+    app.use('/v1/tenant/*', authenticate({ verifyToken: verify, resolveActor }));
+    app.get('/v1/tenant/transfers', requirePermission('tenant.transfer.read'), (c) => {
+      const actor = c.get('actor');
+      return c.json({ ctx: actor ? tenantContextOf(actor) : null });
+    });
+    app.get('/v1/tenant/team', requirePermission('tenant.team.manage'), (c) => c.json({}));
+    return app;
+  }
+  const get = async (app: ReturnType<typeof appFor>, path: string, jwt?: string) =>
+    app.request(path, { headers: jwt ? { authorization: `Bearer ${jwt}` } : {} });
+  const code = async (res: Response) => ((await res.json()) as { code: string }).code;
+
+  it('lets an active staff member with the permission through, with their tenant context', async () => {
+    const res = await get(appFor(staff), '/v1/tenant/transfers', await token());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ctx: { tenantId: TENANT, actorType: 'TENANT_STAFF', actorId: staff.accountId },
+    });
+  });
+
+  it('403 FORBIDDEN without the permission', async () => {
+    const res = await get(appFor(staff), '/v1/tenant/team', await token());
+    expect(res.status).toBe(403);
+    expect(await code(res)).toBe('FORBIDDEN');
+  });
+
+  it('the same 401 for no token, a bad token, no account or a disabled account', async () => {
+    for (const [app, jwt] of [
+      [appFor(staff), undefined],
+      [appFor(staff), 'not.a.jwt'],
+      [appFor(staff), await token({}, { key: otherKey })],
+      [appFor(null), await token()],
+      [appFor({ ...staff, status: 'DISABLED' }), await token()],
+    ] as const) {
+      const res = await get(app, '/v1/tenant/transfers', jwt);
+      expect(res.status).toBe(401);
+      expect(await code(res)).toBe('UNAUTHENTICATED');
+    }
+  });
+
+  it('rule 11: staff without two-step sign-in get MFA_REQUIRED', async () => {
+    const res = await get(appFor(staff), '/v1/tenant/transfers', await token({ aal: 'aal1' }));
+    expect(res.status).toBe(403);
+    expect(await code(res)).toBe('MFA_REQUIRED');
+  });
+
+  it('tenant permissions are for tenant staff only, whatever the role table says', async () => {
+    const platform: ResolvedAccount = { ...staff, actorType: 'PLATFORM_STAFF', tenantId: null };
+    expect((await get(appFor(platform), '/v1/tenant/transfers', await token())).status).toBe(403);
+    const customer: ResolvedAccount = { ...staff, actorType: 'CUSTOMER' };
+    expect(
+      (await get(appFor(customer), '/v1/tenant/transfers', await token({ aal: 'aal1' }))).status,
+    ).toBe(403);
+  });
+});

@@ -16,8 +16,23 @@ export interface RequestContext {
   readonly userAgent: string | null;
 }
 
+export type ActorType = 'CUSTOMER' | 'TENANT_STAFF' | 'PLATFORM_STAFF';
+
+/** The verified caller of this request. */
+export interface Actor {
+  readonly accountId: string;
+  readonly authUserId: string;
+  readonly actorType: ActorType;
+  /** NULL only for platform staff. */
+  readonly tenantId: string | null;
+  readonly permissions: ReadonlySet<string>;
+  /** Authenticator assurance level of this session: aal2 after two-step sign-in. */
+  readonly aal: 'aal1' | 'aal2';
+}
+
 export interface AppEnv {
-  Variables: { ctx: RequestContext };
+  /** actor is set by authenticate() on authenticated route groups (P1-02). */
+  Variables: { ctx: RequestContext; actor?: Actor };
 }
 
 /**

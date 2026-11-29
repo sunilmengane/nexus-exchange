@@ -10,11 +10,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@nexus/core": "workspace:*",
-    "@nexus/db": "workspace:*",
     "@hono/node-server": "2.1.11",
     "@hono/zod-openapi": "1.6.3",
+    "@nexus/core": "workspace:*",
+    "@nexus/db": "workspace:*",
     "hono": "4.13.23",
+    "jose": "6.2.18",
     "zod": "4.6.7"
   }
 }
