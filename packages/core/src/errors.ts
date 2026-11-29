@@ -11,6 +11,8 @@ export const ERRORS = define({
   UNAUTHENTICATED: { status: 401, title: 'Sign-in required' },
   FORBIDDEN: { status: 403, title: 'Not allowed' },
   STEP_UP_REQUIRED: { status: 403, title: 'Additional verification required' },
+  /** Staff must complete two-step sign-in (AAL2) before using the console (rule 11, P1-05). */
+  MFA_REQUIRED: { status: 403, title: 'Two-step sign-in required' },
   IMPERSONATION_READ_ONLY: { status: 403, title: 'Read-only session' },
   NOT_FOUND: { status: 404, title: 'Not found' },
   CONFLICT_VERSION: { status: 412, title: 'The resource has changed' },
