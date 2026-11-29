@@ -22,7 +22,7 @@ describe('loginAlias (OQ-38)', () => {
 
   it('has the 08 §9 shape and never contains the email', () => {
     const alias = loginAlias(A, 'tunde.a@mail.test', KEY, 'nexus.test');
-    expect(alias).toMatch(/^c_a0000000000040008000000000000000a_[0-9a-f]{40}@login\.nexus\.test$/);
+    expect(alias).toMatch(/^c_a000000000004000800000000000000a_[0-9a-f]{40}@login\.nexus\.test$/);
     expect(alias).not.toContain('tunde');
   });
 
