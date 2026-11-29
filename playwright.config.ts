@@ -17,8 +17,8 @@ export default defineConfig({
   reporter: CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: { trace: 'retain-on-failure', screenshot: 'only-on-failure' },
   projects: [
-    // Signs the sample staff member in once (e2e/console.setup.ts) for the console tests.
-    { name: 'setup', testMatch: /console.setup.ts/ },
+    // Signs the sample staff member and customer in once (e2e/auth.setup.ts) for the other tests.
+    { name: 'setup', testMatch: /auth.setup.ts/ },
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },

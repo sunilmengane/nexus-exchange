@@ -31,3 +31,10 @@ export const LOCAL_STAFF = {
   password: 'local-staff-only-password',
   totpSecret: 'NEXUSLOCALSTAFFTOTPSEEDONLYXYZQA',
 } as const;
+
+/** The sample customer who can sign in (apps/api/scripts/seed-sample-customers.ts). Fake, local only. */
+export const LOCAL_CUSTOMER = {
+  email: 'tunde.a@mail.test',
+  password: 'local-customer-only-password',
+  totpSecret: 'NEXUSLOCALCUSTOMERTOTPSEEDONLYAB',
+} as const;

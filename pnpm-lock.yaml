@@ -147,6 +147,9 @@ importers:
       '@nexus/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@nexus/web-auth':
+        specifier: workspace:*
+        version: link:../../packages/web-auth
       '@tanstack/react-query':
         specifier: 5.108.4
         version: 5.108.4(@types/react@19.3.3)(react@19.1.10)
