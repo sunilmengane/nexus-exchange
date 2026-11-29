@@ -444,5 +444,12 @@
   "auth.twoStep.failed": "That code did not work. Codes change every 30 seconds; try the current one.",
   "auth.twoStep.loading": "Preparing two-step sign-in…",
   "auth.twoStep.signOut": "Use a different account",
-  "console.signOut": "Sign out"
+  "console.signOut": "Sign out",
+  "customer.login.title": "Log in",
+  "customer.login.subtitle": "Use the email you signed up with. You will then confirm with your authenticator app.",
+  "customer.login.email": "Email",
+  "customer.login.password": "Password",
+  "customer.login.submit": "Log in",
+  "customer.login.failed": "That email and password do not match an account. Check them and try again.",
+  "customer.signOut": "Log out"
 }

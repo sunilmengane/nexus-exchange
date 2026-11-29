@@ -15,6 +15,7 @@
     "@nexus/core": "workspace:*",
     "@nexus/i18n": "workspace:*",
     "@nexus/ui": "workspace:*",
+    "@nexus/web-auth": "workspace:*",
     "@tanstack/react-query": "5.108.4",
     "lucide-react": "1.82.0",
     "next": "15.5.29",

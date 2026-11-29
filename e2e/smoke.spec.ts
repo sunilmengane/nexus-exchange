@@ -1,10 +1,9 @@
 // W1 hello slice (34 row 18) · e2e-smoke: the API is up, both apps reach it, and the main screens
 // render and respond. Sample data only (the screens still read the mock APIs).
 import { expect, test } from '@playwright/test';
-import { CONSOLE, STAFF_SESSION } from './sign-in';
+import { CONSOLE, CUSTOMER_SESSION, STAFF_SESSION, WEB } from './sign-in';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:3002';
-const WEB = process.env.E2E_WEB_URL ?? 'http://localhost:3000';
 
 test.describe('hello slice: apps reach the API', () => {
   test('the API answers /health', async ({ request }) => {
@@ -26,7 +25,10 @@ test.describe('hello slice: apps reach the API', () => {
   }
 });
 
-test.describe('customer web', () => {
+test.describe('customer web (signed in)', () => {
+  // The session saved by auth.setup.ts.
+  test.use({ storageState: CUSTOMER_SESSION });
+
   test('home shows the calculator and recent transfers', async ({ page }) => {
     await page.goto(WEB);
     await expect(page).toHaveURL(/\/home$/);
