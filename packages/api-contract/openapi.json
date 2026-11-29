@@ -230,6 +230,25 @@
           "sentLifetime",
           "joinedAt"
         ]
+      },
+      "CustomerSession": {
+        "type": "object",
+        "properties": {
+          "accessToken": {
+            "type": "string"
+          },
+          "refreshToken": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accessToken",
+          "refreshToken",
+          "expiresIn"
+        ]
       }
     },
     "parameters": {}
@@ -491,6 +510,84 @@
           },
           "403": {
             "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/login": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Customer sign-in (password step) on the tenant of the given hostname",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 260,
+              "description": "Hostname the customer is on; the customer website passes it (default: Host)."
+            },
+            "required": false,
+            "description": "Hostname the customer is on; the customer website passes it (default: Host).",
+            "name": "x-tenant-host",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "maxLength": 254,
+                    "format": "email"
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "email",
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in at aal1; the second factor follows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in (same answer for every reason)",
             "content": {
               "application/problem+json": {
                 "schema": {

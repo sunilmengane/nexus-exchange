@@ -6,6 +6,7 @@
 import { createDatabase, databaseHealthCheck } from '@nexus/db';
 import { createApp } from './app';
 import { databaseActorResolver, supabaseTokenVerifier } from './http/auth';
+import { supabasePasswordAuth } from './http/routes/me-login';
 import { envKeyProvider, tenantKeyring } from './security';
 import { assertJobSecrets, consumers } from './worker';
 
@@ -18,6 +19,10 @@ const platformDb = env.DATABASE_URL_PLATFORM
     })
   : null;
 
+const verifyToken = env.SUPABASE_URL
+  ? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL })
+  : null;
+
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
   healthChecks: db ? [databaseHealthCheck(db)] : [],
@@ -26,10 +31,28 @@ const app = createApp({
         tenant: {
           db,
           auth: {
-            verifyToken: supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL }),
+            verifyToken: verifyToken ?? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL }),
             resolveActor: databaseActorResolver(db),
           },
           keyring: tenantKeyring(envKeyProvider(env.FIELD_ENC_KEY)),
+        },
+      }
+    : {}),
+  // C2-03: customer sign-in through the API (alias logins, OQ-38).
+  ...(db &&
+  verifyToken &&
+  env.SUPABASE_URL &&
+  env.SUPABASE_PUBLISHABLE_KEY &&
+  env.LOGIN_ALIAS_KEY &&
+  env.PLATFORM_DOMAIN
+    ? {
+        customerLogin: {
+          db,
+          aliasKey: env.LOGIN_ALIAS_KEY,
+          platformDomain: env.PLATFORM_DOMAIN,
+          verifyToken,
+          resolveActor: databaseActorResolver(db),
+          ...supabasePasswordAuth(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY),
         },
       }
     : {}),
