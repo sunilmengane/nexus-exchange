@@ -84,12 +84,13 @@ describe('authenticate + requirePermission', () => {
   function appFor(account: ResolvedAccount | null) {
     const resolveActor: ActorResolver = async () => account;
     const app = createApp();
-    app.use('/v1/tenant/*', authenticate({ verifyToken: verify, resolveActor }));
-    app.get('/v1/tenant/transfers', requirePermission('tenant.transfer.read'), (c) => {
+    // Its own prefix: the real /v1/tenant/* routes are guarded by the app itself.
+    app.use('/test/tenant/*', authenticate({ verifyToken: verify, resolveActor }));
+    app.get('/test/tenant/transfers', requirePermission('tenant.transfer.read'), (c) => {
       const actor = c.get('actor');
       return c.json({ ctx: actor ? tenantContextOf(actor) : null });
     });
-    app.get('/v1/tenant/team', requirePermission('tenant.team.manage'), (c) => c.json({}));
+    app.get('/test/tenant/team', requirePermission('tenant.team.manage'), (c) => c.json({}));
     return app;
   }
   const get = async (app: ReturnType<typeof appFor>, path: string, jwt?: string) =>
@@ -97,7 +98,7 @@ describe('authenticate + requirePermission', () => {
   const code = async (res: Response) => ((await res.json()) as { code: string }).code;
 
   it('lets an active staff member with the permission through, with their tenant context', async () => {
-    const res = await get(appFor(staff), '/v1/tenant/transfers', await token());
+    const res = await get(appFor(staff), '/test/tenant/transfers', await token());
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       ctx: { tenantId: TENANT, actorType: 'TENANT_STAFF', actorId: staff.accountId },
@@ -105,7 +106,7 @@ describe('authenticate + requirePermission', () => {
   });
 
   it('403 FORBIDDEN without the permission', async () => {
-    const res = await get(appFor(staff), '/v1/tenant/team', await token());
+    const res = await get(appFor(staff), '/test/tenant/team', await token());
     expect(res.status).toBe(403);
     expect(await code(res)).toBe('FORBIDDEN');
   });
@@ -118,24 +119,24 @@ describe('authenticate + requirePermission', () => {
       [appFor(null), await token()],
       [appFor({ ...staff, status: 'DISABLED' }), await token()],
     ] as const) {
-      const res = await get(app, '/v1/tenant/transfers', jwt);
+      const res = await get(app, '/test/tenant/transfers', jwt);
       expect(res.status).toBe(401);
       expect(await code(res)).toBe('UNAUTHENTICATED');
     }
   });
 
   it('rule 11: staff without two-step sign-in get MFA_REQUIRED', async () => {
-    const res = await get(appFor(staff), '/v1/tenant/transfers', await token({ aal: 'aal1' }));
+    const res = await get(appFor(staff), '/test/tenant/transfers', await token({ aal: 'aal1' }));
     expect(res.status).toBe(403);
     expect(await code(res)).toBe('MFA_REQUIRED');
   });
 
   it('tenant permissions are for tenant staff only, whatever the role table says', async () => {
     const platform: ResolvedAccount = { ...staff, actorType: 'PLATFORM_STAFF', tenantId: null };
-    expect((await get(appFor(platform), '/v1/tenant/transfers', await token())).status).toBe(403);
+    expect((await get(appFor(platform), '/test/tenant/transfers', await token())).status).toBe(403);
     const customer: ResolvedAccount = { ...staff, actorType: 'CUSTOMER' };
     expect(
-      (await get(appFor(customer), '/v1/tenant/transfers', await token({ aal: 'aal1' }))).status,
+      (await get(appFor(customer), '/test/tenant/transfers', await token({ aal: 'aal1' }))).status,
     ).toBe(403);
   });
 });

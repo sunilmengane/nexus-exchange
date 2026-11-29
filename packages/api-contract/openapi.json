@@ -6,6 +6,14 @@
     "description": "Generated from the route definitions in apps/api (11). Do not edit the generated document."
   },
   "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Supabase access token; staff need two-step sign-in (AAL2)."
+      }
+    },
     "schemas": {
       "Problem": {
         "type": "object",
@@ -108,6 +116,120 @@
           "status",
           "checks"
         ]
+      },
+      "TenantCustomer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "emailMasked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "t•••@mail.co.uk"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "INDIVIDUAL",
+              "BUSINESS"
+            ]
+          },
+          "tier": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "staffStatus": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "tone": {
+                "type": "string",
+                "enum": [
+                  "success",
+                  "info",
+                  "danger",
+                  "warning",
+                  "neutral"
+                ]
+              },
+              "group": {
+                "type": "string",
+                "enum": [
+                  "ACTIVE",
+                  "NEEDS_REVIEW",
+                  "ONBOARDING",
+                  "RESTRICTED",
+                  "CLOSED"
+                ]
+              }
+            },
+            "required": [
+              "label",
+              "tone",
+              "group"
+            ]
+          },
+          "riskBand": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH",
+              null
+            ]
+          },
+          "sentLifetime": {
+            "type": "object",
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^-?\\d+$"
+              },
+              "currency": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 3
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ]
+          },
+          "joinedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "name",
+          "emailMasked",
+          "type",
+          "tier",
+          "staffStatus",
+          "riskBand",
+          "sentLifetime",
+          "joinedAt"
+        ]
       }
     },
     "parameters": {}
@@ -156,6 +278,223 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DeepHealth"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenant/customers": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Customers of the signed-in staff member’s tenant (T03)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL",
+                "INDIVIDUAL",
+                "BUSINESS",
+                "NEEDS_REVIEW",
+                "RESTRICTED"
+              ],
+              "default": "ALL"
+            },
+            "required": false,
+            "name": "filter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 60,
+              "default": "",
+              "description": "Reference prefix, exact full name or exact email (names are encrypted: no partial match)."
+            },
+            "required": false,
+            "description": "Reference prefix, exact full name or exact email (names are encrypted: no partial match).",
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of customers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TenantCustomer"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenant/customers/counts": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "How many customers each T03 filter shows",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 60,
+              "default": "",
+              "description": "Reference prefix, exact full name or exact email (names are encrypted: no partial match)."
+            },
+            "required": false,
+            "description": "Reference prefix, exact full name or exact email (names are encrypted: no partial match).",
+            "name": "q",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Counts per filter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ALL": {
+                      "type": "integer"
+                    },
+                    "INDIVIDUAL": {
+                      "type": "integer"
+                    },
+                    "BUSINESS": {
+                      "type": "integer"
+                    },
+                    "NEEDS_REVIEW": {
+                      "type": "integer"
+                    },
+                    "RESTRICTED": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "ALL",
+                    "INDIVIDUAL",
+                    "BUSINESS",
+                    "NEEDS_REVIEW",
+                    "RESTRICTED"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
