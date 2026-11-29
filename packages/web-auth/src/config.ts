@@ -1,11 +1,11 @@
-// story: P1-05 · The console's Supabase project: URL and publishable (anon) key, public by design
-// (13 §2: the service role key never reaches the console). Missing values fail loudly.
+// story: P1-05, C2-03 · The web app's Supabase project: URL and publishable (anon) key, public by design
+// (13 §2: the service role key never reaches a web app). Missing values fail loudly.
 export function supabaseConfig(): { url: string; key: string } {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) {
     throw new Error(
-      'NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY must be set (apps/console/.env.local)',
+      'NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY must be set (see the app’s .env.local)',
     );
   }
   return { url, key };

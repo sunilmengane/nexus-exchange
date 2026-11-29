@@ -1,0 +1,29 @@
+{
+  "name": "@nexus/web-auth",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./server": "./src/server.ts",
+    "./two-step": "./src/two-step.tsx"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nexus/i18n": "workspace:*",
+    "@nexus/ui": "workspace:*",
+    "@supabase/ssr": "0.12.7",
+    "@supabase/supabase-js": "2.119.2"
+  },
+  "peerDependencies": {
+    "next": "^15.5.0",
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "next": "15.5.29",
+    "react": "19.1.10"
+  }
+}

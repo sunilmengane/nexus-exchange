@@ -4,7 +4,7 @@
 // the API, unit tests) the sample mock is used.
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
-import { createSupabaseServer } from '../supabase/server';
+import { createSupabaseServer } from '@nexus/web-auth/server';
 import { pageSchema, tenantCustomerSchema, type Page, type TenantCustomer } from './schemas';
 import { getTenantApi, type CustomerFilter } from './tenant-api';
 

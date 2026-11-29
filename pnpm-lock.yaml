@@ -92,6 +92,9 @@ importers:
       '@nexus/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@nexus/web-auth':
+        specifier: workspace:*
+        version: link:../../packages/web-auth
       '@supabase/ssr':
         specifier: 0.12.7
         version: 0.12.7(@supabase/supabase-js@2.119.2)
@@ -247,6 +250,31 @@ importers:
         version: 19.1.10(react@19.1.10)
 
   packages/ui-native: {}
+
+  packages/web-auth:
+    dependencies:
+      '@nexus/i18n':
+        specifier: workspace:*
+        version: link:../i18n
+      '@nexus/ui':
+        specifier: workspace:*
+        version: link:../ui
+      '@supabase/ssr':
+        specifier: 0.12.7
+        version: 0.12.7(@supabase/supabase-js@2.119.2)
+      '@supabase/supabase-js':
+        specifier: 2.119.2
+        version: 2.119.2
+    devDependencies:
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      next:
+        specifier: 15.5.29
+        version: 15.5.29(@playwright/test@1.65.1)(@types/node@22.20.7)(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
+      react:
+        specifier: 19.1.10
+        version: 19.1.10
 
 packages:
 

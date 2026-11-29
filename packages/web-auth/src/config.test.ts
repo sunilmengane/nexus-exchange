@@ -4,11 +4,21 @@ import { safeNext } from './config';
 
 describe('safeNext', () => {
   it('keeps same-site paths with their query', () => {
-    expect(safeNext('/t/nexus/customers?filter=BUSINESS')).toBe('/t/nexus/customers?filter=BUSINESS');
+    expect(safeNext('/t/nexus/customers?filter=BUSINESS')).toBe(
+      '/t/nexus/customers?filter=BUSINESS',
+    );
   });
 
   it('refuses anything that could leave the site', () => {
-    for (const bad of ['https://evil.test', '//evil.test/x', '/\\evil.test','evil.test', '', null, undefined]) {
+    for (const bad of [
+      'https://evil.test',
+      '//evil.test/x',
+      '/\\evil.test',
+      'evil.test',
+      '',
+      null,
+      undefined,
+    ]) {
       expect(safeNext(bad)).toBe('/');
     }
   });

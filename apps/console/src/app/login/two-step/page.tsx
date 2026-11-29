@@ -3,10 +3,10 @@
 // code only once, at enrolment.
 import { t } from '@nexus/i18n';
 import type { Metadata } from 'next';
-import { safeNext, supabaseConfig } from '../../../lib/supabase/config';
-import { TwoStep } from './two-step';
+import { safeNext, supabaseConfig } from '@nexus/web-auth';
+import { TwoStep } from '@nexus/web-auth/two-step';
 
-export const metadata: Metadata = { title: t('console.twoStep.title') };
+export const metadata: Metadata = { title: t('auth.twoStep.title') };
 
 export default async function TwoStepPage({
   searchParams,

@@ -3,7 +3,7 @@
 import { t } from '@nexus/i18n';
 import { Alert, Button, Card, Input, Label } from '@nexus/ui';
 import type { Metadata } from 'next';
-import { safeNext } from '../../lib/supabase/config';
+import { safeNext } from '@nexus/web-auth';
 import { signIn } from './actions';
 
 export const metadata: Metadata = { title: t('console.login.title') };
