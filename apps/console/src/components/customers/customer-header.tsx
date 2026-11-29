@@ -8,12 +8,14 @@ import type { ReactNode } from 'react';
 import type { TenantCustomerDetail } from '../../lib/api/schemas';
 import { RISK, TYPE, customerStatusText } from './customers-table';
 
-/** "T2" -> "Tier 2", "B2" -> "Business tier 2"; an unknown code is shown as it is. */
+/** "T2" -> "Tier 2", "B2" -> "Business tier 2", "BUSINESS" -> "Business"; unknown codes as they are. */
 export function tierText(code: string): string {
   const personal = /^T(\d)$/.exec(code);
   if (personal?.[1]) return t('console.c360.tier', { n: personal[1] });
   const business = /^B(\d)$/.exec(code);
   if (business?.[1]) return t('console.c360.businessTier', { n: business[1] });
+  // 09 §3: businesses have the single tier BUSINESS (limits per approval).
+  if (code === 'BUSINESS') return t('console.cust.type.BUSINESS');
   return code;
 }
 

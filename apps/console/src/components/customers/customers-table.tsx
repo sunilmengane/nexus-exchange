@@ -84,13 +84,15 @@ export function CustomersTable({
                   >
                     {c.name}
                   </NextLink>
-                  <p className="text-muted-foreground text-xs">{c.emailMasked}</p>
+                  {c.emailMasked ? (
+                    <p className="text-muted-foreground text-xs">{c.emailMasked}</p>
+                  ) : null}
                 </div>
               </div>
             </TableCell>
             <TableCell className="text-muted-foreground">{c.ref}</TableCell>
             <TableCell>{t(TYPE[c.type])}</TableCell>
-            <TableCell>{c.tier ?? none}</TableCell>
+            <TableCell>{c.tier === 'BUSINESS' ? t(TYPE.BUSINESS) : (c.tier ?? none)}</TableCell>
             <TableCell>
               <StatusChip tone={c.staffStatus.tone}>
                 {customerStatusText(c.staffStatus.label)}

@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
-    "start": "tsx src/server.ts",
+    "dev": "tsx watch --env-file-if-exists=.env.local src/server.ts",
+    "start": "tsx --env-file-if-exists=.env.local src/server.ts",
     "api:generate": "tsx scripts/generate-contract.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "seed:sample": "tsx --env-file-if-exists=.env.local scripts/seed-sample-customers.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.11",

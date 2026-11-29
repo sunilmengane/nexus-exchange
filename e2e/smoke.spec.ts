@@ -67,6 +67,14 @@ test.describe('tenant console (signed in)', () => {
     await expect(page).toHaveURL(/\/t\/nexus\/transactions$/);
   });
 
+  test('the customers list is real data: names decrypted, exact-name search', async ({ page }) => {
+    await page.goto(`${CONSOLE}/t/nexus/customers?q=tunde%20adebayo`);
+    const rows = page.getByRole('row');
+    await expect(rows.filter({ hasText: 'Tunde Adebayo' })).toHaveCount(1);
+    await expect(rows.filter({ hasText: 't•••@mail.test' })).toHaveCount(1);
+    await expect(rows.filter({ hasText: 'Kemi Alade' })).toHaveCount(0);
+  });
+
   test('a customer opens their 360 from the customers list', async ({ page }) => {
     await page.goto(`${CONSOLE}/t/nexus/customers`);
     await page.getByRole('link', { name: 'Tunde Adebayo' }).click();

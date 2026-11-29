@@ -79,7 +79,9 @@ describe('customers (T2-01)', () => {
   it('masks emails (rule 11) and never returns the full address', async () => {
     expect(maskEmail('tunde.a@mail.co.uk')).toBe('t•••@mail.co.uk');
     const page = await api.listCustomers();
-    expect(page.data.every((c) => /^.•••@/.test(c.emailMasked))).toBe(true);
+    expect(page.data.every((c) => c.emailMasked !== null && /^.•••@/.test(c.emailMasked))).toBe(
+      true,
+    );
     expect(JSON.stringify(page, (_, v) => (typeof v === 'bigint' ? '' : v))).not.toContain(
       'tunde.a@',
     );

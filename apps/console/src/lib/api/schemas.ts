@@ -147,7 +147,11 @@ export const tenantCustomerSchema = z.object({
   ref: z.string().regex(/^(CUS|BUS)-\d{5}$/),
   name: z.string().min(1),
   /** Masked by the API (rule 11): first letter and domain only. */
-  emailMasked: z.string().regex(/^.•••@.+$/),
+  /** Null when no login account acts for the customer (e.g. a business set up by staff). */
+  emailMasked: z
+    .string()
+    .regex(/^.•••@.+$/)
+    .nullable(),
   type: z.enum(['INDIVIDUAL', 'BUSINESS']),
   tier: z.string().nullable(),
   staffStatus: z.object({
