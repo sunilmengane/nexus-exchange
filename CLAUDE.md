@@ -22,6 +22,7 @@ pnpm + Turborepo · Node 22 · TypeScript strict · `apps/api`: **Hono** + @hono
 pnpm i                       # install
 supabase start               # local Postgres/Auth/Storage/Realtime (Docker)
 pnpm db:reset                # supabase db reset: migrations + seed (fake data only)
+pnpm db:seed:sample          # local sample customers, encrypted like real ones (apps/api/.env.local: DATABASE_URL_DIRECT, FIELD_ENC_KEY)
 supabase migration new <name> # the ONLY way to create a schema change
 pnpm dev                     # api + customer-web + console against the local stack, mock connectors
 pnpm test                    # unit + dom | pnpm test:integration (needs supabase start) | pnpm test:db (pgTAP) | pnpm test:isolation | pnpm test:e2e

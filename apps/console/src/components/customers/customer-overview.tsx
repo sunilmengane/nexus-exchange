@@ -89,7 +89,7 @@ export function CustomerOverview({ customer, now }: { customer: TenantCustomerDe
             </div>
           </CardHeader>
           <dl>
-            <Field label={t('console.c360.email')}>{customer.emailMasked}</Field>
+            <Field label={t('console.c360.email')}>{customer.emailMasked ?? notGiven}</Field>
             <Field label={t('console.c360.phone')}>{personal.phoneMasked}</Field>
             <Field label={t('console.c360.dob')}>{personal.dateOfBirthMasked ?? notGiven}</Field>
             <Field label={t('console.c360.address')}>{personal.addressMasked ?? notGiven}</Field>

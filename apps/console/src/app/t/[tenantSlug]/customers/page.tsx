@@ -7,7 +7,8 @@ import type { Metadata } from 'next';
 import NextLink from 'next/link';
 import { ListToolbar } from '../../../../components/list-toolbar';
 import { CustomersTable } from '../../../../components/customers/customers-table';
-import { getTenantApi, type CustomerFilter } from '../../../../lib/api/tenant-api';
+import { customersSource } from '../../../../lib/api/customers-source';
+import type { CustomerFilter } from '../../../../lib/api/tenant-api';
 import { listHref, parseListQuery } from '../../../../lib/list-params';
 
 export const metadata: Metadata = { title: t('console.nav.customers') };
@@ -43,25 +44,25 @@ export default async function CustomersPage({
   const [{ tenantSlug }, raw] = await Promise.all([params, searchParams]);
   const { filter, q, cursor } = parseListQuery(raw, FILTERS);
   const path = `/t/${tenantSlug}/customers`;
-  const api = getTenantApi();
+  const source = customersSource();
   const now = new Date();
   const chipFilters: CustomerFilter[] = ['ALL', ...FILTERS];
-  const [page, all, ...counts] = await Promise.all([
-    api.listCustomers({ limit: PAGE_SIZE, cursor, filter, q }),
-    api.listCustomers({ limit: 200 }),
-    // The mock counts by listing; the real API should return counts with the list (P19-02).
-    ...chipFilters.map((f) =>
-      api.listCustomers({ limit: 200, filter: f, q }).then((p) => p.data.length),
-    ),
+  const [page, newest, counts, totals] = await Promise.all([
+    source.list({ limit: PAGE_SIZE, cursor, filter, q }),
+    // Newest first: enough to count this month's sign-ups.
+    source.list({ limit: 200, cursor: null, filter: 'ALL', q: '' }),
+    source.counts(q),
+    // The header counts the whole customer base, whatever the search.
+    q ? source.counts('') : null,
   ]);
-  const newThisMonth = all.data.filter((c) => sameLondonMonth(new Date(c.joinedAt), now)).length;
+  const newThisMonth = newest.data.filter((c) => sameLondonMonth(new Date(c.joinedAt), now)).length;
 
   return (
     <>
       <PageHeader
         title={t('console.nav.customers')}
         description={t('console.cust.description', {
-          count: all.data.length.toLocaleString('en-GB'),
+          count: (totals ?? counts).ALL.toLocaleString('en-GB'),
           newCount: newThisMonth.toLocaleString('en-GB'),
         })}
       />
@@ -71,10 +72,10 @@ export default async function CustomersPage({
         q={q}
         chipsLabel={t('console.cust.filter.label')}
         searchLabel={t('console.cust.search')}
-        chips={chipFilters.map((f, i) => ({
+        chips={chipFilters.map((f) => ({
           value: f,
           label: t(CHIP[f] ?? 'console.cust.filter.ALL'),
-          count: counts[i] ?? 0,
+          count: counts[f as keyof typeof counts] ?? 0,
         }))}
       />
       <Card className="p-0">

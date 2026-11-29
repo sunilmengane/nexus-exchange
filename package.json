@@ -20,6 +20,7 @@
     "test:isolation": "echo \"not scaffolded yet (P22-07): tenant isolation suite\" && exit 1",
     "test:e2e": "playwright test",
     "db:reset": "supabase db reset",
+    "db:seed:sample": "pnpm --filter @nexus/api seed:sample",
     "db:types": "echo \"not scaffolded yet (P22-01): generate Kysely types from the local DB\" && exit 1",
     "api:generate": "pnpm --filter @nexus/api api:generate"
   },

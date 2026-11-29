@@ -82,10 +82,19 @@ jobs:
           eval "$(supabase status -o env | grep -E '^(API_URL|PUBLISHABLE_KEY)=')"
           echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
           echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$PUBLISHABLE_KEY" >> "$GITHUB_ENV"
+          # The API (T2-01): same local database and Auth, and a field-encryption master key made
+          # for this run only (it encrypts the sample customers seeded below).
+          echo "SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "DATABASE_URL=postgresql://app_user.pooler-dev:local_app_user_only@127.0.0.1:56429/postgres" >> "$GITHUB_ENV"
+          echo "DATABASE_URL_DIRECT=postgresql://postgres:postgres@127.0.0.1:56422/postgres" >> "$GITHUB_ENV"
+          echo "::add-mask::$(openssl rand -base64 32 | tee /tmp/field-key)"
+          echo "FIELD_ENC_KEY=$(cat /tmp/field-key)" >> "$GITHUB_ENV" && rm /tmp/field-key
       - uses: pnpm/action-setup@v5
       - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
+      - name: Sample customers for the sample tenant, encrypted like real data
+        run: pnpm db:seed:sample
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e
       - if: failure()
