@@ -67,11 +67,21 @@ jobs:
       - run: pnpm test:integration
 
   # W1 hello slice (34 row 18) · 19: Playwright smoke against the API and production builds of both
-  # apps (started by playwright.config.ts). On failure the report and traces are kept for 7 days.
+  # apps (started by playwright.config.ts), signing in as the seeded local staff member through the
+  # local Supabase Auth (P1-05). On failure the report and traces are kept for 7 days.
   e2e-smoke:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v3
+        with: { version: '${{ env.SUPABASE_CLI_VERSION }}' }
+      - name: Start Postgres, the pooler and Auth (migrations + seed, incl. the sample staff member)
+        run: supabase start -x realtime,storage-api,imgproxy,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector
+      - name: Local Supabase URL and publishable key for the console (local demo values only)
+        run: |
+          eval "$(supabase status -o env | grep -E '^(API_URL|PUBLISHABLE_KEY)=')"
+          echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$PUBLISHABLE_KEY" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v5
       - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
