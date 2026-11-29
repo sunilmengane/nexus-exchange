@@ -2,8 +2,8 @@
 // story: P1-05 · Password step of staff sign-in. The same message for every failure (wrong email,
 // wrong password, no account), so the form never tells anyone which emails have accounts.
 import { redirect } from 'next/navigation';
-import { safeNext } from '../../lib/supabase/config';
-import { createSupabaseServer } from '../../lib/supabase/server';
+import { safeNext } from '@nexus/web-auth';
+import { createSupabaseServer } from '@nexus/web-auth/server';
 
 export async function signIn(formData: FormData) {
   const email = String(formData.get('email') ?? '')
