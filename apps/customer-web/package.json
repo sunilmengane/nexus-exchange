@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@hookform/resolvers": "7.0.9",
+    "@nexus/api-contract": "workspace:*",
     "@nexus/core": "workspace:*",
     "@nexus/i18n": "workspace:*",
     "@nexus/ui": "workspace:*",

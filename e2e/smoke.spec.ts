@@ -1,0 +1,70 @@
+// W1 hello slice (34 row 18) · e2e-smoke: the API is up, both apps reach it, and the main screens
+// render and respond. Sample data only (the screens still read the mock APIs).
+import { expect, test } from '@playwright/test';
+
+const API = process.env.E2E_API_URL ?? 'http://localhost:3002';
+const WEB = process.env.E2E_WEB_URL ?? 'http://localhost:3000';
+const CONSOLE = process.env.E2E_CONSOLE_URL ?? 'http://localhost:3001';
+
+test.describe('hello slice: apps reach the API', () => {
+  test('the API answers /health', async ({ request }) => {
+    const res = await request.get(`${API}/health`);
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toEqual({ status: 'ok' });
+    expect(res.headers()['x-request-id']).toBeTruthy();
+  });
+
+  for (const [app, base] of [
+    ['customer-web', WEB],
+    ['console', CONSOLE],
+  ] as const) {
+    test(`${app} reaches the API`, async ({ request }) => {
+      const res = await request.get(`${base}/api/health`);
+      expect(res.status()).toBe(200);
+      expect(await res.json()).toEqual({ status: 'ok', app, api: 'ok' });
+    });
+  }
+});
+
+test.describe('customer web', () => {
+  test('home shows the calculator and recent transfers', async ({ page }) => {
+    await page.goto(WEB);
+    await expect(page).toHaveURL(/\/home$/);
+    await expect(page.getByText('How much will they get?')).toBeVisible();
+    await expect(page.getByText('Recent transfers')).toBeVisible();
+  });
+
+  test('send money opens', async ({ page }) => {
+    await page.goto(`${WEB}/send`);
+    await expect(page.getByRole('heading', { name: 'Send money' })).toBeVisible();
+  });
+});
+
+test.describe('tenant console', () => {
+  test('overview shows the KPIs and what needs attention', async ({ page }) => {
+    await page.goto(CONSOLE);
+    await expect(page).toHaveURL(/\/t\/nexus\/overview$/);
+    await expect(page.getByText('Volume sent')).toBeVisible();
+    await expect(page.getByText('Needs attention')).toBeVisible();
+  });
+
+  test('a transfer opens in the side panel and Escape closes it', async ({ page }) => {
+    await page.goto(`${CONSOLE}/t/nexus/transactions`);
+    const first = page.getByRole('link', { name: /^Open transfer NX-/ }).first();
+    const ref = ((await first.getAttribute('aria-label')) ?? '').replace('Open transfer ', '');
+    await first.click();
+    const panel = page.getByRole('dialog', { name: ref });
+    await expect(panel).toBeVisible();
+    await expect(panel.getByText('Timeline')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await expect(page).toHaveURL(/\/t\/nexus\/transactions$/);
+  });
+
+  test('a customer opens their 360 from the customers list', async ({ page }) => {
+    await page.goto(`${CONSOLE}/t/nexus/customers`);
+    await page.getByRole('link', { name: 'Tunde Adebayo' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Tunde Adebayo' })).toBeVisible();
+    await expect(page.getByText('Limits and usage')).toBeVisible();
+  });
+});
