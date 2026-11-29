@@ -79,7 +79,13 @@ describe('OpenAPI contract (P19-02)', () => {
   it('documents the health routes and the Problem schema as OpenAPI 3.1', () => {
     const doc = openApiDocument(createApp());
     expect(doc.openapi).toBe('3.1.0');
-    expect(Object.keys(doc.paths ?? {})).toEqual(['/health', '/health/deep']);
+    expect(Object.keys(doc.paths ?? {})).toEqual([
+      '/health',
+      '/health/deep',
+      '/v1/tenant/customers',
+      '/v1/tenant/customers/counts',
+    ]);
+    expect(doc.components?.securitySchemes).toHaveProperty('bearer');
     expect(doc.components?.schemas).toHaveProperty('Problem');
   });
 });

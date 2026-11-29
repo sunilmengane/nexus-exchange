@@ -6,6 +6,7 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { requestContext, type AppEnv } from './http/context';
 import { logUnexpected, problem, problemSchema, toAppError } from './http/problem';
 import { registerHealthRoutes, type HealthCheck } from './http/routes/health';
+import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
 import { registerJobRoutes, type WorkerDeps } from './worker/routes';
 
 export interface AppDeps {
@@ -13,6 +14,9 @@ export interface AppDeps {
   healthChecks?: readonly HealthCheck[];
   /** Test seam for RequestContext.receivedAt. */
   now?: () => Date;
+  /** /v1/tenant/* (T2-01): auth, the app_user pool and the field-encryption keyring. Without it the
+   *  routes still exist (and are in the contract) but refuse every request with 401. */
+  tenant?: TenantRouteDeps;
   /** /internal/jobs/* (P22-03); left out when the platform pool or job secrets are not configured. */
   worker?: WorkerDeps;
 }
@@ -40,8 +44,15 @@ export function createApp(deps: AppDeps = {}) {
 
   app.use('*', requestContext(deps.now));
   app.openAPIRegistry.register('Problem', problemSchema);
+  app.openAPIRegistry.registerComponent('securitySchemes', 'bearer', {
+    type: 'http',
+    scheme: 'bearer',
+    bearerFormat: 'JWT',
+    description: 'Supabase access token; staff need two-step sign-in (AAL2).',
+  });
 
   registerHealthRoutes(app, deps.healthChecks ?? []);
+  registerTenantCustomerRoutes(app, deps.tenant);
   // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).
   if (deps.worker) registerJobRoutes(app, deps.worker);
 
