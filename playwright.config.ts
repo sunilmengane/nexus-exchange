@@ -16,7 +16,15 @@ export default defineConfig({
   retries: CI ? 1 : 0,
   reporter: CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: { trace: 'retain-on-failure', screenshot: 'only-on-failure' },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    // Signs the sample staff member in once (e2e/console.setup.ts) for the console tests.
+    { name: 'setup', testMatch: /console.setup.ts/ },
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'] },
+      dependencies: ['setup'],
+    },
+  ],
   metadata: { apiUrl: API_URL, webUrl: WEB_URL, consoleUrl: CONSOLE_URL },
   // Only start servers when testing locally built apps (not deployed URLs).
   ...(startServers

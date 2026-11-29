@@ -14,6 +14,8 @@
     "@nexus/core": "workspace:*",
     "@nexus/i18n": "workspace:*",
     "@nexus/ui": "workspace:*",
+    "@supabase/ssr": "0.12.7",
+    "@supabase/supabase-js": "2.119.2",
     "lucide-react": "1.82.0",
     "next": "15.5.29",
     "react": "19.1.10",

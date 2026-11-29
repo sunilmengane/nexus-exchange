@@ -49,3 +49,6 @@ Thumbs.db
 
 # Local-only reference material (client commercial docs: proposal, decks, research). Kept on disk, not in git.
 docs/reference/
+
+# Playwright saved sessions and TOTP bookkeeping (local test runs only).
+e2e/.auth/
