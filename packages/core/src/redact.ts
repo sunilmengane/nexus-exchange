@@ -98,3 +98,13 @@ export function redactForAudit(value: unknown): unknown {
   };
   return walk(value);
 }
+
+/**
+ * Rule 11 masked display of an email: first character and domain, "tunde.a@mail.co.uk" ->
+ * "t•••@mail.co.uk". Anything that is not an email is fully masked.
+ */
+export function maskEmail(email: string): string {
+  const at = email.lastIndexOf('@');
+  if (at < 1 || at === email.length - 1) return '•••';
+  return `${email.slice(0, 1)}•••@${email.slice(at + 1)}`;
+}

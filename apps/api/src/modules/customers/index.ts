@@ -1,0 +1,9 @@
+// story: T2-01 · The customers module (08 §4: customer.*): what other modules and routes may use.
+export {
+  CUSTOMER_FILTERS,
+  countCustomers,
+  listCustomers,
+  type CustomerFilter,
+  type CustomerListItem,
+  type ListCustomersParams,
+} from './list-customers';

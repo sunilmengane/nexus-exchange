@@ -1,6 +1,6 @@
 // story: P16-01 · rule 11
 import { describe, expect, it } from 'vitest';
-import { REDACTED, isSensitiveKey, redactForAudit } from './redact';
+import { REDACTED, isSensitiveKey, maskEmail, redactForAudit } from './redact';
 
 describe('redactForAudit (rule 11)', () => {
   it('masks personal data, account numbers and secrets at any depth, keeps the rest', () => {
@@ -60,5 +60,17 @@ describe('redactForAudit (rule 11)', () => {
     }
     for (const k of ['status', 'amountMinor', 'bankName', 'tier'])
       expect(isSensitiveKey(k)).toBe(false);
+  });
+});
+
+describe('maskEmail (rule 11)', () => {
+  it('keeps only the first character and the domain', () => {
+    expect(maskEmail('tunde.a@mail.co.uk')).toBe('t•••@mail.co.uk');
+    expect(maskEmail('a@b.test')).toBe('a•••@b.test');
+  });
+
+  it('fully masks anything that is not an email', () => {
+    for (const bad of ['', 'no-at-sign', '@domain.test', 'local@'])
+      expect(maskEmail(bad)).toBe('•••');
   });
 });
