@@ -21,9 +21,10 @@ test('a wrong password gets the same message as an unknown email', async ({ page
     await page.getByLabel('Work email').fill(email);
     await page.getByLabel('Password').fill(password);
     await page.getByRole('button', { name: 'Sign in' }).click();
-    await expect(page.getByRole('alert')).toHaveText(
-      'That email and password do not match an account. Check them and try again.',
-    );
+    // Next.js adds its own (empty) role=alert route announcer, so look for the message itself.
+    await expect(
+      page.getByText('That email and password do not match an account. Check them and try again.'),
+    ).toBeVisible();
   }
 });
 
@@ -37,7 +38,7 @@ test('a password alone does not open the console (two-step is required)', async 
   await expect(page).toHaveURL(/\/login\/two-step/);
   await page.getByLabel('6-digit code').fill('000000');
   await page.getByRole('button', { name: 'Confirm' }).click();
-  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByText('That code did not work', { exact: false })).toBeVisible();
 });
 
 test('signing out ends the session', async ({ page }) => {
