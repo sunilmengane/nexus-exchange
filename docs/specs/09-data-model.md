@@ -19,6 +19,7 @@ create policy tenant_isolation on x for all to app_user
   using (tenant_id = app.tenant_id()) with check (tenant_id = app.tenant_id());
 ```
    Customer-owned rows add `and customer_id = app.customer_id()` for customer actors via a second, restrictive policy.
+   **Exception (ADR-022):** `ledger.account`, `journal` and `entry` have a nullable `tenant_id` (NULL = platform row), so they write the same `tenant_isolation` policy out by hand (enabled + forced) instead of calling `app.enable_tenant_rls()`; platform rows match no tenant context.
 4. **Auth link.** `identity.user_account.auth_user_id → auth.users.id`. Custom Access Token hook function `identity.custom_access_token_hook(event jsonb)` (`security definer`, granted to `supabase_auth_admin` only) reads `identity.user_account` and memberships and adds claims `tenant_id`, `actor_type`, `customer_id`, `roles`. Claims are hints; the API re-reads permissions.
 5. **Storage.** Buckets: `quarantine` (private, 24 h lifecycle), `documents` (private), `exports` (private, 7-day cleanup job), `statements` (private), `branding-public` (public, logos/favicons only). Policies on `storage.objects` deny `anon`/`authenticated` except signed URLs issued by the API.
 6. **Realtime.** Private Broadcast only; policy on `realtime.messages` allows `authenticated` to receive on topics whose `tenant:{id}` matches the JWT claim and, for customers, `customer:{id}` matches.
@@ -183,7 +184,7 @@ ledger.period(period pk, status ('OPEN','CLOSED'), closed_by, closed_at)
 -- Constraint trigger: on commit, sum(debits) = sum(credits) per currency per journal.
 -- ledger.entry and ledger.journal: UPDATE/DELETE revoked from app role.
 -- As built in P3-01b (ADR-022): ledger.account_template(template pk, type, normal_side, scope, keyed_by) mirrors 10 §2;
---   account.purpose references it, account.party holds the provider/partner code, account.status in ('ACTIVE','FROZEN','CLOSED');
+--   account.purpose references it, account.party holds the provider/partner code, customer codes CUSTOMER_WALLET:{tenantId}:{customerId}:CCY, account.status in ('ACTIVE','FROZEN','CLOSED');
 --   journal.request_hash (replay with other lines is refused); entry.account_scope copied from the account
 --   (foreign key (account_id, currency, account_scope) also enforces entry currency = account currency).
 --   app roles have SELECT only; writes go through ledger.post_journal / ensure_account (platform variants for app_platform).

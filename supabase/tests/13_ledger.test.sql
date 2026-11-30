@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(46);
+select plan(58);
 
 -- Fixtures as postgres (owner): accounts through the platform entry point, ids kept by name.
 create temporary table acct (name text primary key, id uuid not null);
@@ -71,8 +71,14 @@ select is((select tenant_id from ledger.ensure_account('SAFEGUARD_BANK', 'GBP'))
   'ensure_account returns platform accounts (no tenant) for posting');
 select throws_ok($$ select ledger.ensure_account('TRANSFER_PAYABLE', 'gbp') $$, 'NXL01', null,
   'ensure_account refuses a malformed currency');
-select throws_ok($$ select ledger.ensure_account('PAYIN_CLEARING', 'GBP') $$, 'NXL01', null,
-  'ensure_account refuses missing dimensions');
+select throws_ok($$ select ledger.ensure_account('TRANSFER_PAYABLE', 'ZZZ') $$, 'NXL01', null,
+  'ensure_account refuses currencies outside BR-MN-01');
+select throws_ok($$ select ledger.ensure_account('PAYIN_CLEARING', 'GBP', null, 'NEWPROVIDER') $$, 'NXL01',
+  'LEDGER_REJECTED UNKNOWN_ACCOUNT platform accounts are provisioned by the platform',
+  'a tenant request finds platform accounts but never creates one (review #78)');
+select is((select code from ledger.ensure_account('CUSTOMER_WALLET', 'GBP', 'c3000000-0000-4000-8000-0000000000c3')),
+  'CUSTOMER_WALLET:a0000000-0000-4000-8000-00000000000a:c3000000-0000-4000-8000-0000000000c3:GBP',
+  'customer account codes carry the tenant (no squatting across tenants, review #78)');
 
 -- P-01 pay-in (10 §3): £503.00.
 create temporary table posted (name text primary key, id uuid);
@@ -80,6 +86,9 @@ grant select, insert on posted to app_user, app_platform;
 insert into posted select 'p01', ledger.post_journal(pg_temp.jr('PAYIN_SETTLED',
   'd1000000-0000-4000-8000-0000000000d1', pg_temp.ln('sg', 'DEBIT', '50300'), pg_temp.ln('tpA', 'CREDIT', '50300')));
 select isnt((select id from posted where name = 'p01'), null, 'P-01 posts and returns the journal id');
+select lives_ok($$ set constraints all immediate $$,
+  'the commit-time balance check passes while still connected as app_user (review #78)');
+set constraints all deferred;  -- back to the default for the rest of the test
 select results_eq(
   $$ select tenant_id, period, created_by from ledger.journal $$,
   $$ values ('a0000000-0000-4000-8000-00000000000a'::uuid, to_char((now() at time zone 'Europe/London')::date, 'YYYY-MM'),
@@ -131,6 +140,25 @@ select throws_ok($$ select ledger.post_journal(pg_temp.jr('X_EVENT', 'd2000000-0
             pg_temp.ln('sg', 'DEBIT', '100'), pg_temp.ln('tpA', 'CREDIT', '100'))
             || '{"tenantId":"b0000000-0000-4000-8000-00000000000b"}') $$,
   'NXL01', null, 'the tenant comes from the context, never the payload');
+select throws_ok($$ select ledger.post_journal(pg_temp.jr('X_EVENT', 'd2000000-0000-4000-8000-0000000000d2',
+            pg_temp.ln('sg', 'DEBIT', '100'), pg_temp.ln('tpA', 'CREDIT', '100')) || '{"valueDate":"2020-01-01"}') $$,
+  'NXL01', 'LEDGER_REJECTED BAD_VALUE_DATE value dates are set by platform jobs only',
+  'tenant requests cannot back-date postings (review #78)');
+
+-- Reversals (10 §1.2): exact mirror, once, never of a reversal.
+create function pg_temp.rev(event text, amount text, of_name text) returns jsonb language sql as $f$
+  select pg_temp.jr(event, 'd1000000-0000-4000-8000-0000000000d1', pg_temp.ln('sg', 'CREDIT', amount),
+                    pg_temp.ln('tpA', 'DEBIT', amount))
+         || jsonb_build_object('reversalOf', (select id from posted where name = of_name)) $f$;
+select throws_ok($$ select ledger.post_journal(pg_temp.rev('PAYIN_REVERSED', '100', 'p01')) $$,
+  'NXL01', 'LEDGER_REJECTED REVERSAL_MISMATCH', 'a reversal must mirror the original lines');
+select lives_ok($$ insert into posted select 'r01', ledger.post_journal(pg_temp.rev('PAYIN_REVERSED', '50300', 'p01')) $$,
+  'an exact mirror reverses P-01');
+select throws_ok($$ select ledger.post_journal(pg_temp.rev('PAYIN_REVERSED_AGAIN', '50300', 'p01')) $$,
+  'NXL01', 'LEDGER_REJECTED ALREADY_REVERSED', 'a journal is reversed at most once');
+select throws_ok($$ select ledger.post_journal(pg_temp.rev('REVERSAL_REVERSED', '50300', 'r01')) $$,
+  'NXL01', 'LEDGER_REJECTED BAD_REVERSAL_OF', 'a reversal is not itself reversible');
+
 select throws_ok($$ insert into ledger.journal (idempotency_key, request_hash, event_type, reference_type,
             reference_id, value_date, period) values ('X:1', repeat('a', 64), 'X_EVENT', 'transfer', '1',
             current_date, to_char(current_date, 'YYYY-MM')) $$,
@@ -167,6 +195,9 @@ select is((select count(*)::int from ledger.journal) + (select count(*)::int fro
 select throws_ok($$ select ledger.post_journal(pg_temp.jr('PAYIN_SETTLED', 'd1000000-0000-4000-8000-0000000000d1',
             pg_temp.ln('sg', 'DEBIT', '50300'), pg_temp.ln('tpB', 'CREDIT', '50300'))) $$,
   'NXL02', 'IDEMPOTENCY_KEY_REUSED', 'another tenant''s key is refused without returning its journal');
+select is((select tenant_id from ledger.ensure_account('CUSTOMER_WALLET', 'GBP', 'c1000000-0000-4000-8000-0000000000c1')),
+  'b0000000-0000-4000-8000-00000000000b'::uuid,
+  'the same customer id under tenant B is a separate account of B, never A''s (review #78)');
 
 -- Platform pool: a platform journal (no tenant), never touching tenant accounts.
 reset role;
@@ -177,6 +208,14 @@ select set_config('app.actor_id', '', true);
 select lives_ok($$ select ledger.post_platform_journal(pg_temp.jr('FX_TRADE', 'd5000000-0000-4000-8000-0000000000d5',
             pg_temp.ln('fxt', 'DEBIT', '49524'), pg_temp.ln('fxp', 'CREDIT', '49524'))) $$,
   'a platform journal posts through the platform entry point (P-03 trade)');
+select lives_ok($$ select ledger.post_platform_journal(pg_temp.jr('FX_TRADE', 'd7000000-0000-4000-8000-0000000000d7',
+            pg_temp.ln('fxt', 'DEBIT', '1'), pg_temp.ln('fxp', 'CREDIT', '1')) || '{"valueDate":"2026-11-01"}') $$,
+  'platform jobs may set a value date (settlement dates)');
+select lives_ok($$ set constraints all immediate $$,
+  'the commit-time balance check passes while connected as app_platform (review #78)');
+set constraints all deferred;  -- back to the default for the rest of the test
+select lives_ok($$ select ledger.ensure_platform_account('PAYIN_CLEARING', 'GBP', null, null, 'TRUELAYER') $$,
+  'platform accounts are provisioned on the platform pool');
 select throws_ok($$ select ledger.post_platform_journal(pg_temp.jr('X_EVENT', 'd6000000-0000-4000-8000-0000000000d6',
             pg_temp.ln('sg', 'DEBIT', '1'), pg_temp.ln('tpA', 'CREDIT', '1'))) $$,
   'NXL01', 'LEDGER_REJECTED ACCOUNT_OTHER_TENANT line 1', 'a platform journal never touches a tenant account');

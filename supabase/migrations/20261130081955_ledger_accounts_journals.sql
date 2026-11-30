@@ -6,7 +6,7 @@
 -- Platform accounts (SAFEGUARD_BANK, REV_*, ...) have no tenant, yet a tenant's transfer posts to
 -- them. app_user therefore never writes ledger tables directly: it calls ledger.post_journal() and
 -- ledger.ensure_account(), which run as the owner and re-check everything (ADR-022). The checks
--- mirror packages/core/src/ledger (P3-01a); keep the two in step.
+-- mirror packages/core/src/ledger (P3-01a, PR #75); keep the two in step (P3-01c adds a drift test).
 --
 -- Read policies (P3-01 plan, decision 2): a tenant reads its own accounts, its own journals, and
 -- entries only on its own (tenant or customer) accounts, so Client revenue lines stay hidden;
@@ -68,8 +68,9 @@ create table ledger.account (
   type text not null check (type in ('ASSET', 'LIABILITY', 'REVENUE', 'EXPENSE', 'EQUITY')),
   normal_side text not null check (normal_side in ('DEBIT', 'CREDIT')),
   scope text not null check (scope in ('PLATFORM', 'TENANT', 'CUSTOMER')),
-  -- ISO 4217. A foreign key to platform.currency follows once that table exists (09 §1).
-  currency char(3) not null check (currency ~ '^[A-Z]{3}$'),
+  -- BR-MN-01 launch currencies (as CURRENCY_EXPONENT in packages/core/src/money). Replaced by a
+  -- foreign key to platform.currency once that table exists (09 §1).
+  currency char(3) not null check (currency in ('GBP', 'EUR', 'NGN', 'USD')),
   tenant_id uuid,
   customer_id uuid,
   -- Provider or partner code for keyed platform templates (PAYIN_CLEARING, PAYOUT_PREFUND).
@@ -182,8 +183,13 @@ create trigger account_no_truncate before truncate on ledger.account
 
 -- 5. Balanced at commit (09 §10 constraint trigger), whatever wrote the rows: at least two entries,
 --    debits = credits in every currency.
+-- security definer: the check runs at COMMIT as whoever is connected (app_user, app_platform), and
+-- must see every entry of the journal, platform lines included, whatever RLS lets that role read.
+-- Fires once per row, so an N-line journal is summed N+1 times at commit (index scan on
+-- entry_journal); cheap at journal sizes, and dropping the entry trigger would let an entry added
+-- later to an old journal go unchecked.
 create or replace function ledger.check_journal_balanced() returns trigger
-  language plpgsql set search_path = ''
+  language plpgsql security definer set search_path = ''
   as $$
 declare
   j uuid;
@@ -268,7 +274,7 @@ begin
   if not found then
     raise exception 'LEDGER_REJECTED UNKNOWN_TEMPLATE' using errcode = 'NXL01';
   end if;
-  if p_currency is null or p_currency !~ '^[A-Z]{3}$' then
+  if p_currency is null or p_currency not in ('GBP', 'EUR', 'NGN', 'USD') then
     raise exception 'LEDGER_REJECTED UNKNOWN_CURRENCY' using errcode = 'NXL01';
   end if;
   if (t.scope = 'PLATFORM') <> (p_tenant is null)
@@ -278,7 +284,10 @@ begin
     raise exception 'LEDGER_REJECTED BAD_DIMENSIONS for %', p_template using errcode = 'NXL01';
   end if;
 
-  dim := case t.scope when 'CUSTOMER' then p_customer::text when 'TENANT' then p_tenant::text
+  -- Customer codes carry the tenant too, so a tenant can neither squat on nor probe for another
+  -- tenant's customer accounts by guessing a customer id (review of #78).
+  dim := case t.scope when 'CUSTOMER' then p_tenant::text || ':' || p_customer::text
+                      when 'TENANT' then p_tenant::text
                       else p_party end;
   v_code := concat_ws(':', p_template, dim, p_currency);
 
@@ -289,7 +298,7 @@ begin
   on conflict (code) do nothing;
 
   select * into a from ledger.account where code = v_code;
-  -- A customer id is unique, so an existing account under another tenant means a caller bug.
+  -- Codes embed the tenant, so this is defence in depth only.
   if a.tenant_id is distinct from p_tenant then
     raise exception 'LEDGER_REJECTED ACCOUNT_OTHER_TENANT' using errcode = 'NXL01';
   end if;
@@ -298,8 +307,8 @@ end
 $$;
 
 -- Tenant context (app_user): tenant and customer accounts are created for app.tenant_id() only; a
--- customer actor may create only its own customer accounts. Platform templates are allowed (a
--- tenant's transfer posts to them) and return only what posting needs.
+-- customer actor may create only its own customer accounts. Platform accounts are only FOUND here
+-- (a tenant's transfer posts to them), never created: they are provisioned on the platform pool.
 create or replace function ledger.ensure_account(
   p_template text, p_currency text, p_customer uuid default null, p_party text default null
 ) returns table (id uuid, code text, currency text, scope text, tenant_id uuid, status text)
@@ -316,8 +325,16 @@ begin
      and t_scope = 'CUSTOMER' then
     raise exception 'LEDGER_REJECTED ACCOUNT_OTHER_CUSTOMER' using errcode = 'NXL01';
   end if;
-  a := ledger._ensure_account(case when t_scope = 'PLATFORM' then null else app.tenant_id() end,
-                              p_template, p_currency, p_customer, p_party);
+  if t_scope = 'PLATFORM' then
+    select * into a from ledger.account x
+    where x.code = concat_ws(':', p_template, p_party, p_currency) and x.scope = 'PLATFORM';
+    if not found then
+      raise exception 'LEDGER_REJECTED UNKNOWN_ACCOUNT platform accounts are provisioned by the platform'
+        using errcode = 'NXL01';
+    end if;
+  else
+    a := ledger._ensure_account(app.tenant_id(), p_template, p_currency, p_customer, p_party);
+  end if;
   return query select a.id, a.code, a.currency::text, a.scope, a.tenant_id, a.status;
 end
 $$;
@@ -401,19 +418,34 @@ begin
     return existing.id;
   end if;
 
-  if v_reversal is not null and not exists (
-    select from ledger.journal r where r.id = v_reversal and r.tenant_id is not distinct from p_tenant
-  ) then
-    raise exception 'LEDGER_REJECTED BAD_REVERSAL_OF' using errcode = 'NXL01';
+  -- A reversal (10 §1.2) undoes one journal of the same tenant, exactly once, and is not itself
+  -- reversible (post a new journal instead). Its lines are checked to mirror the original below.
+  if v_reversal is not null then
+    if not exists (select from ledger.journal r where r.id = v_reversal
+                   and r.tenant_id is not distinct from p_tenant and r.reversal_of is null) then
+      raise exception 'LEDGER_REJECTED BAD_REVERSAL_OF' using errcode = 'NXL01';
+    end if;
+    if exists (select from ledger.journal r where r.reversal_of = v_reversal) then
+      raise exception 'LEDGER_REJECTED ALREADY_REVERSED' using errcode = 'NXL01';
+    end if;
   end if;
 
-  -- Concurrent duplicates: the second waits on the unique key, then sees the first's journal.
-  insert into ledger.journal (tenant_id, idempotency_key, request_hash, event_type, reference_type,
-                              reference_id, description, value_date, period, reversal_of, created_by)
-  values (p_tenant, v_key, v_hash, v_event, v_ref_type, v_ref_id, p ->> 'description', v_value_date,
-          to_char(v_value_date, 'YYYY-MM'), v_reversal, app.actor_id())
-  on conflict (idempotency_key) do nothing
-  returning id into v_id;
+  -- Concurrent duplicates: the second waits on the unique key, then sees the first's journal. A
+  -- concurrent second reversal of the same journal trips reversal_of's unique index instead.
+  begin
+    insert into ledger.journal (tenant_id, idempotency_key, request_hash, event_type, reference_type,
+                                reference_id, description, value_date, period, reversal_of, created_by)
+    values (p_tenant, v_key, v_hash, v_event, v_ref_type, v_ref_id, p ->> 'description', v_value_date,
+            to_char(v_value_date, 'YYYY-MM'), v_reversal, app.actor_id())
+    on conflict (idempotency_key) do nothing
+    returning id into v_id;
+  exception when unique_violation then
+    select * into existing from ledger.journal where idempotency_key = v_key;
+    if found and existing.tenant_id is not distinct from p_tenant and existing.request_hash = v_hash then
+      return existing.id;
+    end if;
+    raise exception 'LEDGER_REJECTED ALREADY_REVERSED' using errcode = 'NXL01';
+  end;
   if v_id is null then
     select * into existing from ledger.journal where idempotency_key = v_key;
     if existing.tenant_id is distinct from p_tenant or existing.request_hash <> v_hash then
@@ -433,7 +465,9 @@ begin
       raise exception 'LEDGER_REJECTED BAD_SIDE line %', i using errcode = 'NXL01';
     end if;
     begin
-      select * into a from ledger.account where id = (line ->> 'accountId')::uuid;
+      -- FOR SHARE: a concurrent freeze (status update) waits for this posting to commit, and a
+      -- freeze committed first is seen here, so money never moves on a just-frozen account.
+      select * into a from ledger.account where id = (line ->> 'accountId')::uuid for share;
     exception when invalid_text_representation then
       a := null;
     end;
@@ -466,6 +500,21 @@ begin
   if bad is not null then
     raise exception 'LEDGER_REJECTED UNBALANCED %', bad using errcode = 'NXL01';
   end if;
+
+  -- A reversal's lines are exactly the original's with sides swapped (as multisets).
+  if v_reversal is not null and exists (
+    (select o.account_id, case o.side when 'DEBIT' then 'CREDIT' else 'DEBIT' end, o.amount_minor
+     from ledger.entry o where o.journal_id = v_reversal
+     except all
+     select r.account_id, r.side, r.amount_minor from ledger.entry r where r.journal_id = v_id)
+    union all
+    (select r.account_id, r.side, r.amount_minor from ledger.entry r where r.journal_id = v_id
+     except all
+     select o.account_id, case o.side when 'DEBIT' then 'CREDIT' else 'DEBIT' end, o.amount_minor
+     from ledger.entry o where o.journal_id = v_reversal)
+  ) then
+    raise exception 'LEDGER_REJECTED REVERSAL_MISMATCH' using errcode = 'NXL01';
+  end if;
   return v_id;
 end
 $$;
@@ -480,6 +529,12 @@ begin
   end if;
   if p ? 'tenantId' then
     raise exception 'LEDGER_REJECTED BAD_PAYLOAD tenantId comes from the context' using errcode = 'NXL01';
+  end if;
+  -- Tenant requests post today (Europe/London). Back- or forward-dated postings (settlement value
+  -- dates) are platform work until period close (P3-05) guards closed periods.
+  if p ? 'valueDate' then
+    raise exception 'LEDGER_REJECTED BAD_VALUE_DATE value dates are set by platform jobs only'
+      using errcode = 'NXL01';
   end if;
   return ledger._post_journal(app.tenant_id(), p);
 end

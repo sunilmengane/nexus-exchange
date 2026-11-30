@@ -24,6 +24,13 @@ Option 1.
   - the idempotency key, including a request hash so a replay with different lines is refused.
 - A deferred constraint trigger checks the balance again at commit. Triggers block UPDATE, DELETE and TRUNCATE of journals and entries even for the owner.
 - Ledger tables write their RLS policies out explicitly, using the same `tenant_isolation` shape as the helper (enabled and forced). The pgTAP coverage test (00) still applies to them.
+- Added after the review of #78:
+  - The commit-time balance trigger is itself `SECURITY DEFINER`, so it sees every line whoever commits.
+  - `app_user` finds platform accounts but never creates them. They are provisioned on the platform pool (`ensure_platform_account`), so a tenant request cannot add a provider or partner account to the Client's chart.
+  - Customer account codes carry the tenant (`CUSTOMER_WALLET:{tenantId}:{customerId}:CCY`). A tenant can then neither take over nor probe another tenant's customer accounts by guessing a customer id. This works without the ledger reading `customer.*` (rule 13).
+  - Accounts are read `FOR SHARE` while posting, so a freeze cannot commit between the status check and the posting.
+  - Tenant requests post with today's value date (Europe/London). Only platform jobs set a value date, until period close (P3-05) guards closed periods.
+  - A reversal must mirror the original's lines exactly (sides swapped), happens at most once, and is never itself reversed.
 - Reads (decision 2): a tenant sees its own journals, its own accounts, and entries only on its own accounts. Client revenue lines with that tenant's dimension stay hidden.
 
 ## Consequences
