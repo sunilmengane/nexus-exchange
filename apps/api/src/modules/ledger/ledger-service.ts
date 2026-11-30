@@ -4,9 +4,12 @@
 // event (rule 3). Journals are checked in packages/core first (every problem at once), then posted
 // through ledger.post_journal(), which re-checks everything and has the final word (ADR-022).
 //
-// Tenant work (withTenant, app_user): postJournal / resolveAccount. Platform work (app_platform:
-// workers, platform modules): postPlatformJournal / resolvePlatformAccount. This module never opens
-// a pool itself, so it stays inside the OQ-63 rule on who may use the platform pool.
+// Tenant work (withTenant, app_user): post / resolveAccount. Platform work (app_platform: workers,
+// platform modules): postPlatform / resolvePlatformAccount. This module never opens a pool itself,
+// so it stays inside the OQ-63 rule on who may use the platform pool.
+//
+// Every database call runs inside a savepoint: a LedgerRejection, whichever side found it, leaves
+// the caller's transaction usable (it can record a failure state and its outbox event).
 import {
   LEDGER_PROBLEM_REASONS,
   LedgerRejection,
@@ -32,9 +35,11 @@ const KEY_REUSED = 'NXL02';
 const DB_ALIASES: Readonly<Record<string, LedgerProblemReason>> = {
   AMOUNT_NOT_POSITIVE_MINOR_UNITS: 'AMOUNT_NOT_POSITIVE',
   BAD_VALUE_DATE_OR_REVERSAL: 'BAD_VALUE_DATE',
-  UNKNOWN_TEMPLATE: 'BAD_PAYLOAD',
-  BAD_DIMENSIONS: 'BAD_PAYLOAD',
 };
+
+/** Reasons that depend on stored state, not on the draft: a replay must still reach the database,
+ *  which returns the original journal for an already-posted key (10 §1.3). */
+const STATE_REASONS: ReadonlySet<LedgerProblemReason> = new Set(['ACCOUNT_NOT_ACTIVE']);
 
 function isReason(value: string): value is LedgerProblemReason {
   return (LEDGER_PROBLEM_REASONS as readonly string[]).includes(value);
@@ -48,16 +53,63 @@ function mapDbError(error: unknown): never {
 
   // "LEDGER_REJECTED <REASON>[ line <n>| <currencies>| <text>]"
   const m = /^LEDGER_REJECTED (\w+)(?: line (\d+))?(?: (.*))?$/.exec(e.message);
-  const raw = m?.[1] ?? 'BAD_PAYLOAD';
-  const reason = DB_ALIASES[raw] ?? (isReason(raw) ? raw : 'BAD_PAYLOAD');
-  if (reason === 'UNBALANCED' && m?.[3]) {
+  const raw = m?.[1] ?? '';
+  const known = DB_ALIASES[raw] ?? (isReason(raw) ? raw : undefined);
+  if (known === undefined) {
+    // A reason core does not know: drift between the SQL and LEDGER_PROBLEM_REASONS. Keep the
+    // database text (codes and template names only, never PII) so it is visible, not swallowed.
+    throw new LedgerRejection([{ reason: 'BAD_PAYLOAD', detail: e.message }]);
+  }
+  if (known === 'UNBALANCED' && m?.[3]) {
     const problems: LedgerProblem[] = m[3]
       .split(',')
       .filter(isCurrencyCode)
-      .map((currency) => ({ reason, currency }));
-    throw new LedgerRejection(problems.length > 0 ? problems : [{ reason }]);
+      .map((currency) => ({ reason: known, currency }));
+    throw new LedgerRejection(problems.length > 0 ? problems : [{ reason: known }]);
   }
-  throw new LedgerRejection([m?.[2] === undefined ? { reason } : { reason, line: Number(m[2]) }]);
+  const problem: LedgerProblem = {
+    reason: known,
+    ...(m?.[2] !== undefined && { line: Number(m[2]) }),
+    ...(m?.[2] === undefined && m?.[3] !== undefined && { detail: m[3] }),
+  };
+  throw new LedgerRejection([problem]);
+}
+
+/** Runs one ledger statement in a savepoint and maps its refusals (see the file header). */
+async function inSavepoint<DB, T>(trx: Transaction<DB>, run: () => Promise<T>): Promise<T> {
+  await sql`savepoint nexus_ledger`.execute(trx);
+  try {
+    const result = await run();
+    await sql`release savepoint nexus_ledger`.execute(trx);
+    return result;
+  } catch (error) {
+    await sql`rollback to savepoint nexus_ledger`.execute(trx);
+    return mapDbError(error);
+  }
+}
+
+/** The tenant of the current transaction; a missing withTenant() context is a wiring bug. */
+async function contextTenant<DB>(trx: Transaction<DB>, operation: string): Promise<string> {
+  const { rows } = await sql<{ tenant: string | null }>`select app.tenant_id() as tenant`.execute(
+    trx,
+  );
+  const tenant = rows[0]?.tenant;
+  if (!tenant) throw new Error(`ledger: ${operation} needs a withTenant() transaction`);
+  return tenant;
+}
+
+/** Core checks; state-only problems are left to the database so replays still return the id. */
+function validate(draft: JournalDraft): void {
+  try {
+    validateJournal(draft);
+  } catch (error) {
+    if (
+      error instanceof LedgerRejection &&
+      error.problems.every((p) => STATE_REASONS.has(p.reason))
+    )
+      return;
+    throw error;
+  }
 }
 
 function payload(draft: JournalDraft, withTenant: boolean): string {
@@ -82,47 +134,40 @@ function payload(draft: JournalDraft, withTenant: boolean): string {
 
 /**
  * Posts a journal for the tenant of the current withTenant() transaction and returns its id. A
- * replay with the same idempotency key and lines returns the original id (10 §1.3). Throws
- * LedgerRejection for anything the ledger refuses; never retry that unchanged.
+ * replay with the same idempotency key and lines returns the original id (10 §1.3), even if an
+ * account was frozen since. Throws LedgerRejection for anything the ledger refuses (never retry
+ * that unchanged); the caller's transaction stays usable.
  */
-export async function postJournal<DB>(trx: Transaction<DB>, draft: JournalDraft): Promise<string> {
+async function post<DB>(trx: Transaction<DB>, draft: JournalDraft): Promise<string> {
   if (draft.tenantId === null) throw new LedgerRejection([{ reason: 'BAD_TENANT_ID' }]);
-  validateJournal(draft);
-  try {
-    // CASE evaluates lazily: nothing is posted when the draft names a tenant other than the context.
-    const { rows } = await sql<{ id: string | null }>`
-      select case when app.tenant_id() = ${draft.tenantId}::uuid
-                  then ledger.post_journal(${payload(draft, false)}::jsonb) end as id
-    `.execute(trx);
-    const id = rows[0]?.id;
-    if (!id) throw new LedgerRejection([{ reason: 'BAD_TENANT_ID' }]);
-    return id;
-  } catch (error) {
-    if (error instanceof LedgerRejection) throw error;
-    return mapDbError(error);
+  // Tenant requests post today (Europe/London); value dates are platform work (ADR-022).
+  if (draft.valueDate !== undefined) throw new LedgerRejection([{ reason: 'BAD_VALUE_DATE' }]);
+  validate(draft);
+  if ((await contextTenant(trx, 'post')) !== draft.tenantId) {
+    throw new LedgerRejection([{ reason: 'BAD_TENANT_ID' }]);
   }
+  return inSavepoint(trx, async () => {
+    const { rows } = await sql<{ id: string }>`
+      select ledger.post_journal(${payload(draft, false)}::jsonb) as id`.execute(trx);
+    const id = rows[0]?.id;
+    if (!id) throw new Error('ledger.post_journal returned no id');
+    return id;
+  });
 }
 
 /**
  * Platform work only (app_platform transaction): a journal for any tenant, or a platform journal
  * (tenantId null, e.g. P-03 trades, P-04 treasury). May set valueDate (settlement dates).
  */
-export async function postPlatformJournal<DB>(
-  trx: Transaction<DB>,
-  draft: JournalDraft,
-): Promise<string> {
-  validateJournal(draft);
-  try {
+async function postPlatform<DB>(trx: Transaction<DB>, draft: JournalDraft): Promise<string> {
+  validate(draft);
+  return inSavepoint(trx, async () => {
     const { rows } = await sql<{ id: string }>`
-      select ledger.post_platform_journal(${payload(draft, true)}::jsonb) as id
-    `.execute(trx);
+      select ledger.post_platform_journal(${payload(draft, true)}::jsonb) as id`.execute(trx);
     const id = rows[0]?.id;
     if (!id) throw new Error('ledger.post_platform_journal returned no id');
     return id;
-  } catch (error) {
-    if (error instanceof LedgerRejection) throw error;
-    return mapDbError(error);
-  }
+  });
 }
 
 interface AccountRow {
@@ -134,7 +179,13 @@ interface AccountRow {
   status: AccountStatus;
 }
 
-function toRef(row: AccountRow | undefined, expectedCode: string): LedgerAccountRef {
+async function ensure<DB>(
+  trx: Transaction<DB>,
+  query: RawBuilder<AccountRow>,
+  expectedCode: string,
+): Promise<LedgerAccountRef> {
+  const { rows } = await inSavepoint(trx, () => query.execute(trx));
+  const row = rows[0];
   // The code is built twice (core accountCode and SQL _ensure_account); any drift is a bug.
   if (!row || row.code !== expectedCode || !isCurrencyCode(row.currency)) {
     throw new Error(
@@ -151,31 +202,21 @@ function toRef(row: AccountRow | undefined, expectedCode: string): LedgerAccount
   };
 }
 
-async function ensure<DB>(
-  trx: Transaction<DB>,
-  query: RawBuilder<AccountRow>,
-  code: string,
-): Promise<LedgerAccountRef> {
-  let rows: AccountRow[];
-  try {
-    ({ rows } = await query.execute(trx));
-  } catch (error) {
-    return mapDbError(error);
-  }
-  return toRef(rows[0], code);
-}
-
 /**
  * LedgerAccountResolver.get (10 §2) in a tenant transaction: finds or creates the tenant's or
  * customer's account, or FINDS a platform account (platform accounts are provisioned on the
- * platform pool). Dimensions are checked by accountSpec (RangeError on misuse).
+ * platform pool). Dimensions are checked by accountSpec (RangeError on misuse), and a tenant
+ * dimension must be the transaction's tenant, before anything is written.
  */
-export async function resolveAccount<DB>(
+async function resolveAccount<DB>(
   trx: Transaction<DB>,
   template: AccountTemplate,
   dims: AccountDims,
 ): Promise<LedgerAccountRef> {
   const spec = accountSpec(template, dims);
+  if (spec.tenantId !== null && spec.tenantId !== (await contextTenant(trx, 'resolveAccount'))) {
+    throw new LedgerRejection([{ reason: 'ACCOUNT_OTHER_TENANT' }]);
+  }
   return ensure(
     trx,
     sql<AccountRow>`
@@ -186,7 +227,7 @@ export async function resolveAccount<DB>(
 }
 
 /** Platform work only (app_platform transaction): finds or creates any account. */
-export async function resolvePlatformAccount<DB>(
+async function resolvePlatformAccount<DB>(
   trx: Transaction<DB>,
   template: AccountTemplate,
   dims: AccountDims,
@@ -201,3 +242,11 @@ export async function resolvePlatformAccount<DB>(
     spec.code,
   );
 }
+
+/** CLAUDE.md rule 2: post only through LedgerService.post() (and postPlatform for platform work). */
+export const LedgerService = {
+  post,
+  postPlatform,
+  resolveAccount,
+  resolvePlatformAccount,
+} as const;

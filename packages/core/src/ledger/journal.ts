@@ -72,6 +72,8 @@ export const LEDGER_PROBLEM_REASONS = [
   'REVERSAL_MISMATCH',
   'IDEMPOTENCY_KEY_REUSED',
   'BAD_PAYLOAD',
+  'UNKNOWN_TEMPLATE',
+  'BAD_DIMENSIONS',
 ] as const;
 export type LedgerProblemReason = (typeof LEDGER_PROBLEM_REASONS)[number];
 
@@ -80,6 +82,8 @@ export interface LedgerProblem {
   readonly reason: LedgerProblemReason;
   readonly line?: number;
   readonly currency?: CurrencyCode;
+  /** Extra text from the database (reason codes and template names only, never PII). */
+  readonly detail?: string;
 }
 
 /**

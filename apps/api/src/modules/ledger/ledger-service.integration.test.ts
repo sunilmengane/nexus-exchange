@@ -21,7 +21,7 @@ import {
   type Transaction,
 } from '@nexus/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { postJournal, postPlatformJournal, resolveAccount, resolvePlatformAccount } from './index';
+import { LedgerService } from './index';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -123,7 +123,7 @@ beforeAll(async () => {
   ];
   await asPlatform(async (trx) => {
     for (const [name, template, dims] of platform) {
-      platformAccounts[name] = await resolvePlatformAccount(trx, template, dims);
+      platformAccounts[name] = await LedgerService.resolvePlatformAccount(trx, template, dims);
     }
   });
 
@@ -136,7 +136,7 @@ beforeAll(async () => {
   ];
   await withTenant(tenantDb, staff(), async (trx) => {
     for (const [name, template, dims] of tenant) {
-      tenantAccounts[name] = await resolveAccount(trx, template, dims);
+      tenantAccounts[name] = await LedgerService.resolveAccount(trx, template, dims);
     }
   });
 });
@@ -191,7 +191,7 @@ describe('LedgerService (P3-01c) against the database', () => {
 
     ids.push(
       await withTenant(tenantDb, staff(), (trx) =>
-        postJournal(
+        LedgerService.post(
           trx,
           draft('PAYIN_SETTLED', transfer, [
             dr(P('safeguardGbp'), 50300n),
@@ -202,7 +202,7 @@ describe('LedgerService (P3-01c) against the database', () => {
     );
     ids.push(
       await withTenant(tenantDb, staff(), (trx) =>
-        postJournal(
+        LedgerService.post(
           trx,
           draft('FX_ALLOCATION', transfer, [
             dr(T('transferPayableGbp'), 50300n),
@@ -217,7 +217,7 @@ describe('LedgerService (P3-01c) against the database', () => {
     );
     ids.push(
       await asPlatform((trx) =>
-        postPlatformJournal(trx, {
+        LedgerService.postPlatform(trx, {
           ...draft(
             'FX_TRADE',
             trade,
@@ -235,7 +235,7 @@ describe('LedgerService (P3-01c) against the database', () => {
     );
     ids.push(
       await withTenant(tenantDb, staff(), (trx) =>
-        postJournal(
+        LedgerService.post(
           trx,
           draft('PAYOUT_COMPLETED', transfer, [
             dr(T('payoutPayableNgn'), 98800000n),
@@ -273,16 +273,18 @@ describe('LedgerService (P3-01c) against the database', () => {
     const ref = randomUUID();
     const lines = [dr(P('safeguardGbp'), 1000n), cr(T('transferPayableGbp'), 1000n)];
     const first = await withTenant(tenantDb, staff(), (trx) =>
-      postJournal(trx, draft('PAYIN_SETTLED', ref, lines)),
+      LedgerService.post(trx, draft('PAYIN_SETTLED', ref, lines)),
     );
     const again = await withTenant(tenantDb, staff(), (trx) =>
-      postJournal(trx, draft('PAYIN_SETTLED', ref, lines)),
+      LedgerService.post(trx, draft('PAYIN_SETTLED', ref, lines)),
     );
     expect(again).toBe(first);
 
     const other = [dr(P('safeguardGbp'), 999n), cr(T('transferPayableGbp'), 999n)];
     const r = await rejection(
-      withTenant(tenantDb, staff(), (trx) => postJournal(trx, draft('PAYIN_SETTLED', ref, other))),
+      withTenant(tenantDb, staff(), (trx) =>
+        LedgerService.post(trx, draft('PAYIN_SETTLED', ref, other)),
+      ),
     );
     expect(r.problems).toEqual([{ reason: 'IDEMPOTENCY_KEY_REUSED' }]);
   });
@@ -291,8 +293,12 @@ describe('LedgerService (P3-01c) against the database', () => {
     const ref = randomUUID();
     const lines = [dr(P('safeguardGbp'), 700n), cr(T('transferPayableGbp'), 700n)];
     const [a, b] = await Promise.all([
-      withTenant(tenantDb, staff(), (trx) => postJournal(trx, draft('PAYIN_SETTLED', ref, lines))),
-      withTenant(tenantDb, staff(), (trx) => postJournal(trx, draft('PAYIN_SETTLED', ref, lines))),
+      withTenant(tenantDb, staff(), (trx) =>
+        LedgerService.post(trx, draft('PAYIN_SETTLED', ref, lines)),
+      ),
+      withTenant(tenantDb, staff(), (trx) =>
+        LedgerService.post(trx, draft('PAYIN_SETTLED', ref, lines)),
+      ),
     ]);
     expect(a).toBe(b);
     const { rows } = await sql<{ n: string }>`
@@ -307,7 +313,7 @@ describe('LedgerService (P3-01c) against the database', () => {
     const lines = [dr(P('safeguardGbp'), 500n), cr(T('transferPayableGbp'), 500n)];
     await expect(
       withTenant(tenantDb, staff(), async (trx) => {
-        await postJournal(trx, draft('PAYIN_SETTLED', ref, lines));
+        await LedgerService.post(trx, draft('PAYIN_SETTLED', ref, lines));
         throw new Error('business step failed after posting');
       }),
     ).rejects.toThrow('business step failed');
@@ -319,7 +325,7 @@ describe('LedgerService (P3-01c) against the database', () => {
   it('EC-PL-05 an unbalanced journal never reaches the database', async () => {
     const r = await rejection(
       withTenant(tenantDb, staff(), (trx) =>
-        postJournal(
+        LedgerService.post(
           trx,
           draft('PAYIN_SETTLED', randomUUID(), [
             dr(P('safeguardGbp'), 2n),
@@ -333,14 +339,14 @@ describe('LedgerService (P3-01c) against the database', () => {
 
   it('maps database-only refusals: an account frozen after its ref was read', async () => {
     const refundPayable = await withTenant(tenantDb, staff(), (trx) =>
-      resolveAccount(trx, 'REFUND_PAYABLE', { tenantId: TENANT, currency: 'GBP' }),
+      LedgerService.resolveAccount(trx, 'REFUND_PAYABLE', { tenantId: TENANT, currency: 'GBP' }),
     );
     await sql`update ledger.account set status = 'FROZEN' where id = ${refundPayable.id}::uuid`.execute(
       admin,
     );
     const r = await rejection(
       withTenant(tenantDb, staff(), (trx) =>
-        postJournal(
+        LedgerService.post(
           trx,
           draft('REFUND_DUE', randomUUID(), [
             dr(T('transferPayableGbp'), 5n),
@@ -355,7 +361,7 @@ describe('LedgerService (P3-01c) against the database', () => {
   it('refuses a draft for another tenant than the transaction context', async () => {
     const r = await rejection(
       withTenant(tenantDb, staff(OTHER_TENANT), (trx) =>
-        postJournal(
+        LedgerService.post(
           trx,
           draft('PAYIN_SETTLED', randomUUID(), [
             dr(P('safeguardGbp'), 5n),
@@ -369,28 +375,31 @@ describe('LedgerService (P3-01c) against the database', () => {
 
   it('tenant requests find platform accounts but cannot create them', async () => {
     const found = await withTenant(tenantDb, staff(), (trx) =>
-      resolveAccount(trx, 'SAFEGUARD_BANK', { currency: 'GBP' }),
+      LedgerService.resolveAccount(trx, 'SAFEGUARD_BANK', { currency: 'GBP' }),
     );
     expect(found.id).toBe(P('safeguardGbp').id);
     const r = await rejection(
       withTenant(tenantDb, staff(), (trx) =>
-        resolveAccount(trx, 'PAYIN_CLEARING', { provider: 'NOT_PROVISIONED', currency: 'GBP' }),
+        LedgerService.resolveAccount(trx, 'PAYIN_CLEARING', {
+          provider: 'NOT_PROVISIONED',
+          currency: 'GBP',
+        }),
       ),
     );
-    expect(r.problems).toEqual([{ reason: 'UNKNOWN_ACCOUNT' }]);
+    expect(r.problems.map((x) => x.reason)).toEqual(['UNKNOWN_ACCOUNT']);
   });
 
   it('customer accounts are per tenant: the same customer id under two tenants never collides', async () => {
     const customer = randomUUID();
     const a = await withTenant(tenantDb, staff(), (trx) =>
-      resolveAccount(trx, 'CUSTOMER_WALLET', {
+      LedgerService.resolveAccount(trx, 'CUSTOMER_WALLET', {
         tenantId: TENANT,
         customerId: customer,
         currency: 'GBP',
       }),
     );
     const b = await withTenant(tenantDb, staff(OTHER_TENANT), (trx) =>
-      resolveAccount(trx, 'CUSTOMER_WALLET', {
+      LedgerService.resolveAccount(trx, 'CUSTOMER_WALLET', {
         tenantId: OTHER_TENANT,
         customerId: customer,
         currency: 'GBP',
@@ -399,5 +408,95 @@ describe('LedgerService (P3-01c) against the database', () => {
     expect(a.code).toBe(`CUSTOMER_WALLET:${TENANT}:${customer}:GBP`);
     expect(b.id).not.toBe(a.id);
     expect(b.tenantId).toBe(OTHER_TENANT);
+  });
+
+  it('review #79: a replay returns the original journal even after an account was frozen', async () => {
+    const ref = randomUUID();
+    const withdrawal = await withTenant(tenantDb, staff(), (trx) =>
+      LedgerService.resolveAccount(trx, 'WITHDRAWAL_PAYABLE', {
+        tenantId: TENANT,
+        currency: 'GBP',
+      }),
+    );
+    const lines = (acc: LedgerAccountRef) => [dr(P('safeguardGbp'), 300n), cr(acc, 300n)];
+    const first = await withTenant(tenantDb, staff(), (trx) =>
+      LedgerService.post(trx, draft('WITHDRAWAL_SETTLED', ref, lines(withdrawal))),
+    );
+    await sql`update ledger.account set status = 'FROZEN' where id = ${withdrawal.id}::uuid`.execute(
+      admin,
+    );
+    const frozen = await withTenant(tenantDb, staff(), (trx) =>
+      LedgerService.resolveAccount(trx, 'WITHDRAWAL_PAYABLE', {
+        tenantId: TENANT,
+        currency: 'GBP',
+      }),
+    );
+    expect(frozen.status).toBe('FROZEN');
+    const replay = await withTenant(tenantDb, staff(), (trx) =>
+      LedgerService.post(trx, draft('WITHDRAWAL_SETTLED', ref, lines(frozen))),
+    );
+    expect(replay).toBe(first);
+  });
+
+  it("review #79: a database refusal leaves the caller's transaction usable", async () => {
+    const used = randomUUID();
+    const after = randomUUID();
+    const lines = (minor: bigint) => [
+      dr(P('safeguardGbp'), minor),
+      cr(T('transferPayableGbp'), minor),
+    ];
+    await withTenant(tenantDb, staff(), (trx) =>
+      LedgerService.post(trx, draft('PAYIN_SETTLED', used, lines(10n))),
+    );
+    await withTenant(tenantDb, staff(), async (trx) => {
+      const r = await rejection(LedgerService.post(trx, draft('PAYIN_SETTLED', used, lines(11n))));
+      expect(r.problems).toEqual([{ reason: 'IDEMPOTENCY_KEY_REUSED' }]);
+      // The caller carries on in the same transaction (e.g. records the failure) and commits.
+      await LedgerService.post(trx, draft('PAYIN_SETTLED', after, lines(12n)));
+    });
+    const { rows } = await sql<{ n: string }>`
+      select count(*)::text as n from ledger.journal where reference_id = ${after}`.execute(admin);
+    expect(rows[0]?.n).toBe('1');
+  });
+
+  it('review #79: resolving with another tenant than the context writes nothing', async () => {
+    const customer = randomUUID();
+    const r = await rejection(
+      withTenant(tenantDb, staff(), (trx) =>
+        LedgerService.resolveAccount(trx, 'CUSTOMER_WALLET', {
+          tenantId: OTHER_TENANT,
+          customerId: customer,
+          currency: 'GBP',
+        }),
+      ),
+    );
+    expect(r.problems).toEqual([{ reason: 'ACCOUNT_OTHER_TENANT' }]);
+    const { rows } = await sql<{ n: string }>`
+      select count(*)::text as n from ledger.account where customer_id = ${customer}::uuid`.execute(
+      admin,
+    );
+    expect(rows[0]?.n).toBe('0');
+  });
+
+  it('review #79: value dates are refused on the tenant path before any I/O', async () => {
+    const d = {
+      ...draft('PAYIN_SETTLED', randomUUID(), [
+        dr(P('safeguardGbp'), 1n),
+        cr(T('transferPayableGbp'), 1n),
+      ]),
+      valueDate: '2026-11-01',
+    };
+    const r = await rejection(withTenant(tenantDb, staff(), (trx) => LedgerService.post(trx, d)));
+    expect(r.problems).toEqual([{ reason: 'BAD_VALUE_DATE' }]);
+  });
+
+  it('review #79: posting without a withTenant() context is a wiring error, not a bad draft', async () => {
+    const d = draft('PAYIN_SETTLED', randomUUID(), [
+      dr(P('safeguardGbp'), 1n),
+      cr(T('transferPayableGbp'), 1n),
+    ]);
+    await expect(
+      tenantDb.transaction().execute((trx) => LedgerService.post(trx, d)),
+    ).rejects.toThrow('ledger: post needs a withTenant() transaction');
   });
 });
