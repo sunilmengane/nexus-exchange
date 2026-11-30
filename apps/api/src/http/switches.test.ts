@@ -19,7 +19,10 @@ const CUSTOMER: Actor = {
 };
 
 function appWith(state: SwitchState, actor: Actor | null = CUSTOMER) {
-  const resolver: SwitchResolver = { resolve: vi.fn(async () => state) };
+  const resolver: SwitchResolver = {
+    resolve: vi.fn(async () => state),
+    isEnabled: vi.fn(async () => state.enabled),
+  };
   const handler = vi.fn();
   const app = createApp();
   app.use('/test/*', async (c, next) => {

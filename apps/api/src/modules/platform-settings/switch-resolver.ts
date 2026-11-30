@@ -1,22 +1,25 @@
-// story: P21-02 · BR-ST-01 · BR-TN-06 · BR-BL-02 · OQ-66 · The effective value of a tenant switch:
-// platform AND plan AND tenant. The three layers come from three owners, so this module takes them
-// as functions (rule 13: it never reads another module's tables):
-//   platform → this module's SettingsService (platform.setting, 30 s cache);
+// story: P21-02, P2-04 · BR-ST-01 · BR-TN-06 · BR-BL-02 · 14 §4 · OQ-66 · OQ-68 · The effective
+// value of a switch or feature flag: platform AND plan AND tenant AND customer type. The layers
+// come from different owners, so this module takes them as functions (rule 13: it never reads
+// another module's tables):
+//   platform → this module's SettingsService (platform.setting / platform.feature_flag, 30 s cache);
 //   plan     → an EntitlementPort (billing, not built yet: see ALL_ENTITLED);
-//   tenant   → the tenancy module's tenant switches (tenancy.tenant_feature, own tenant via RLS).
-// The platform layer is read first and a platform Off short-circuits: a kill switch answers
-// without touching the tenant's rows.
+//   tenant   → the tenancy module's tenant switches (tenancy.tenant_feature, own tenant via RLS);
+//   customer → the caller's customer type, for the flags 14 limits by type (flagLayers).
+// Which layers apply to which key is decided in packages/core (flagLayers). The platform layer is
+// read first and a platform Off short-circuits: a kill switch answers without touching the tenant.
 import {
-  isTenantSwitchKey,
+  flagLayers,
+  isFeatureFlagKey,
   resolveSwitch,
-  type SwitchKey,
+  type CustomerType,
+  type FlagKey,
   type SwitchState,
-  type TenantSwitchKey,
 } from '@nexus/core';
 import type { SettingsService } from './settings-service';
 
 /** Whether a tenant's plan includes a feature (BR-BL-02: entitlements are hard limits). */
-export type EntitlementPort = (tenantId: string, key: TenantSwitchKey) => Promise<boolean>;
+export type EntitlementPort = (tenantId: string, key: FlagKey) => Promise<boolean>;
 
 /**
  * OQ-66 (decided 30 Nov 2026): until billing plans and subscriptions exist, every plan includes
@@ -33,13 +36,21 @@ export interface SwitchResolverDeps {
   readonly tenantSwitches: TenantSwitchReader;
 }
 
+export interface FlagContext {
+  /** null for platform-wide work; work done for a tenant passes that tenant, even for staff. */
+  readonly tenantId: string | null;
+  /** The customer's type when a customer is involved; unknown (undefined) skips that layer. */
+  readonly customerType?: CustomerType;
+}
+
 export interface SwitchResolver {
   /**
-   * The effective value of `key` for `tenantId`. Platform-only switches (payin.*, payout.*, …) and
-   * `tenantId = null` (platform-wide work) answer from the platform alone; work done for a tenant
-   * must pass that tenant's id, even when the caller is platform staff.
+   * The effective value of `key`. Platform-only keys (payin.ob, payout.*, …) and `tenantId = null`
+   * answer from the platform (and customer type) alone.
    */
-  resolve(key: SwitchKey, tenantId: string | null): Promise<SwitchState>;
+  resolve(key: FlagKey, tenantId: string | null, customerType?: CustomerType): Promise<SwitchState>;
+  /** P2-04 (BR-TN-06): isEnabled(flag, { tenantId, customerType }). */
+  isEnabled(key: FlagKey, ctx: FlagContext): Promise<boolean>;
 }
 
 export function createSwitchResolver({
@@ -47,17 +58,35 @@ export function createSwitchResolver({
   entitlements,
   tenantSwitches,
 }: SwitchResolverDeps): SwitchResolver {
+  async function resolve(
+    key: FlagKey,
+    tenantId: string | null,
+    customerType?: CustomerType,
+  ): Promise<SwitchState> {
+    const platform = isFeatureFlagKey(key)
+      ? await settings.flagDefault(key)
+      : await settings.get(key);
+    const layers = flagLayers(key);
+    const customer =
+      layers.customerTypes === undefined || customerType === undefined
+        ? true
+        : layers.customerTypes.includes(customerType);
+    if (!platform || tenantId === null || (!layers.planGated && !layers.tenantSwitch)) {
+      return resolveSwitch({ platform, plan: true, tenant: true, customer });
+    }
+    const [plan, tenant] = await Promise.all([
+      layers.planGated ? entitlements(tenantId, key) : true,
+      layers.tenantSwitch
+        ? tenantSwitches(tenantId).then((switches) => switches.get(key) ?? true)
+        : true,
+    ]);
+    return resolveSwitch({ platform, plan, tenant, customer });
+  }
+
   return {
-    async resolve(key, tenantId) {
-      const platform = await settings.get(key);
-      if (!platform || tenantId === null || !isTenantSwitchKey(key)) {
-        return resolveSwitch({ platform, plan: true, tenant: true });
-      }
-      const [plan, tenant] = await Promise.all([
-        entitlements(tenantId, key),
-        tenantSwitches(tenantId).then((switches) => switches.get(key) ?? true),
-      ]);
-      return resolveSwitch({ platform, plan, tenant });
+    resolve,
+    async isEnabled(key, { tenantId, customerType }) {
+      return (await resolve(key, tenantId, customerType)).enabled;
     },
   };
 }

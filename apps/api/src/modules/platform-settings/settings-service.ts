@@ -6,7 +6,15 @@
 // at once. A value that is missing or fails its guard rails falls back to the registry default and
 // is reported (never logged with its value). If the database cannot be read, the call fails:
 // settings include kill switches (modules.send), so there is no silent default for a whole outage.
-import { SETTING_KEYS, parseSetting, type SettingKey, type SettingValue } from '@nexus/core';
+import {
+  FEATURE_FLAGS,
+  FEATURE_FLAG_KEYS,
+  SETTING_KEYS,
+  parseSetting,
+  type FeatureFlagKey,
+  type SettingKey,
+  type SettingValue,
+} from '@nexus/core';
 
 /** BR-ST-03. */
 export const SETTINGS_CACHE_TTL_MS = 30_000;
@@ -17,7 +25,7 @@ export interface StoredSetting {
 }
 
 export interface SettingIssue {
-  readonly key: SettingKey;
+  readonly key: SettingKey | FeatureFlagKey;
   readonly issue: 'missing' | 'invalid';
 }
 
@@ -35,11 +43,13 @@ export interface SettingsService {
   getMany<const K extends readonly SettingKey[]>(
     keys: K,
   ): Promise<{ readonly [I in K[number]]: SettingValue<I> }>;
+  /** P2-04: a feature flag's platform default (platform.feature_flag, same 30 s cache). */
+  flagDefault(key: FeatureFlagKey): Promise<boolean>;
   /** Drops this instance's cache; the next read goes to the database. */
   bust(): void;
 }
 
-type Snapshot = ReadonlyMap<SettingKey, unknown>;
+type Snapshot = ReadonlyMap<string, unknown>;
 
 function logIssue({ key, issue }: SettingIssue): void {
   console.warn(
@@ -67,11 +77,20 @@ export function createSettingsService({
   async function loadSnapshot(): Promise<Snapshot> {
     const rows = await load();
     const stored = new Map(rows.map((row) => [row.key, row.value]));
-    const snapshot = new Map<SettingKey, unknown>();
+    const snapshot = new Map<string, unknown>();
     for (const key of SETTING_KEYS) {
       const parsed = parseSetting(key, stored.get(key));
       if (parsed.issue) onIssue({ key, issue: parsed.issue });
       snapshot.set(key, parsed.value);
+    }
+    for (const key of FEATURE_FLAG_KEYS) {
+      const raw = stored.get(key);
+      if (typeof raw === 'boolean') {
+        snapshot.set(key, raw);
+      } else {
+        onIssue({ key, issue: raw === undefined || raw === null ? 'missing' : 'invalid' });
+        snapshot.set(key, FEATURE_FLAGS[key].default);
+      }
     }
     return snapshot;
   }
@@ -101,6 +120,10 @@ export function createSettingsService({
     async getMany(keys) {
       const snapshot = await current();
       return Object.fromEntries(keys.map((key) => [key, snapshot.get(key)])) as never;
+    },
+    async flagDefault(key) {
+      const snapshot = await current();
+      return snapshot.get(key) as boolean;
     },
     bust() {
       generation += 1;

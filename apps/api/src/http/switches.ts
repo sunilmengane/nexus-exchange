@@ -7,14 +7,14 @@
 // By default the tenant is the signed-in caller's. Pass `tenantOf` for routes without a caller
 // (public tenant-host routes such as the indicative quote) or for platform staff acting for a
 // tenant; return null there only for truly platform-wide work.
-import { AppError, type SwitchKey } from '@nexus/core';
+import { AppError, type FlagKey } from '@nexus/core';
 import type { Context, MiddlewareHandler } from 'hono';
 import type { SwitchResolver } from '../modules/platform-settings';
 import type { AppEnv } from './context';
 
 export function requireSwitch(
   resolver: SwitchResolver,
-  key: SwitchKey,
+  key: FlagKey,
   options: { tenantOf?: (c: Context<AppEnv>) => string | null } = {},
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {

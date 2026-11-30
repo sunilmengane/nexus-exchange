@@ -54,3 +54,17 @@ describe('tenant switches', () => {
     expect(isTenantSwitchKey('nope')).toBe(false);
   });
 });
+
+describe('P2-04: customer-type layer', () => {
+  it('is checked last and reported as CUSTOMER_TYPE', () => {
+    expect(resolveSwitch({ platform: true, plan: true, tenant: true, customer: false })).toEqual({
+      enabled: false,
+      disabledBy: 'CUSTOMER_TYPE',
+    });
+    expect(resolveSwitch({ platform: true, plan: false, tenant: true, customer: false })).toEqual({
+      enabled: false,
+      disabledBy: 'PLAN',
+    });
+    expect(resolveSwitch({ platform: true, plan: true, tenant: true })).toEqual({ enabled: true });
+  });
+});

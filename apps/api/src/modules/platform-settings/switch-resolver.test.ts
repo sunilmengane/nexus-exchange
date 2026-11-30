@@ -99,6 +99,63 @@ describe('SwitchResolver', () => {
   });
 });
 
+describe('P2-04: feature flags (14 §4) and isEnabled', () => {
+  it('a feature flag takes its platform default from platform.feature_flag', async () => {
+    const { resolver } = resolverWith({ platform: [{ key: 'domain.custom', value: true }] });
+    expect(await resolver.isEnabled('domain.custom', { tenantId: TENANT })).toBe(true);
+    const off = resolverWith();
+    expect(await off.resolver.isEnabled('domain.custom', { tenantId: TENANT })).toBe(false);
+  });
+
+  it('PLAN flags ask the plan; TENANT flags do not, but the tenant can switch both off', async () => {
+    const { resolver, entitlements } = resolverWith({
+      platform: [
+        { key: 'marketing.campaigns', value: true },
+        { key: 'payin.bankTransfer', value: true },
+      ],
+      entitlements: async () => false,
+      tenant: new Map([['payin.bankTransfer', false]]),
+    });
+    expect(await resolver.resolve('marketing.campaigns', TENANT)).toEqual({
+      enabled: false,
+      disabledBy: 'PLAN',
+    });
+    expect(await resolver.resolve('payin.bankTransfer', TENANT)).toEqual({
+      enabled: false,
+      disabledBy: 'TENANT',
+    });
+    expect(entitlements).toHaveBeenCalledTimes(1);
+  });
+
+  it('14 §4: cards are plan-gated but not a tenant switch', async () => {
+    const { resolver, tenantSwitches } = resolverWith({
+      entitlements: async (_t, key) => key !== 'payin.card',
+    });
+    expect(await resolver.resolve('payin.card', TENANT)).toEqual({
+      enabled: false,
+      disabledBy: 'PLAN',
+    });
+    expect(tenantSwitches).not.toHaveBeenCalled();
+  });
+
+  it('OQ-68: business accounts are for business customers only', async () => {
+    const { resolver } = resolverWith();
+    expect(
+      await resolver.isEnabled('modules.biz', { tenantId: TENANT, customerType: 'BUSINESS' }),
+    ).toBe(true);
+    expect(await resolver.resolve('modules.biz', TENANT, 'INDIVIDUAL')).toEqual({
+      enabled: false,
+      disabledBy: 'CUSTOMER_TYPE',
+    });
+    // Unknown customer type: the layer is skipped (staff and tenant-level checks).
+    expect(await resolver.isEnabled('modules.biz', { tenantId: TENANT })).toBe(true);
+    // No other flag is limited by customer type.
+    expect(
+      await resolver.isEnabled('modules.wallet', { tenantId: TENANT, customerType: 'INDIVIDUAL' }),
+    ).toBe(true);
+  });
+});
+
 describe('OQ-66: ALL_ENTITLED stands in for billing', () => {
   it('includes every feature', async () => {
     expect(await ALL_ENTITLED(TENANT, 'modules.wallet')).toBe(true);

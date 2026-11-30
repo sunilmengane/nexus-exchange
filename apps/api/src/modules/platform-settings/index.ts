@@ -26,5 +26,6 @@ export {
   type EntitlementPort,
   type SwitchResolver,
   type SwitchResolverDeps,
+  type FlagContext,
   type TenantSwitchReader,
 } from './switch-resolver';
