@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(27);
+select plan(33);
 
 select ok(
   (select bool_and(relrowsecurity and relforcerowsecurity) from pg_class
@@ -46,6 +46,14 @@ insert into platform.approval_request
    'transfer', 'NX-B-1', '{}', 'Refund B', 'a1111111-1111-4111-8111-111111111111',
    now() + interval '72 hours');
 
+select throws_ok(
+  $$ insert into platform.approval_request
+       (kind, target_type, target_id, reason, requested_by, expires_at, status, decided_by,
+        decided_at, decision_note)
+     values ('SETTING_CHANGE', 'setting', 'limits.min', 'x', 'a1111111-1111-4111-8111-111111111111',
+             now() + interval '1 hour', 'APPROVED', 'b2222222-2222-4222-8222-222222222222', now(), 'ok') $$,
+  '23514', null, 'a request cannot be created already approved'
+);
 select is(
   (select count(*)::int from platform.approval_request_history where to_status = 'PENDING_APPROVAL'
      and from_status is null),
@@ -64,11 +72,24 @@ grant usage on schema extensions to app_user, app_platform, app_readonly;
 set local role app_platform;
 select set_config('app.actor_id', 'a1111111-1111-4111-8111-111111111111', true);
 select throws_ok(
+  $$ insert into platform.approval_request (kind, target_type, target_id, reason, requested_by, expires_at)
+     values ('SETTING_CHANGE', 'setting', 'limits.max', 'x', 'b2222222-2222-4222-8222-222222222222',
+             now() + interval '1 hour') $$,
+  '42501', null, 'a request is made by the signed-in actor, not in someone else''s name'
+);
+select throws_ok(
   $$ update platform.approval_request
         set status = 'APPROVED', decided_by = requested_by, decided_at = now(),
             decision_note = 'fine by me', version = version + 1
       where id = '10000000-0000-4000-8000-000000000001' $$,
   '23514', null, 'BR-AP-01: nobody approves their own request'
+);
+select throws_ok(
+  $$ update platform.approval_request
+        set status = 'APPROVED', decided_by = 'b2222222-2222-4222-8222-222222222222',
+            decided_at = now(), decision_note = 'as Bob', version = version + 1
+      where id = '10000000-0000-4000-8000-000000000001' $$,
+  '42501', null, 'BR-AP-01: the requester cannot approve under another person''s id'
 );
 select set_config('app.actor_id', 'b2222222-2222-4222-8222-222222222222', true);
 select throws_ok(
@@ -103,6 +124,13 @@ select throws_ok(
   $$ update platform.approval_request set status = 'REJECTED', version = version + 1
       where id = '10000000-0000-4000-8000-000000000001' $$,
   '23514', null, 'an approved request cannot be rejected (state machine)'
+);
+select throws_ok(
+  $$ update platform.approval_request
+        set decided_by = 'c3333333-3333-4333-8333-333333333333', decision_note = 'x',
+            version = version + 1
+      where id = '10000000-0000-4000-8000-000000000001' $$,
+  '42501', null, 'a recorded decision cannot be rewritten'
 );
 select throws_ok(
   $$ update platform.approval_request set status = 'APPLIED', version = version + 1
@@ -159,6 +187,20 @@ select is(
    where aggregate_id = '10000000-0000-4000-8000-000000000004' and event_type = 'approval.expired'),
   1, 'and approval.expired is in the outbox'
 );
+select is(
+  (select count(*)::int from audit.audit_event
+   where target_id = '10000000-0000-4000-8000-000000000004' and action = 'approval.expired'
+     and actor_type = 'SYSTEM'),
+  1, 'and audited as a SYSTEM action (rule 11)'
+);
+insert into platform.approval_request
+  (tenant_id, kind, target_type, target_id, reason, requested_by, expires_at) values
+  ('b0000000-0000-4000-8000-00000000000b', 'REFUND', 'transfer', 'NX-A-1', 'same id, other tenant',
+   'a1111111-1111-4111-8111-111111111111', now() + interval '1 hour');
+select is(
+  (select count(*)::int from platform.approval_request where target_id = 'NX-A-1'), 2,
+  'one open request per target is per tenant: B is not blocked by A'
+);
 
 -- Tenant A.
 set local role app_user;
@@ -183,14 +225,14 @@ select throws_ok(
 -- Tenant B.
 select set_config('app.tenant_id', 'b0000000-0000-4000-8000-00000000000b', true);
 select results_eq(
-  $$ select target_id from platform.approval_request $$,
-  array['NX-B-1'],
+  $$ select target_id from platform.approval_request order by target_id $$,
+  array['NX-A-1', 'NX-B-1'],
   'tenant B sees only its own requests'
 );
 reset role;
 
 set local role app_readonly;
-select is((select count(*)::int from platform.approval_request), 4, 'the reporting role reads all');
+select is((select count(*)::int from platform.approval_request), 5, 'the reporting role reads all');
 reset role;
 
 select * from finish();

@@ -114,6 +114,8 @@ export interface ApprovalService {
 }
 
 const TEXT_MAX = 1000;
+const TARGET_TYPE = /^[a-z][a-z0-9_]{0,59}$/;
+const PAYLOAD_MAX_BYTES = 16_384;
 
 interface Row {
   id: string;
@@ -168,6 +170,16 @@ function text(value: string, field: string): string {
     });
   }
   return trimmed;
+}
+
+function invalid(path: string, code: string): AppError {
+  return new AppError('VALIDATION_FAILED', { fields: [{ path, code }] });
+}
+
+/** The registered kind of a stored request; an unregistered kind can be decided by nobody. */
+function kindOf(row: Pick<Row, 'kind'>) {
+  if (!Object.hasOwn(APPROVAL_KINDS, row.kind)) throw new AppError('FORBIDDEN');
+  return APPROVAL_KINDS[row.kind];
 }
 
 function requirePermission(actor: ApprovalActor, permission: string): void {
@@ -260,7 +272,7 @@ export function createApprovalService({
         ref,
         to,
         (row) => {
-          requirePermission(actor, APPROVAL_KINDS[row.kind].approvePermission);
+          requirePermission(actor, kindOf(row).approvePermission);
           // BR-AP-01: checked here for a clear error; the database refuses it regardless.
           if (row.requested_by === actor.accountId) throw new AppError('SELF_APPROVAL_FORBIDDEN');
         },
@@ -270,27 +282,36 @@ export function createApprovalService({
 
   return {
     async request(trx, actor, meta, input) {
-      if (!Object.hasOwn(APPROVAL_KINDS, input.kind)) {
-        throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'kind', code: 'UNKNOWN' }] });
-      }
+      if (!Object.hasOwn(APPROVAL_KINDS, input.kind)) throw invalid('kind', 'UNKNOWN');
       requirePermission(actor, APPROVAL_KINDS[input.kind].proposePermission);
       const reason = text(input.reason, 'reason');
+      if (!TARGET_TYPE.test(input.targetType)) throw invalid('targetType', 'INVALID');
+      if (input.targetId.length < 1 || input.targetId.length > 200) {
+        throw invalid('targetId', 'INVALID');
+      }
+      const payload = JSON.stringify(input.payload);
+      if (Buffer.byteLength(payload) > PAYLOAD_MAX_BYTES) throw invalid('payload', 'TOO_LONG');
+      if (input.scheduledFor && input.scheduledFor.getTime() <= Date.now()) {
+        throw invalid('scheduledFor', 'IN_THE_PAST');
+      }
+      // BR-AP-02: an overdue request must not block this target until the next cron sweep.
+      await sql`select platform.expire_approval_requests()`.execute(trx);
       const ttlHours = await settings.get('platform.approval_ttl_hours');
       const { rows } = await sql<Row>`
         insert into platform.approval_request
           (kind, target_type, target_id, payload, reason, requested_by, expires_at, scheduled_for)
         values (${input.kind}, ${input.targetType}, ${input.targetId},
-                ${JSON.stringify(input.payload)}::jsonb, ${reason}, ${actor.accountId},
+                ${payload}::jsonb, ${reason}, ${actor.accountId},
                 now() + make_interval(hours => ${ttlHours}), ${input.scheduledFor ?? null})
-        on conflict (kind, target_type, target_id)
+        on conflict (tenant_id, kind, target_type, target_id)
           where status in ('PENDING_APPROVAL', 'APPROVED') do nothing
         returning ${COLUMNS}`.execute(trx);
       const created = rows[0];
       // One open request per target: a second one waits until the first is decided.
-      if (!created) throw new AppError('CONFLICT_VERSION', { detail: 'an open request exists' });
+      if (!created) throw new AppError('APPROVAL_ALREADY_OPEN');
       await outbox(trx, created, APPROVAL_REQUESTED_EVENT);
       await recordPlatformAudit(trx, platformCtx(actor), meta, {
-        action: 'approval.request',
+        action: 'approval.requested',
         targetType: 'approval_request',
         targetId: created.id,
         after: { kind: created.kind, targetType: created.target_type, targetId: created.target_id },

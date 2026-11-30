@@ -24,6 +24,8 @@ export const ERRORS = define({
   INVALID_STATE_TRANSITION: { status: 409, title: 'Not possible in the current state' },
   SELF_APPROVAL_FORBIDDEN: { status: 403, title: 'You cannot approve your own change' },
   MAKER_CHECKER_REQUIRED: { status: 409, title: 'A second person must approve this' },
+  /** P21-03 · BR-AP-01: a target has at most one open approval request at a time. */
+  APPROVAL_ALREADY_OPEN: { status: 409, title: 'A change to this is already waiting for approval' },
   RATE_LIMITED: { status: 429, title: 'Too many requests' },
   TENANT_NOT_LIVE: { status: 403, title: 'This service is not available yet' },
   FEATURE_NOT_ENABLED: { status: 403, title: 'Feature not enabled' },

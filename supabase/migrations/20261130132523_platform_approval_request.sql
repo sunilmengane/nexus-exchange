@@ -8,7 +8,10 @@
 --   * approving or rejecting needs a note ("both reasons are logged", BR-AP-01), and only before
 --     the request expires;
 --   * what was asked for (kind, target, payload, reason, requester) never changes;
---   * at most one open request per target, so two changes to one setting cannot race.
+--   * a request is created PENDING by the session's own actor, and every decision is made by the
+--     session's actor (app.actor_id()), so no caller can approve under someone else's id;
+--   * a decision, once recorded, never changes;
+--   * at most one open request per target (per tenant), so two changes to one setting cannot race.
 -- Pending requests expire after platform.approval_ttl_hours (BR-AP-02, default 72); a pg_cron job
 -- marks them EXPIRED every 15 minutes and writes approval.expired to the outbox.
 -- Tenant-scoped kinds (refunds, KYB) get tenant write access with their stories; for now tenants
@@ -66,7 +69,8 @@ create table platform.approval_request (
 comment on table platform.approval_request is
   'Two-person approvals (BR-AP-01/02, D-21): settings, KYB, integrations, refunds.';
 
-create unique index approval_request_one_open on platform.approval_request (kind, target_type, target_id)
+create unique index approval_request_one_open
+  on platform.approval_request (tenant_id, kind, target_type, target_id) nulls not distinct
   where status in ('PENDING_APPROVAL', 'APPROVED');
 create index approval_request_status on platform.approval_request (status, expires_at);
 create index approval_request_tenant on platform.approval_request (tenant_id, requested_at desc);
@@ -114,11 +118,47 @@ begin
   if new.status = 'EXPIRED' and old.expires_at > pg_catalog.now() then
     raise exception 'approval request % has not expired yet', old.id using errcode = '23514';
   end if;
+  -- A decision is recorded once, by the move that makes it, and never rewritten.
+  if old.status = 'PENDING_APPROVAL' and new.status in ('APPROVED', 'REJECTED') then
+    -- BR-AP-01: the decider is the session's own actor (migrations and tests run as postgres).
+    if current_user <> 'postgres' and new.decided_by is distinct from app.actor_id() then
+      raise exception 'the decider must be the signed-in actor' using errcode = '42501';
+    end if;
+  elsif (new.decided_by, new.decided_at, new.decision_note)
+        is distinct from (old.decided_by, old.decided_at, old.decision_note) then
+    raise exception 'a recorded decision cannot change' using errcode = '42501';
+  end if;
+  if new.applied_at is distinct from old.applied_at
+     and not (old.status = 'APPROVED' and new.status = 'APPLIED') then
+    raise exception 'applied_at is set only when a request is applied' using errcode = '42501';
+  end if;
   return new;
 end;
 $$;
 create trigger approval_request_guard before update on platform.approval_request
   for each row execute function platform.approval_request_guard();
+
+-- Requests are born PENDING with no decision, by the session's own actor (rule 3: no shortcut
+-- straight to APPROVED).
+create function platform.approval_request_insert_guard() returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.status <> 'PENDING_APPROVAL' or new.version <> 0
+     or (new.decided_by, new.decided_at, new.decision_note, new.applied_at) is distinct from
+        (null::uuid, null::timestamptz, null::text, null::timestamptz) then
+    raise exception 'an approval request starts PENDING_APPROVAL with no decision'
+      using errcode = '23514';
+  end if;
+  if current_user <> 'postgres' and new.requested_by is distinct from app.actor_id() then
+    raise exception 'the requester must be the signed-in actor' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+create trigger approval_request_insert_guard before insert on platform.approval_request
+  for each row execute function platform.approval_request_insert_guard();
 
 -- History for every creation and status move, in the same transaction (rule 3). Security definer:
 -- nobody writes history directly.
@@ -160,6 +200,11 @@ begin
     values (r.tenant_id, 'approval_request', r.id::text, 'approval.expired',
             pg_catalog.jsonb_build_object('kind', r.kind, 'targetType', r.target_type,
                                           'targetId', r.target_id));
+    -- Rule 11: every write is audited, the system's too.
+    insert into audit.audit_event (tenant_id, actor_type, actor_id, action, target_type, target_id,
+                                   before, after)
+    values (r.tenant_id, 'SYSTEM', null, 'approval.expired', 'approval_request', r.id::text,
+            '{"status":"PENDING_APPROVAL"}', '{"status":"EXPIRED"}');
     expired := expired + 1;
   end loop;
   return expired;
@@ -191,8 +236,12 @@ grant update (status, decided_by, decided_at, decision_note, applied_at, version
 grant select on platform.approval_request to app_user, app_readonly;
 grant select on platform.approval_request_history to app_platform, app_user, app_readonly;
 
-revoke all on function platform.approval_request_guard(), platform.approval_request_record_history(),
-  platform.expire_approval_requests() from public, anon, authenticated;
+revoke all on function platform.approval_request_guard(), platform.approval_request_insert_guard(),
+  platform.approval_request_record_history(), platform.expire_approval_requests()
+  from public, anon, authenticated;
+-- The service sweeps overdue requests before creating one, so a request that expired a minute ago
+-- never blocks a new one until the next cron run.
+grant execute on function platform.expire_approval_requests() to app_platform;
 
 -- Every 15 minutes (named, so re-running the migration replaces it).
 select cron.schedule(

@@ -112,7 +112,7 @@ describe('ApprovalService', () => {
     expect(outbox).toEqual(['approval.requested']);
     expect(audit).toEqual([
       {
-        action: 'approval.request',
+        action: 'approval.requested',
         actor_id: ALICE.accountId,
         reason: 'Longer lock for slow banks',
       },
@@ -152,7 +152,32 @@ describe('ApprovalService', () => {
     await inPlatform(ALICE, (trx) => approvals.request(trx, ALICE, META, newRequest('c')));
     expect(
       await code(inPlatform(BOB, (trx) => approvals.request(trx, BOB, META, newRequest('c')))),
-    ).toBe('CONFLICT_VERSION');
+    ).toBe('APPROVAL_ALREADY_OPEN');
+  });
+
+  it('checks the target, payload and schedule before the database does', async () => {
+    const bad = (over: object) =>
+      code(
+        inPlatform(ALICE, (trx) =>
+          approvals.request(trx, ALICE, META, { ...newRequest('bad'), ...over }),
+        ),
+      );
+    expect(await bad({ targetType: 'Setting' })).toBe('VALIDATION_FAILED');
+    expect(await bad({ targetId: 'x'.repeat(201) })).toBe('VALIDATION_FAILED');
+    expect(await bad({ payload: { big: 'x'.repeat(17_000) } })).toBe('VALIDATION_FAILED');
+    expect(await bad({ scheduledFor: new Date(Date.now() - 60_000) })).toBe('VALIDATION_FAILED');
+  });
+
+  it('BR-AP-02: an overdue request does not block a new one for its target', async () => {
+    await sql`
+      insert into platform.approval_request
+        (kind, target_type, target_id, reason, requested_by, requested_at, expires_at)
+      values ('SETTING_CHANGE', 'setting', ${`overdue-${run}`}, 'old', ${ALICE.accountId},
+              now() - interval '73 hours', now() - interval '1 minute')`.execute(admin);
+    const created = await inPlatform(BOB, (trx) =>
+      approvals.request(trx, BOB, META, newRequest('overdue')),
+    );
+    expect(created.status).toBe('PENDING_APPROVAL');
   });
 
   it('BR-AP-01: nobody approves their own request', async () => {
@@ -207,7 +232,7 @@ describe('ApprovalService', () => {
     const { outbox, audit } = await events(created.id);
     expect(outbox).toEqual(['approval.requested', 'approval.approved', 'approval.applied']);
     expect(audit.map((a) => a.action)).toEqual([
-      'approval.request',
+      'approval.requested',
       'approval.approved',
       'approval.applied',
     ]);
