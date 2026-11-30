@@ -13,6 +13,7 @@ const CUSTOMER: Actor = {
   authUserId: 'e0000000-0000-4000-8000-000000000001',
   actorType: 'CUSTOMER',
   tenantId: TENANT,
+  customerId: 'd0000000-0000-4000-8000-00000000000d',
   permissions: new Set(),
   aal: 'aal2',
 };
