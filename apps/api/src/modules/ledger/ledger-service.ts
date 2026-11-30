@@ -18,7 +18,7 @@ import {
   validateJournal,
   type AccountDims,
   type AccountScope,
-  type AccountStatus,
+  type LedgerAccountStatus,
   type AccountTemplate,
   type JournalDraft,
   type LedgerAccountRef,
@@ -176,7 +176,7 @@ interface AccountRow {
   currency: string;
   scope: AccountScope;
   tenant_id: string | null;
-  status: AccountStatus;
+  status: LedgerAccountStatus;
 }
 
 async function ensure<DB>(
