@@ -277,6 +277,51 @@ describe('P3-01a journal validation (BR-LG-01)', () => {
     );
   });
 
+  it('review #75: a tenant account ref without a tenant never passes, even in a platform journal', () => {
+    const orphan = { ...transferPayableGbp, tenantId: null };
+    expect(
+      problems(journal('X_EVENT', [dr(safeguardGbp, 1n), cr(orphan, 1n)], { tenantId: null })),
+    ).toContainEqual({ reason: 'ACCOUNT_SCOPE_MISMATCH', line: 1 });
+  });
+
+  it('review #75: a platform account ref carrying a tenant is refused', () => {
+    const odd = { ...safeguardGbp, tenantId: T2 };
+    expect(problems(journal('X_EVENT', [dr(odd, 1n), cr(transferPayableGbp, 1n)]))).toContainEqual({
+      reason: 'ACCOUNT_SCOPE_MISMATCH',
+      line: 0,
+    });
+  });
+
+  it('review #75: an unknown currency is reported once, never as UNBALANCED', () => {
+    const ccy = { ...dr(safeguardGbp, 100n), currency: 'XXX' as CurrencyCode };
+    expect(
+      problems(journal('X_EVENT', [ccy, dr(safeguardGbp, 1n), cr(transferPayableGbp, 1n)])),
+    ).toEqual([{ reason: 'UNKNOWN_CURRENCY', line: 0 }]);
+  });
+
+  it('review #75: per-currency totals must fit a Postgres bigint', () => {
+    const half = 2n ** 62n;
+    const j = journal('X_EVENT', [
+      dr(safeguardGbp, half),
+      dr(safeguardGbp, half),
+      cr(transferPayableGbp, half),
+      cr(transferPayableGbp, half),
+    ]);
+    expect(problems(j)).toEqual([{ reason: 'TOTAL_TOO_LARGE', currency: 'GBP' }]);
+  });
+
+  it('review #75: the summing helpers skip lines they cannot sum instead of guessing', () => {
+    const lower = { ...dr(safeguardGbp, 100n), side: 'debit' as 'DEBIT' };
+    const num = { ...cr(transferPayableGbp, 0n), amountMinor: 100 as unknown as bigint };
+    const lines = [lower, num, dr(safeguardGbp, 5n), cr(transferPayableGbp, 5n)];
+    expect(totalsByCurrency(lines)).toEqual(
+      new Map([['GBP', { debitMinor: 5n, creditMinor: 5n }]]),
+    );
+    const net = debitMinusCreditByAccount(lines);
+    expect(net.get(safeguardGbp.id)).toBe(5n);
+    expect(net.get(transferPayableGbp.id)).toBe(-5n);
+  });
+
   it('idempotency key is {event_type}:{reference_id}[:{attempt}] (10 §1.3)', () => {
     const ok = (key: string) => reasons({ ...p01, idempotencyKey: key });
     expect(ok(`PAYIN_SETTLED:${TRANSFER}`)).toEqual([]);
@@ -319,6 +364,7 @@ describe('P3-01a journal validation (BR-LG-01)', () => {
 
   it('periodOf derives YYYY-MM from the value date', () => {
     expect(periodOf('2026-11-30')).toBe('2026-11');
+    expect(periodOf('0050-01-01')).toBe('0050-01'); // review #75: years 0-99 are real years
     expect(() => periodOf('2026-13-01')).toThrow(RangeError);
   });
 });

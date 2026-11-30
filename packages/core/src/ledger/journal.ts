@@ -1,4 +1,4 @@
-// story: P3-01a · 10 §1, §4 · 09 §10 · rules: BR-LG-01, BR-MN-01 · edge case: EC-PL-05
+// story: P3-01a · 10 §1 · 09 §10 · rules: BR-LG-01, BR-MN-01 · edge case: EC-PL-05
 // Pure checks on a journal before it is posted. LedgerService.post() (P3-01c) runs these first and
 // ledger.post_journal() (P3-01b) repeats them in the database, which is the final word; this copy
 // gives callers every problem at once with line numbers, and keeps the rules testable without I/O.
@@ -56,7 +56,9 @@ export const LEDGER_PROBLEM_REASONS = [
   'BAD_SIDE',
   'ACCOUNT_NOT_ACTIVE',
   'ACCOUNT_OTHER_TENANT',
+  'ACCOUNT_SCOPE_MISMATCH',
   'UNBALANCED',
+  'TOTAL_TOO_LARGE',
   'BAD_IDEMPOTENCY_KEY',
   'BAD_EVENT_TYPE',
   'BAD_REFERENCE',
@@ -66,7 +68,7 @@ export const LEDGER_PROBLEM_REASONS = [
 ] as const;
 export type LedgerProblemReason = (typeof LEDGER_PROBLEM_REASONS)[number];
 
-/** One problem; `line` is the 0-based index into `lines`, `currency` set for UNBALANCED. */
+/** One problem; `line` is the 0-based index into `lines`, `currency` set for per-currency ones. */
 export interface LedgerProblem {
   readonly reason: LedgerProblemReason;
   readonly line?: number;
@@ -97,7 +99,7 @@ export interface ValidatedJournal extends JournalDraft {
   readonly totals: ReadonlyMap<CurrencyCode, CurrencyTotals>;
 }
 
-/** Largest value of a Postgres bigint (entry.amount_minor). */
+/** Largest value of a Postgres bigint (entry.amount_minor, journal totals). */
 const MAX_MINOR = 2n ** 63n - 1n;
 const EVENT_TYPE = /^[A-Z][A-Z0-9_]{2,63}$/;
 const REFERENCE_TYPE = /^[a-z][a-z0-9_]{1,39}$/;
@@ -110,7 +112,9 @@ function isValidDate(value: string): boolean {
   const m = DATE.exec(value);
   if (!m) return false;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const date = new Date(Date.UTC(y, mo - 1, d));
+  // setUTCFullYear, not Date.UTC: Date.UTC maps years 0-99 to 1900-1999.
+  const date = new Date(0);
+  date.setUTCFullYear(y, mo - 1, d);
   return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d;
 }
 
@@ -120,11 +124,21 @@ export function periodOf(valueDate: string): string {
   return valueDate.slice(0, 7);
 }
 
-/** Debit and credit totals per currency, over lines with valid bigint amounts. */
+/** True when a line can be summed: bigint amount, DEBIT or CREDIT, known currency. Anything else
+ *  is a problem validateJournal reports; the helpers below skip it rather than guess. */
+function summable(line: JournalLine): boolean {
+  return (
+    typeof line.amountMinor === 'bigint' &&
+    (line.side === 'DEBIT' || line.side === 'CREDIT') &&
+    isCurrencyCode(line.currency)
+  );
+}
+
+/** Debit and credit totals per currency, over summable lines only (see `summable`). */
 export function totalsByCurrency(lines: readonly JournalLine[]): Map<CurrencyCode, CurrencyTotals> {
   const totals = new Map<CurrencyCode, CurrencyTotals>();
   for (const line of lines) {
-    if (typeof line.amountMinor !== 'bigint') continue;
+    if (!summable(line)) continue;
     const t = totals.get(line.currency) ?? { debitMinor: 0n, creditMinor: 0n };
     totals.set(
       line.currency,
@@ -136,10 +150,12 @@ export function totalsByCurrency(lines: readonly JournalLine[]): Map<CurrencyCod
   return totals;
 }
 
-/** Net movement per account id, debit minus credit (positive = net debit). */
+/** Net movement per account id, debit minus credit (positive = net debit); summable lines only. */
 export function debitMinusCreditByAccount(lines: readonly JournalLine[]): Map<string, bigint> {
   const net = new Map<string, bigint>();
-  for (const { account, side, amountMinor } of lines) {
+  for (const line of lines) {
+    if (!summable(line)) continue;
+    const { account, side, amountMinor } = line;
     net.set(
       account.id,
       (net.get(account.id) ?? 0n) + (side === 'DEBIT' ? amountMinor : -amountMinor),
@@ -192,7 +208,12 @@ export function validateJournal(draft: JournalDraft): ValidatedJournal {
       problems.push({ reason: 'CURRENCY_MISMATCH', line: i });
 
     if (line.account.status !== 'ACTIVE') problems.push({ reason: 'ACCOUNT_NOT_ACTIVE', line: i });
-    if (line.account.scope !== 'PLATFORM' && line.account.tenantId !== draft.tenantId) {
+    // A platform account has no tenant; a tenant or customer account has one, and it must be the
+    // journal's (so a platform journal, tenantId null, can never move a tenant's money).
+    const { scope, tenantId } = line.account;
+    if ((scope === 'PLATFORM') !== (tenantId === null)) {
+      problems.push({ reason: 'ACCOUNT_SCOPE_MISMATCH', line: i });
+    } else if (scope !== 'PLATFORM' && (draft.tenantId === null || tenantId !== draft.tenantId)) {
       problems.push({ reason: 'ACCOUNT_OTHER_TENANT', line: i });
     }
   });
@@ -200,6 +221,10 @@ export function validateJournal(draft: JournalDraft): ValidatedJournal {
   const totals = totalsByCurrency(draft.lines);
   for (const [currency, t] of totals) {
     if (t.debitMinor !== t.creditMinor) problems.push({ reason: 'UNBALANCED', currency });
+    // Keeps journal totals inside a Postgres bigint. Overflow of an account's running balance
+    // depends on its stored balance and is refused by the balance update (P3-02).
+    if (t.debitMinor > MAX_MINOR || t.creditMinor > MAX_MINOR)
+      problems.push({ reason: 'TOTAL_TOO_LARGE', currency });
   }
 
   if (problems.length > 0) throw new LedgerRejection(problems);

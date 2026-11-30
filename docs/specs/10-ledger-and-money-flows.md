@@ -44,7 +44,7 @@ Accounts are created lazily by `LedgerAccountResolver.get(template, {tenantId, c
 
 Decided in the P3-01 plan (30 Nov 2026, Sunil), as implemented in `packages/core/src/ledger/chart.ts`:
 - **Normal sides of the mixed rows:** `FX_PROVIDER` is a debit-normal asset that may go negative (a payable); `FX_TRADING` is credit-normal equity; `EXP_FX_SLIPPAGE` and `PLATFORM_ROUNDING` are debit-normal expenses that may hold a credit (gain).
-- **Account codes:** `TEMPLATE[:dimension]:CCY`, e.g. `SAFEGUARD_BANK:GBP`, `TRANSFER_PAYABLE:{tenantId}:GBP`, `CUSTOMER_WALLET:{customerId}:GBP`, `PAYIN_CLEARING:{PROVIDER}:GBP`. `WITHDRAWAL_PAYABLE_{T}_{CCY}` (P-11, §7) is a tenant liability like `REFUND_PAYABLE`.
+- **Account codes:** names like `CUSTOMER_WALLET_{C}_GBP` or `SAFEGUARD_BANK_*` in this spec are templates, not stored codes. The stored code is `TEMPLATE[:dimension]:CCY`, e.g. `SAFEGUARD_BANK:GBP`, `TRANSFER_PAYABLE:{tenantId}:GBP`, `CUSTOMER_WALLET:{customerId}:GBP`, `PAYIN_CLEARING:{PROVIDER}:GBP`. `WITHDRAWAL_PAYABLE_{T}_{CCY}` (P-11, §7) is a tenant liability like `REFUND_PAYABLE`.
 - **Account status:** `ACTIVE | FROZEN | CLOSED`; only `ACTIVE` accounts take postings.
 
 ## 3. Posting templates (worked example: £500 send, fee £3, Rc 1,976, Rp 1,994, Rx 1,995, ₦988,000)
