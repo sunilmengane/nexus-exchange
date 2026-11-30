@@ -53,10 +53,9 @@ export function accountRecipientResolver(db: Kysely<unknown>): RecipientResolver
     }
     const tenantId = account.tenant_id;
     return withTenant(db, { tenantId, actorType: 'SYSTEM', actorId: null }, async (trx) => {
-      const [email, brandName] = await Promise.all([
-        accountEmailForMessage(trx, account.account_id),
-        tenantBrandName(trx, tenantId),
-      ]);
+      // One after the other: a transaction is one connection.
+      const email = await accountEmailForMessage(trx, account.account_id);
+      const brandName = await tenantBrandName(trx, tenantId);
       return brandName ? { tenantId, email, brandName } : null;
     });
   };
