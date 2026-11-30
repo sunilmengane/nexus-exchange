@@ -35,8 +35,10 @@ export function mockSms(dir = DEFAULT_MOCK_OUTBOX_DIR): SmsPort {
   return {
     async send(to, body, senderId) {
       if (!E164.test(to)) throw new Error('mock sms: recipient is not E.164');
-      if (senderId.length === 0 || senderId.length > 11)
+      // Alphanumeric sender rules (letters, digits, spaces; 1-11; one letter), or null = numeric.
+      if (senderId !== null && !/^(?=.*[A-Za-z])[A-Za-z0-9 ]{1,11}$/.test(senderId)) {
         throw new Error('mock sms: invalid sender id');
+      }
       return record(dir, 'sms', { to, body, senderId });
     },
   };

@@ -23,6 +23,9 @@ export interface EmailPort {
 }
 
 export interface SmsPort {
-  /** `to` in E.164; `senderId` the tenant's alphanumeric sender (11 characters at most). */
-  send(to: string, body: string, senderId: string): Promise<SentMessage>;
+  /**
+   * `to` in E.164; `senderId` the tenant's alphanumeric sender (11 characters at most), or null for
+   * the adapter's numeric sender where alphanumeric is not allowed (14 §5, OQ-24).
+   */
+  send(to: string, body: string, senderId: string | null): Promise<SentMessage>;
 }

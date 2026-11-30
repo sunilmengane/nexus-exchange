@@ -45,6 +45,9 @@ describe('mock messaging (P11-01)', () => {
     ]);
     await expect(sms.send('07700900471', 'x', 'Nexus')).rejects.toThrow();
     await expect(sms.send('+447700900471', 'x', 'NexusExchange1')).rejects.toThrow();
+    await expect(sms.send('+447700900471', 'x', '12345')).rejects.toThrow();
+    // null: the adapter's numeric sender (OQ-24).
+    await expect(sms.send('+447700900471', 'x', null)).resolves.toBeTruthy();
   });
 
   it('never falls back to the mocks unless CONNECTOR_MODE is mock', () => {
