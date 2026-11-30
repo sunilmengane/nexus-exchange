@@ -1,10 +1,11 @@
-// story: P1-02, P1-05 · 11 §2 · rules 4, 11 · Token verification with a local ES256 key pair, and
+// story: P1-01, P1-02, P1-05 · 11 §2 · rules 4, 11 · Token verification with a local ES256 key pair, and
 // the authenticate / requirePermission middleware on a test route.
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair, type CryptoKey } from 'jose';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../app';
 import {
   authenticate,
+  requireCustomer,
   requirePermission,
   supabaseTokenVerifier,
   tenantContextOf,
@@ -79,6 +80,15 @@ describe('authenticate + requirePermission', () => {
     tenantId: TENANT,
     status: 'ACTIVE',
     permissions: ['tenant.transfer.read', 'tenant.dashboard.read'],
+    customerId: null,
+  };
+  const customer: ResolvedAccount = {
+    accountId: 'f0000000-0000-4000-8000-000000000002',
+    actorType: 'CUSTOMER',
+    tenantId: TENANT,
+    status: 'ACTIVE',
+    permissions: [],
+    customerId: 'c0000000-0000-4000-8000-00000000000a',
   };
 
   function appFor(account: ResolvedAccount | null) {
@@ -91,6 +101,11 @@ describe('authenticate + requirePermission', () => {
       return c.json({ ctx: actor ? tenantContextOf(actor) : null });
     });
     app.get('/test/tenant/team', requirePermission('tenant.team.manage'), (c) => c.json({}));
+    app.use('/test/me/*', authenticate({ verifyToken: verify, resolveActor }));
+    app.get('/test/me/profile', requireCustomer(), (c) => {
+      const actor = c.get('actor');
+      return c.json({ ctx: actor ? tenantContextOf(actor) : null });
+    });
     return app;
   }
   const get = async (app: ReturnType<typeof appFor>, path: string, jwt?: string) =>
@@ -134,9 +149,44 @@ describe('authenticate + requirePermission', () => {
   it('tenant permissions are for tenant staff only, whatever the role table says', async () => {
     const platform: ResolvedAccount = { ...staff, actorType: 'PLATFORM_STAFF', tenantId: null };
     expect((await get(appFor(platform), '/test/tenant/transfers', await token())).status).toBe(403);
-    const customer: ResolvedAccount = { ...staff, actorType: 'CUSTOMER' };
+    const customerWithRole: ResolvedAccount = { ...customer, permissions: staff.permissions };
     expect(
-      (await get(appFor(customer), '/test/tenant/transfers', await token({ aal: 'aal1' }))).status,
+      (await get(appFor(customerWithRole), '/test/tenant/transfers', await token({ aal: 'aal1' })))
+        .status,
     ).toBe(403);
+  });
+
+  it('P1-01: a customer acts for their customer record (withTenant sets app.customer_id)', async () => {
+    const res = await get(appFor(customer), '/test/me/profile', await token({ aal: 'aal1' }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ctx: {
+        tenantId: TENANT,
+        actorType: 'CUSTOMER',
+        actorId: customer.accountId,
+        customerId: customer.customerId,
+      },
+    });
+  });
+
+  it('P1-01: a customer account with no active customer link gets the same 401', async () => {
+    const res = await get(
+      appFor({ ...customer, customerId: null }),
+      '/test/me/profile',
+      await token({ aal: 'aal1' }),
+    );
+    expect(res.status).toBe(401);
+    expect(await code(res)).toBe('UNAUTHENTICATED');
+  });
+
+  it('P1-01: customer routes are for customers only', async () => {
+    for (const account of [
+      staff,
+      { ...staff, actorType: 'PLATFORM_STAFF', tenantId: null },
+    ] as const) {
+      const res = await get(appFor(account), '/test/me/profile', await token());
+      expect(res.status).toBe(403);
+      expect(await code(res)).toBe('FORBIDDEN');
+    }
   });
 });

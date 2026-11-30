@@ -62,11 +62,11 @@ describe('databaseActorResolver (P1-02)', () => {
   });
 
   it('P1-05: a status change applies on the very next request (no cache)', async () => {
-    await sql`update identity.user_account set status = 'DISABLED', version = version + 1 where id = ${ACCOUNT}`.execute(
+    await sql`update identity.user_account set status = 'DISABLED' where id = ${ACCOUNT}`.execute(
       admin,
     );
     expect((await databaseActorResolver(db)(AUTH_USER))?.status).toBe('DISABLED');
-    await sql`update identity.user_account set status = 'ACTIVE', version = version + 1 where id = ${ACCOUNT}`.execute(
+    await sql`update identity.user_account set status = 'ACTIVE' where id = ${ACCOUNT}`.execute(
       admin,
     );
   });
