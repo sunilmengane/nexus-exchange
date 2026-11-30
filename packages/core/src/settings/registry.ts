@@ -11,6 +11,13 @@ export type SettingType =
 /** Whole-number types. Values are exact integers (never fractions), so a JS number is safe. */
 export type WholeNumberType = Extract<SettingType, 'int' | 'minutes' | 'bps' | 'percent' | 'years'>;
 
+/**
+ * BR-ST-01 / 25 "Overrides tenant switches": an on/off module that each tenant (and its plan) can
+ * also switch off. Its effective value is platform AND plan AND tenant (P21-02, effective.ts).
+ */
+export interface TenantSwitchSettingDef extends BoolSettingDef {
+  readonly tenantSwitch: true;
+}
 export interface BoolSettingDef {
   readonly type: 'bool';
   readonly default: boolean;
@@ -43,6 +50,11 @@ export type SettingDef =
   BoolSettingDef | TextSettingDef | EnumSettingDef | MoneySettingDef | WholeNumberSettingDef;
 
 const bool = (value: boolean): BoolSettingDef => ({ type: 'bool', default: value });
+const tenantSwitch = (value: boolean): TenantSwitchSettingDef => ({
+  type: 'bool',
+  default: value,
+  tenantSwitch: true,
+});
 const text = (value: string): TextSettingDef => ({ type: 'text', default: value });
 const choice = <const O extends string>(value: O, options: readonly O[]): EnumSettingDef<O> => ({
   type: 'enum',
@@ -71,14 +83,14 @@ export const SETTINGS = {
   // Added with P21-03 (BR-AP-02 [CONFIG]): hours before a pending approval request expires.
   'platform.approval_ttl_hours': whole('int', 72, { min: 1, max: 720 }),
   // 2.2 Customer app modules
-  'modules.send': bool(true),
-  'modules.wallet': bool(true),
-  'modules.req': bool(false), // BR-ST-08: Off in prod until OQ-37
-  'modules.biz': bool(true),
-  'modules.alerts': bool(true),
-  'modules.refer': bool(false),
-  'modules.chat': bool(true),
-  'modules.assistant': bool(false),
+  'modules.send': tenantSwitch(true),
+  'modules.wallet': tenantSwitch(true),
+  'modules.req': tenantSwitch(false), // BR-ST-08: Off in prod until OQ-37
+  'modules.biz': tenantSwitch(true),
+  'modules.alerts': tenantSwitch(true),
+  'modules.refer': tenantSwitch(false),
+  'modules.chat': tenantSwitch(true),
+  'modules.assistant': tenantSwitch(false),
   // 2.3 Pay-in methods
   'payin.ob': bool(true),
   'payin.card': bool(true),
@@ -150,6 +162,24 @@ export type SettingValue<K extends SettingKey> = (typeof SETTINGS)[K] extends Bo
       : (typeof SETTINGS)[K] extends TextSettingDef
         ? string
         : number;
+
+/** Every on/off setting: what a route guard can check (BR-ST-05: modules, pay-in and payout methods). */
+export type SwitchKey = {
+  [K in SettingKey]: (typeof SETTINGS)[K] extends BoolSettingDef ? K : never;
+}[SettingKey];
+
+/** The settings a tenant and its plan can also switch off (25: overrides_tenant). */
+export type TenantSwitchKey = {
+  [K in SettingKey]: (typeof SETTINGS)[K] extends TenantSwitchSettingDef ? K : never;
+}[SettingKey];
+
+export const TENANT_SWITCH_KEYS = (Object.keys(SETTINGS) as SettingKey[]).filter(
+  (key): key is TenantSwitchKey => 'tenantSwitch' in SETTINGS[key],
+);
+
+export function isTenantSwitchKey(key: string): key is TenantSwitchKey {
+  return isSettingKey(key) && 'tenantSwitch' in SETTINGS[key];
+}
 
 export const SETTING_KEYS = Object.keys(SETTINGS) as readonly SettingKey[];
 

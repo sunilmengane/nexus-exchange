@@ -20,3 +20,11 @@ export {
   type ApprovalService,
   type NewApprovalRequest,
 } from './approval-service';
+export {
+  ALL_ENTITLED,
+  createSwitchResolver,
+  type EntitlementPort,
+  type SwitchResolver,
+  type SwitchResolverDeps,
+  type TenantSwitchReader,
+} from './switch-resolver';
