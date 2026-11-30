@@ -15,6 +15,8 @@
 ## 1a. Data model
 `platform.setting(key pk, category, label, description, type, value jsonb, default jsonb, risk, scope_text, min, max, options jsonb, locked_reason, overrides_tenant bool, placeholder bool, owner, updated_at, updated_by)` and `platform.setting_change(id, key, from jsonb, to jsonb, reason, proposed_by, proposed_at, scheduled_for, status PENDING_APPROVAL|APPROVED|REJECTED|WITHDRAWN|APPLIED, approved_by, approved_at)`. Constraint: `approved_by <> proposed_by`.
 
+**Decided 30 Nov 2026 (P21-03, D-21):** two-person setting changes are `platform.approval_request` rows of kind `SETTING_CHANGE` (target = the setting key; payload = from/to; `scheduled_for`), decided through the one approval service (BR-AP-01/02). `platform.setting_change` is not used and is dropped by a later contract migration. Pending requests expire after `platform.approval_ttl_hours` (72).
+
 **Owner** (CLAUDE.md rule 10, decided 30 Nov 2026), by category: `comp`, `kyc` → **MLRO**; `security` → **Tech lead**; `limits`, `payin`, `payout` → **Client (Product/Finance)**; `platform`, `modules`, `notify`, `integ` → **Client (Product/Ops)**. The owner decides a setting's value and confirms Placeholder values (BR-ST-07); stored as `MLRO`, `TECH_LEAD`, `CLIENT_PRODUCT_FINANCE`, `CLIENT_PRODUCT_OPS`. API in [11 §3.6](11-api-spec.md).
 
 ## 2. Catalogue
@@ -29,6 +31,7 @@
 | `platform.demo` | Demo tenant | bool | On | Instant | Platform | SUP-01; `is_demo` tenant excluded from revenue |
 | `platform.tro` | Tenant consoles read-only | bool | Off | Reason + 2nd approver | All tenants | Console write endpoints return 423 `TENANT_READ_ONLY`; RB-10 |
 | `platform.status` | Public status page | bool | On | Instant | All tenants | Hosted status page per platform domain |
+| `platform.approval_ttl_hours` | Pending approvals expire after (hours) | int | 72 | Reason + 2nd approver | All two-person approvals | **Added** with P21-03: BR-AP-02 "72 h [CONFIG]"; min 1, max 720 |
 
 ### 2.2 Customer app modules (`modules`)
 

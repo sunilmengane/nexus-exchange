@@ -68,6 +68,8 @@ export const SETTINGS = {
   'platform.demo': bool(true),
   'platform.tro': bool(false),
   'platform.status': bool(true),
+  // Added with P21-03 (BR-AP-02 [CONFIG]): hours before a pending approval request expires.
+  'platform.approval_ttl_hours': whole('int', 72, { min: 1, max: 720 }),
   // 2.2 Customer app modules
   'modules.send': bool(true),
   'modules.wallet': bool(true),

@@ -1,0 +1,324 @@
+// story: P21-03 · BR-AP-01 · BR-AP-02 · D-21 · rules 3, 10, 11 · The one two-person approval
+// service (maker-checker) for settings, KYB, integrations and refunds. Every call runs inside the
+// caller's withPlatform() transaction, so the request, its outbox event, its audit event and the
+// caller's own change commit or roll back together. The service checks what the caller may do
+// (permission per kind, never your own request, unexpired, version) and the database checks it
+// again (platform.approval_request constraints and guard trigger): self-approval is impossible
+// even if a check here were removed.
+import {
+  APPROVAL_REQUESTED_EVENT,
+  AppError,
+  approvalTransition,
+  type ApprovalStatus,
+} from '@nexus/core';
+import { sql, type Transaction } from '@nexus/db';
+import type { PlatformContext } from '@nexus/db/platform';
+import { recordPlatformAudit, type AuditDb, type AuditRequestMeta } from '../audit';
+import type { SettingsService } from './settings-service';
+
+/**
+ * Who may ask for and who may approve each kind (02 §5, BR-AP-01). Each story adds its kind here:
+ * KYB (T11), integrations (S15, BR-INT-01) and refunds (BR-RF-08) arrive with their stories.
+ */
+export const APPROVAL_KINDS = {
+  SETTING_CHANGE: {
+    proposePermission: 'platform.settings.manage',
+    approvePermission: 'platform.settings.approve',
+  },
+} as const satisfies Record<string, { proposePermission: string; approvePermission: string }>;
+
+export type ApprovalKind = keyof typeof APPROVAL_KINDS;
+
+/** The signed-in platform staff member acting (from the verified token, never the body). */
+export interface ApprovalActor {
+  readonly accountId: string;
+  readonly permissions: ReadonlySet<string>;
+}
+
+export interface ApprovalRequest {
+  readonly id: string;
+  readonly kind: ApprovalKind;
+  readonly targetType: string;
+  readonly targetId: string;
+  readonly payload: unknown;
+  readonly reason: string;
+  readonly requestedBy: string;
+  readonly requestedAt: Date;
+  readonly expiresAt: Date;
+  readonly scheduledFor: Date | null;
+  readonly status: ApprovalStatus;
+  readonly decidedBy: string | null;
+  readonly decidedAt: Date | null;
+  readonly decisionNote: string | null;
+  readonly appliedAt: Date | null;
+  readonly version: number;
+}
+
+export interface NewApprovalRequest {
+  readonly kind: ApprovalKind;
+  readonly targetType: string;
+  readonly targetId: string;
+  /** What is asked for, e.g. { from, to }. Never secrets (rule 11). */
+  readonly payload: Record<string, unknown>;
+  readonly reason: string;
+  readonly scheduledFor?: Date;
+}
+
+/** Which request, at which version (optimistic locking: CONFLICT_VERSION if it moved on). */
+export interface ApprovalRef {
+  readonly id: string;
+  readonly version: number;
+}
+
+/** Kysely shape of what this service writes besides its own table (outbox, audit). */
+export type ApprovalDb = AuditDb;
+
+export interface ApprovalService {
+  request(
+    trx: Transaction<ApprovalDb>,
+    actor: ApprovalActor,
+    meta: AuditRequestMeta,
+    input: NewApprovalRequest,
+  ): Promise<ApprovalRequest>;
+  approve(
+    trx: Transaction<ApprovalDb>,
+    actor: ApprovalActor,
+    meta: AuditRequestMeta,
+    ref: ApprovalRef & { readonly note: string },
+  ): Promise<ApprovalRequest>;
+  reject(
+    trx: Transaction<ApprovalDb>,
+    actor: ApprovalActor,
+    meta: AuditRequestMeta,
+    ref: ApprovalRef & { readonly note: string },
+  ): Promise<ApprovalRequest>;
+  /** BR-AP-02: only the requester, while pending or approved-but-not-applied. */
+  withdraw(
+    trx: Transaction<ApprovalDb>,
+    actor: ApprovalActor,
+    meta: AuditRequestMeta,
+    ref: ApprovalRef,
+  ): Promise<ApprovalRequest>;
+  /**
+   * Called by the owning module after it carried out an approved change, in the same trx. No
+   * permission check: the module decides when to apply (a staff action, or a SYSTEM job for a
+   * scheduled change, BR-AP-02).
+   */
+  markApplied(
+    trx: Transaction<ApprovalDb>,
+    ctx: PlatformContext,
+    meta: AuditRequestMeta,
+    ref: ApprovalRef,
+  ): Promise<ApprovalRequest>;
+  get(trx: Transaction<ApprovalDb>, id: string): Promise<ApprovalRequest | null>;
+}
+
+const TEXT_MAX = 1000;
+
+interface Row {
+  id: string;
+  kind: ApprovalKind;
+  target_type: string;
+  target_id: string;
+  payload: unknown;
+  reason: string;
+  requested_by: string;
+  requested_at: Date;
+  expires_at: Date;
+  scheduled_for: Date | null;
+  status: ApprovalStatus;
+  decided_by: string | null;
+  decided_at: Date | null;
+  decision_note: string | null;
+  applied_at: Date | null;
+  version: number;
+  expired: boolean;
+}
+
+const COLUMNS = sql`id, kind, target_type, target_id, payload, reason, requested_by, requested_at,
+  expires_at, scheduled_for, status, decided_by, decided_at, decision_note, applied_at, version,
+  (expires_at <= now()) as expired`;
+
+function toRequest(row: Row): ApprovalRequest {
+  return {
+    id: row.id,
+    kind: row.kind,
+    targetType: row.target_type,
+    targetId: row.target_id,
+    payload: row.payload,
+    reason: row.reason,
+    requestedBy: row.requested_by,
+    requestedAt: row.requested_at,
+    expiresAt: row.expires_at,
+    scheduledFor: row.scheduled_for,
+    status: row.status,
+    decidedBy: row.decided_by,
+    decidedAt: row.decided_at,
+    decisionNote: row.decision_note,
+    appliedAt: row.applied_at,
+    version: row.version,
+  };
+}
+
+function text(value: string, field: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length < 1 || trimmed.length > TEXT_MAX) {
+    throw new AppError('VALIDATION_FAILED', {
+      fields: [{ path: field, code: trimmed.length < 1 ? 'REQUIRED' : 'TOO_LONG' }],
+    });
+  }
+  return trimmed;
+}
+
+function requirePermission(actor: ApprovalActor, permission: string): void {
+  if (!actor.permissions.has(permission)) throw new AppError('FORBIDDEN');
+}
+
+const platformCtx = (actor: ApprovalActor): PlatformContext => ({
+  actorType: 'PLATFORM_STAFF',
+  actorId: actor.accountId,
+});
+
+export function createApprovalService({
+  settings,
+}: {
+  readonly settings: SettingsService;
+}): ApprovalService {
+  async function load(trx: Transaction<ApprovalDb>, id: string): Promise<Row | null> {
+    const { rows } = await sql<Row>`
+      select ${COLUMNS} from platform.approval_request where id = ${id}`.execute(trx);
+    return rows[0] ?? null;
+  }
+
+  async function outbox(
+    trx: Transaction<ApprovalDb>,
+    row: Pick<Row, 'id' | 'kind' | 'target_type' | 'target_id'>,
+    event: string,
+  ): Promise<void> {
+    await sql`
+      insert into jobs.outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+      values (null, 'approval_request', ${row.id}, ${event},
+              ${JSON.stringify({ kind: row.kind, targetType: row.target_type, targetId: row.target_id })}::jsonb)
+    `.execute(trx);
+  }
+
+  /** Moves a request along the state machine, with its outbox and audit events. */
+  async function move(
+    trx: Transaction<ApprovalDb>,
+    ctx: PlatformContext,
+    meta: AuditRequestMeta,
+    ref: ApprovalRef,
+    to: ApprovalStatus,
+    check: (row: Row) => void,
+    decision?: { note: string },
+  ): Promise<ApprovalRequest> {
+    const row = await load(trx, ref.id);
+    if (!row) throw new AppError('NOT_FOUND');
+    if (row.version !== ref.version) throw new AppError('CONFLICT_VERSION');
+    check(row);
+    const transition = approvalTransition(row.status, to);
+    if (to === 'APPROVED' || to === 'REJECTED') {
+      if (row.expired) throw new AppError('INVALID_STATE_TRANSITION', { detail: 'expired' });
+    }
+    const { rows } = await sql<Row>`
+      update platform.approval_request
+         set status = ${to},
+             decided_by = ${decision ? ctx.actorId : sql`decided_by`},
+             decided_at = ${decision ? sql`now()` : sql`decided_at`},
+             decision_note = ${decision ? decision.note : sql`decision_note`},
+             applied_at = ${to === 'APPLIED' ? sql`now()` : sql`applied_at`},
+             version = version + 1
+       where id = ${ref.id} and version = ${ref.version}
+      returning ${COLUMNS}`.execute(trx);
+    const updated = rows[0];
+    if (!updated) throw new AppError('CONFLICT_VERSION');
+    await outbox(trx, updated, transition.event);
+    await recordPlatformAudit(trx, ctx, meta, {
+      action: `approval.${to.toLowerCase()}`,
+      targetType: 'approval_request',
+      targetId: updated.id,
+      before: { status: row.status },
+      after: { status: updated.status },
+      ...(decision ? { reason: decision.note } : {}),
+    });
+    return toRequest(updated);
+  }
+
+  const decide =
+    (to: 'APPROVED' | 'REJECTED') =>
+    async (
+      trx: Transaction<ApprovalDb>,
+      actor: ApprovalActor,
+      meta: AuditRequestMeta,
+      ref: ApprovalRef & { readonly note: string },
+    ) => {
+      const note = text(ref.note, 'note');
+      return move(
+        trx,
+        platformCtx(actor),
+        meta,
+        ref,
+        to,
+        (row) => {
+          requirePermission(actor, APPROVAL_KINDS[row.kind].approvePermission);
+          // BR-AP-01: checked here for a clear error; the database refuses it regardless.
+          if (row.requested_by === actor.accountId) throw new AppError('SELF_APPROVAL_FORBIDDEN');
+        },
+        { note },
+      );
+    };
+
+  return {
+    async request(trx, actor, meta, input) {
+      if (!Object.hasOwn(APPROVAL_KINDS, input.kind)) {
+        throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'kind', code: 'UNKNOWN' }] });
+      }
+      requirePermission(actor, APPROVAL_KINDS[input.kind].proposePermission);
+      const reason = text(input.reason, 'reason');
+      const ttlHours = await settings.get('platform.approval_ttl_hours');
+      const { rows } = await sql<Row>`
+        insert into platform.approval_request
+          (kind, target_type, target_id, payload, reason, requested_by, expires_at, scheduled_for)
+        values (${input.kind}, ${input.targetType}, ${input.targetId},
+                ${JSON.stringify(input.payload)}::jsonb, ${reason}, ${actor.accountId},
+                now() + make_interval(hours => ${ttlHours}), ${input.scheduledFor ?? null})
+        on conflict (kind, target_type, target_id)
+          where status in ('PENDING_APPROVAL', 'APPROVED') do nothing
+        returning ${COLUMNS}`.execute(trx);
+      const created = rows[0];
+      // One open request per target: a second one waits until the first is decided.
+      if (!created) throw new AppError('CONFLICT_VERSION', { detail: 'an open request exists' });
+      await outbox(trx, created, APPROVAL_REQUESTED_EVENT);
+      await recordPlatformAudit(trx, platformCtx(actor), meta, {
+        action: 'approval.request',
+        targetType: 'approval_request',
+        targetId: created.id,
+        after: { kind: created.kind, targetType: created.target_type, targetId: created.target_id },
+        reason,
+      });
+      return toRequest(created);
+    },
+
+    approve: decide('APPROVED'),
+    reject: decide('REJECTED'),
+
+    withdraw(trx, actor, meta, ref) {
+      return move(trx, platformCtx(actor), meta, ref, 'WITHDRAWN', (row) => {
+        if (row.requested_by !== actor.accountId) throw new AppError('FORBIDDEN');
+      });
+    },
+
+    markApplied(trx, ctx, meta, ref) {
+      return move(trx, ctx, meta, ref, 'APPLIED', (row) => {
+        if (row.scheduled_for && row.scheduled_for.getTime() > Date.now()) {
+          throw new AppError('INVALID_STATE_TRANSITION', { detail: 'scheduled for later' });
+        }
+      });
+    },
+
+    async get(trx, id) {
+      const row = await load(trx, id);
+      return row ? toRequest(row) : null;
+    },
+  };
+}
