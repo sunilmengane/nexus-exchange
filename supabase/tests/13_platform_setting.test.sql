@@ -1,0 +1,87 @@
+-- P21-01 · 25 (BR-ST-02/04/07) · rules 4, 10: the settings registry is seeded from 25, values always
+-- match their type and guard rails, LOCKED settings never change, only platform code reads or changes
+-- settings, settings are never added or removed at run time, and nobody approves their own change.
+begin;
+create extension if not exists pgtap with schema extensions;
+set local search_path = extensions, public;
+
+select plan(16);
+
+select is((select count(*)::int from platform.setting), 63, 'all 63 settings of 25 §2 are seeded');
+select is(
+  (select value from platform.setting where key = 'security.pwd'), '12'::jsonb,
+  'security.pwd is 12 characters'
+);
+select is(
+  (select value from platform.setting where key = 'limits.max'),
+  '{"amount":"2500000","currency":"GBP"}'::jsonb,
+  'money is minor units as a string with its currency (limits.max £25,000)'
+);
+select is(
+  (select array_agg(key order by key) from platform.setting where placeholder),
+  array['limits.biz_monthly', 'limits.wallet_max_t1', 'notify.chat_hours'],
+  'the values marked Placeholder in 25 are flagged (BR-ST-07)'
+);
+select ok(
+  (select bool_and(value = default_value) from platform.setting),
+  'every value starts at its default'
+);
+
+grant app_user, app_platform, app_readonly to postgres;
+grant usage on schema extensions to app_user, app_platform, app_readonly;
+
+set local role app_platform;
+update platform.setting set value = '15', updated_by = gen_random_uuid() where key = 'security.pwd';
+select is(
+  (select value from platform.setting where key = 'security.pwd'), '15'::jsonb,
+  'platform code can change a setting within its guard rails'
+);
+select throws_ok(
+  $$ update platform.setting set value = '8' where key = 'security.pwd' $$,
+  '23514', null, 'below the minimum is refused (BR-ST-04)'
+);
+select throws_ok(
+  $$ update platform.setting set value = '"Sometimes"' where key = 'security.cust2fa' $$,
+  '23514', null, 'an enum value outside its options is refused'
+);
+select throws_ok(
+  $$ update platform.setting set value = '{"amount":"-1","currency":"GBP"}' where key = 'limits.min' $$,
+  '23514', null, 'a malformed money value is refused'
+);
+select throws_ok(
+  $$ update platform.setting set value = '"yes"' where key = 'platform.maint' $$,
+  '23514', null, 'a value of the wrong type is refused'
+);
+select throws_ok(
+  $$ update platform.setting set value = 'false' where key = 'comp.screen' $$,
+  '42501', null, 'a LOCKED setting cannot change (BR-ST-02)'
+);
+select throws_ok(
+  $$ update platform.setting set risk = 'INSTANT' where key = 'platform.maint' $$,
+  '42501', null, 'the change control of a setting cannot be changed at run time'
+);
+select throws_ok(
+  $$ insert into platform.setting (key, category, label, type, value, default_value, risk, scope_text)
+     values ('limits.extra', 'limits', 'x', 'bool', 'true', 'true', 'INSTANT', 'x') $$,
+  '42501', null, 'settings are not added at run time'
+);
+select throws_ok(
+  $$ insert into platform.setting_change (key, from_value, to_value, reason, proposed_by, approved_by)
+     values ('limits.max', '1', '2', 'test', 'c0000000-0000-4000-8000-00000000000c',
+             'c0000000-0000-4000-8000-00000000000c') $$,
+  '23514', null, 'nobody approves their own change'
+);
+reset role;
+
+set local role app_user;
+select throws_ok($$ select * from platform.setting $$, '42501', null,
+  'tenant code cannot read settings directly (it asks the platform-settings module)');
+reset role;
+
+set local role app_readonly;
+select throws_ok($$ select * from platform.setting_change $$, '42501', null,
+  'the reporting role cannot read setting changes');
+reset role;
+
+select * from finish();
+rollback;
