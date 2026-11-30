@@ -182,6 +182,11 @@ ledger.hold(id, account_id, amount_minor, reference_type, reference_id, status (
 ledger.period(period pk, status ('OPEN','CLOSED'), closed_by, closed_at)
 -- Constraint trigger: on commit, sum(debits) = sum(credits) per currency per journal.
 -- ledger.entry and ledger.journal: UPDATE/DELETE revoked from app role.
+-- As built in P3-01b (ADR-022): ledger.account_template(template pk, type, normal_side, scope, keyed_by) mirrors 10 §2;
+--   account.purpose references it, account.party holds the provider/partner code, account.status in ('ACTIVE','FROZEN','CLOSED');
+--   journal.request_hash (replay with other lines is refused); entry.account_scope copied from the account
+--   (foreign key (account_id, currency, account_scope) also enforces entry currency = account currency).
+--   app roles have SELECT only; writes go through ledger.post_journal / ensure_account (platform variants for app_platform).
 ```
 
 ## 11. compliance
