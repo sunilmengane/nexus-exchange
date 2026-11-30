@@ -1,4 +1,6 @@
 -- P21-01 · 25 (catalogue, BR-ST-01..08) · 09 §17 · CLAUDE.md rule 10 ("settings over code")
+-- Restored: first merged as 20261130054134 in #73, removed from main by the squash of #76 (stale base);
+-- re-added unchanged with a timestamp after main's latest migration. No environment had applied it.
 -- The platform settings registry: every limit, switch and default the code reads, with its type,
 -- change control (risk) and guard rails. Seeded from 25 §2 (63 settings, labels and notes as there).
 -- Values are typed jsonb, checked against the declared type, options and min/max on every write:

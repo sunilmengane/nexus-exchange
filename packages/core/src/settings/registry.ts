@@ -1,6 +1,6 @@
 // story: P21-01 · 25 §2 (catalogue) · BR-ST-04 · CLAUDE.md rule 10 ("settings over code")
 // The typed shape of every platform setting: type, default, min/max and options, as seeded in
-// platform.setting (migration 20261130054134). The database is the source of the live value; this
+// platform.setting (migration 20261130122100). The database is the source of the live value; this
 // registry gives code a typed getter and the default to fall back on. An integration test checks
 // it against the seeded rows, so the two cannot drift apart.
 import type { Money } from '../money';
