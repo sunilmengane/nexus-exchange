@@ -42,6 +42,11 @@ The ledger is the **only** source of balances, revenue, statements and safeguard
 
 Accounts are created lazily by `LedgerAccountResolver.get(template, {tenantId, customerId, ccy})`.
 
+Decided in the P3-01 plan (30 Nov 2026, Sunil), as implemented in `packages/core/src/ledger/chart.ts`:
+- **Normal sides of the mixed rows:** `FX_PROVIDER` is a debit-normal asset that may go negative (a payable); `FX_TRADING` is credit-normal equity; `EXP_FX_SLIPPAGE` and `PLATFORM_ROUNDING` are debit-normal expenses that may hold a credit (gain).
+- **Account codes:** names like `CUSTOMER_WALLET_{C}_GBP` or `SAFEGUARD_BANK_*` in this spec are templates, not stored codes. The stored code is `TEMPLATE[:dimension]:CCY`, e.g. `SAFEGUARD_BANK:GBP`, `TRANSFER_PAYABLE:{tenantId}:GBP`, `CUSTOMER_WALLET:{tenantId}:{customerId}:GBP` (tenant included so ids cannot be claimed across tenants, ADR-022), `PAYIN_CLEARING:{PROVIDER}:GBP`. `WITHDRAWAL_PAYABLE_{T}_{CCY}` (P-11, §7) is a tenant liability like `REFUND_PAYABLE`.
+- **Account status:** `ACTIVE | FROZEN | CLOSED`; only `ACTIVE` accounts take postings.
+
 ## 3. Posting templates (worked example: £500 send, fee £3, Rc 1,976, Rp 1,994, Rx 1,995, ₦988,000)
 
 Quote snapshot: tenant FX revenue **£2.01**, client FX revenue **£2.51**, client fee **£3.00** (cost recovery £2.00 + fee share £1.00). Expected GBP cost at Rp = 988,000/1,994 ≈ **£495.48** (= £503.00 − £7.52 revenue). Actual at Rx 1,995 = **£495.24** → slippage gain **£0.24**.
