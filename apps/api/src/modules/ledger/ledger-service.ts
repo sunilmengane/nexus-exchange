@@ -243,8 +243,38 @@ async function resolvePlatformAccount<DB>(
   );
 }
 
+/** An account's balance on its normal side (P3-02): available = posted - held (10 §1.5). */
+export interface LedgerBalance {
+  readonly accountId: string;
+  readonly postedMinor: bigint;
+  readonly heldMinor: bigint;
+  readonly availableMinor: bigint;
+  readonly version: number;
+}
+
+/**
+ * The balance of one account the transaction may see (RLS: the tenant's own accounts; a customer
+ * actor only its own), or null. Read-only: spends are checked by the posting itself, under lock.
+ */
+async function balance<DB>(trx: Transaction<DB>, accountId: string): Promise<LedgerBalance | null> {
+  const { rows } = await sql<{ posted: string; held: string; available: string; version: number }>`
+    select posted_minor::text as posted, held_minor::text as held,
+           available_minor::text as available, version
+    from ledger.balance where account_id = ${accountId}::uuid`.execute(trx);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    accountId,
+    postedMinor: BigInt(row.posted),
+    heldMinor: BigInt(row.held),
+    availableMinor: BigInt(row.available),
+    version: row.version,
+  };
+}
+
 /** CLAUDE.md rule 2: post only through LedgerService.post() (and postPlatform for platform work). */
 export const LedgerService = {
+  balance,
   post,
   postPlatform,
   resolveAccount,

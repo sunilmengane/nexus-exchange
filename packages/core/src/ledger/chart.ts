@@ -29,6 +29,8 @@ interface TemplateDef {
   readonly normalSide: EntrySide;
   readonly scope: AccountScope;
   readonly keyedBy?: Keyed;
+  /** Balance (available, normal side) may never go below zero (10 §8.3; P3-02 decision 2). */
+  readonly noNegative?: true;
 }
 
 const asset = (scope: AccountScope, keyedBy?: Keyed): TemplateDef =>
@@ -58,13 +60,13 @@ export const ACCOUNT_TEMPLATES = {
   PAYIN_CLEARING: asset('PLATFORM', 'provider'),
   CARD_ACQUIRER_RECEIVABLE: asset('PLATFORM'),
   FX_PROVIDER: asset('PLATFORM'),
-  PAYOUT_PREFUND: asset('PLATFORM', 'partner'),
+  PAYOUT_PREFUND: { ...asset('PLATFORM', 'partner'), noNegative: true },
   FX_TRADING: { type: 'EQUITY', normalSide: 'CREDIT', scope: 'PLATFORM' },
   TRANSFER_PAYABLE: liability('TENANT'),
   PAYOUT_PAYABLE: liability('TENANT'),
   REFUND_PAYABLE: liability('TENANT'),
   WITHDRAWAL_PAYABLE: liability('TENANT'),
-  CUSTOMER_WALLET: liability('CUSTOMER'),
+  CUSTOMER_WALLET: { ...liability('CUSTOMER'), noNegative: true },
   SUSPENSE_UNMATCHED: liability('PLATFORM'),
   DEFERRED_REVENUE: liability('TENANT'),
   REV_CLIENT_FX: revenue,
