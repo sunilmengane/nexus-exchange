@@ -62,7 +62,7 @@ describe('SwitchResolver', () => {
     const { resolver, tenantSwitches } = resolverWith({
       tenant: new Map([['modules.biz', false]]),
     });
-    expect(await resolver.resolve('modules.biz', TENANT)).toEqual({
+    expect(await resolver.resolve('modules.biz', TENANT, 'ANY')).toEqual({
       enabled: false,
       disabledBy: 'TENANT',
     });
@@ -147,8 +147,14 @@ describe('P2-04: feature flags (14 §4) and isEnabled', () => {
       enabled: false,
       disabledBy: 'CUSTOMER_TYPE',
     });
-    // Unknown customer type: the layer is skipped (staff and tenant-level checks).
-    expect(await resolver.isEnabled('modules.biz', { tenantId: TENANT })).toBe(true);
+    // Fails closed: no type means off; staff and tenant-level checks say 'ANY'.
+    expect(await resolver.resolve('modules.biz', TENANT)).toEqual({
+      enabled: false,
+      disabledBy: 'CUSTOMER_TYPE',
+    });
+    expect(await resolver.isEnabled('modules.biz', { tenantId: TENANT, customerType: 'ANY' })).toBe(
+      true,
+    );
     // No other flag is limited by customer type.
     expect(
       await resolver.isEnabled('modules.wallet', { tenantId: TENANT, customerType: 'INDIVIDUAL' }),

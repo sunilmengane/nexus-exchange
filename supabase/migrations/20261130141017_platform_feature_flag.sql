@@ -35,7 +35,22 @@ end;
 $$;
 create trigger feature_flag_key_free before insert or update of key on platform.feature_flag
   for each row execute function platform.feature_flag_key_free();
-revoke all on function platform.feature_flag_key_free() from public, anon, authenticated;
+-- And the other way round: a new setting never takes a flag's key.
+create function platform.setting_key_free_of_flags() returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if exists (select 1 from platform.feature_flag f where f.key = new.key) then
+    raise exception 'setting % has the same key as a feature flag', new.key using errcode = '23505';
+  end if;
+  return new;
+end;
+$$;
+create trigger setting_key_free_of_flags before insert or update of key on platform.setting
+  for each row execute function platform.setting_key_free_of_flags();
+revoke all on function platform.feature_flag_key_free(), platform.setting_key_free_of_flags()
+  from public, anon, authenticated;
 
 alter table platform.feature_flag enable row level security;
 alter table platform.feature_flag force row level security;

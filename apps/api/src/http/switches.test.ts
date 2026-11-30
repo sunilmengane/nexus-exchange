@@ -43,6 +43,12 @@ function appWith(state: SwitchState, actor: Actor | null = CUSTOMER) {
     },
   );
   app.post('/test/card', requireSwitch(resolver, 'payin.card'), (c) => c.json({ ok: true }, 201));
+  app.post('/test/biz', requireSwitch(resolver, 'modules.biz'), (c) => c.json({ ok: true }, 201));
+  app.post(
+    '/test/biz-typed',
+    requireSwitch(resolver, 'modules.biz', { customerTypeOf: async () => 'BUSINESS' }),
+    (c) => c.json({ ok: true }, 201),
+  );
   return { app, resolver, handler };
 }
 
@@ -52,7 +58,24 @@ describe('requireSwitch', () => {
     const res = await app.request('/test/quotes', { method: 'POST' });
     expect(res.status).toBe(201);
     expect(handler).toHaveBeenCalledOnce();
-    expect(resolver.resolve).toHaveBeenCalledWith('modules.send', TENANT);
+    expect(resolver.resolve).toHaveBeenCalledWith('modules.send', TENANT, undefined);
+  });
+
+  it('OQ-68: a customer route passes the customer type, or none (fails closed)', async () => {
+    const { app, resolver } = appWith({ enabled: true });
+    await app.request('/test/biz-typed', { method: 'POST' });
+    expect(resolver.resolve).toHaveBeenLastCalledWith('modules.biz', TENANT, 'BUSINESS');
+    await app.request('/test/biz', { method: 'POST' });
+    expect(resolver.resolve).toHaveBeenLastCalledWith('modules.biz', TENANT, undefined);
+  });
+
+  it('staff checks are not limited by customer type', async () => {
+    const { app, resolver } = appWith(
+      { enabled: true },
+      { ...CUSTOMER, actorType: 'TENANT_STAFF', customerId: null },
+    );
+    await app.request('/test/biz', { method: 'POST' });
+    expect(resolver.resolve).toHaveBeenLastCalledWith('modules.biz', TENANT, 'ANY');
   });
 
   it('G-OPS-08: sending switched off on the platform → 503 MODULE_DISABLED', async () => {
@@ -78,14 +101,14 @@ describe('requireSwitch', () => {
     const { app, resolver } = appWith({ enabled: false, disabledBy: 'PLATFORM' }, null);
     const res = await app.request('/test/public/quotes', { method: 'POST' });
     expect(res.status).toBe(503);
-    expect(resolver.resolve).toHaveBeenCalledWith('modules.send', TENANT);
+    expect(resolver.resolve).toHaveBeenCalledWith('modules.send', TENANT, 'ANY');
   });
 
   it('BR-ST-05: guards platform-only switches such as a pay-in method', async () => {
     const { app, resolver } = appWith({ enabled: false, disabledBy: 'PLATFORM' });
     const res = await app.request('/test/card', { method: 'POST' });
     expect(res.status).toBe(503);
-    expect(resolver.resolve).toHaveBeenCalledWith('payin.card', TENANT);
+    expect(resolver.resolve).toHaveBeenCalledWith('payin.card', TENANT, undefined);
   });
 
   it('refuses an unauthenticated request before resolving anything', async () => {

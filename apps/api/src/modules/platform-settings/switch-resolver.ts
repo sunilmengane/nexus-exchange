@@ -39,16 +39,24 @@ export interface SwitchResolverDeps {
 export interface FlagContext {
   /** null for platform-wide work; work done for a tenant passes that tenant, even for staff. */
   readonly tenantId: string | null;
-  /** The customer's type when a customer is involved; unknown (undefined) skips that layer. */
-  readonly customerType?: CustomerType;
+  /**
+   * The customer's type, or 'ANY' for checks not made for one customer (staff, tenant level).
+   * Left out, a flag limited by customer type is OFF (fails closed, OQ-68).
+   */
+  readonly customerType?: CustomerType | 'ANY';
 }
 
 export interface SwitchResolver {
   /**
-   * The effective value of `key`. Platform-only keys (payin.ob, payout.*, …) and `tenantId = null`
-   * answer from the platform (and customer type) alone.
+   * The effective value of `key` (layers per flagLayers: payin.card, for one, is plan-gated).
+   * `tenantId = null` (platform-wide work) skips the plan and tenant layers. `customerType` as in
+   * FlagContext: left out, a customer-limited flag is off.
    */
-  resolve(key: FlagKey, tenantId: string | null, customerType?: CustomerType): Promise<SwitchState>;
+  resolve(
+    key: FlagKey,
+    tenantId: string | null,
+    customerType?: CustomerType | 'ANY',
+  ): Promise<SwitchState>;
   /** P2-04 (BR-TN-06): isEnabled(flag, { tenantId, customerType }). */
   isEnabled(key: FlagKey, ctx: FlagContext): Promise<boolean>;
 }
@@ -61,16 +69,17 @@ export function createSwitchResolver({
   async function resolve(
     key: FlagKey,
     tenantId: string | null,
-    customerType?: CustomerType,
+    customerType?: CustomerType | 'ANY',
   ): Promise<SwitchState> {
     const platform = isFeatureFlagKey(key)
       ? await settings.flagDefault(key)
       : await settings.get(key);
     const layers = flagLayers(key);
+    // OQ-68: fails closed: a customer-limited flag needs the type (or an explicit 'ANY').
     const customer =
-      layers.customerTypes === undefined || customerType === undefined
-        ? true
-        : layers.customerTypes.includes(customerType);
+      layers.customerTypes === undefined ||
+      customerType === 'ANY' ||
+      (customerType !== undefined && layers.customerTypes.includes(customerType));
     if (!platform || tenantId === null || (!layers.planGated && !layers.tenantSwitch)) {
       return resolveSwitch({ platform, plan: true, tenant: true, customer });
     }

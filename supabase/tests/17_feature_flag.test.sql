@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(8);
+select plan(9);
 
 select ok(
   (select relrowsecurity and relforcerowsecurity from pg_class
@@ -28,6 +28,15 @@ select throws_ok(
      values ('modules.wallet', 'dup', true, 'PLAN') $$,
   '23505', null, 'OQ-66: a flag cannot shadow a setting key'
 );
+
+insert into platform.feature_flag (key, description, default_enabled, scope)
+  values ('integ.future_x', 'test flag', false, 'PLATFORM');
+select throws_ok(
+  $$ insert into platform.setting (key, category, label, type, value, default_value, risk, scope_text, owner)
+     values ('integ.future_x', 'integ', 'x', 'bool', 'true', 'true', 'INSTANT', 'x', 'CLIENT_PRODUCT_OPS') $$,
+  '23505', null, 'OQ-66: a new setting cannot take a flag''s key either'
+);
+delete from platform.feature_flag where key = 'integ.future_x';
 
 grant app_user, app_platform, app_readonly to postgres;
 grant usage on schema extensions to app_user, app_platform, app_readonly;

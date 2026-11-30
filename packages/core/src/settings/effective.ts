@@ -1,8 +1,9 @@
-// story: P21-02 · BR-ST-01 · BR-TN-06 · 14 §4 · The effective value of a tenant switch:
-// platform AND plan AND tenant AND customer type (P2-04, 14 §4). A platform Off overrides everything (kill switch); a plan can only
-// leave a feature out; a tenant can only switch a feature off, never on beyond its plan.
+// story: P21-02, P2-04 · BR-ST-01 · BR-TN-06 · 14 §4 · The effective value of a switch or flag:
+// platform AND plan AND tenant AND customer type. A platform Off overrides everything (kill
+// switch); a plan can only leave a feature out; a tenant can only switch a feature off, never on
+// beyond its plan; a customer-type limit can only switch it off for other types.
 // The first layer that says Off is reported, so the API can answer 503 MODULE_DISABLED for a
-// platform kill switch and 403 FEATURE_NOT_ENABLED for a plan or tenant switch.
+// platform kill switch and 403 FEATURE_NOT_ENABLED for the other layers.
 
 export type SwitchLayer = 'PLATFORM' | 'PLAN' | 'TENANT' | 'CUSTOMER_TYPE';
 
