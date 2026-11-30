@@ -1,6 +1,12 @@
 // story: P21-01 · 25 §2 · BR-ST-04 · OQ-63 · The typed registry matches the seeded platform.setting
 // rows exactly, and the service reads them on the app_platform pool (local stack, after db reset).
-import { SETTINGS, SETTING_KEYS, toStoredValue, type SettingDef } from '@nexus/core';
+import {
+  SETTINGS,
+  SETTING_KEYS,
+  TENANT_SWITCH_KEYS,
+  toStoredValue,
+  type SettingDef,
+} from '@nexus/core';
 import { createDatabase, sql, type Kysely } from '@nexus/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPlatformSettingsLoader, createSettingsService, type SettingsDb } from './index';
@@ -19,6 +25,7 @@ interface SeededRow {
   min_value: string | null;
   max_value: string | null;
   options: unknown;
+  overrides_tenant: boolean;
 }
 
 let platform: Kysely<SettingsDb>;
@@ -29,7 +36,7 @@ beforeAll(async () => {
   const admin = createDatabase<unknown>({ connectionString: env('DATABASE_URL_DIRECT'), max: 1 });
   try {
     const result = await sql<SeededRow>`
-      select key, type, default_value, min_value::text, max_value::text, options
+      select key, type, default_value, min_value::text, max_value::text, options, overrides_tenant
       from platform.setting order by key`.execute(admin);
     rows = result.rows;
   } finally {
@@ -71,6 +78,14 @@ describe('registry vs platform.setting seed', () => {
         ...rails(def),
       });
     }
+  });
+});
+
+describe('P21-02: tenant switches vs platform.setting', () => {
+  it('are exactly the settings that override tenant switches (BR-ST-01)', () => {
+    expect(rows.filter((row) => row.overrides_tenant).map((row) => row.key)).toEqual(
+      [...TENANT_SWITCH_KEYS].sort(),
+    );
   });
 });
 
