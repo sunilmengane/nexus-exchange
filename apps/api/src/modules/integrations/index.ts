@@ -1,0 +1,5 @@
+// story: P11-01 · The integrations module (08 §4, 12): provider ports and their adapters. Other
+// modules use the ports, never a provider SDK (rule 9).
+export { MockInProductionError, messagingPorts, type MessagingPorts } from './messaging';
+export { DEFAULT_MOCK_OUTBOX_DIR } from './mocks/mock-messaging';
+export type { EmailMessage, EmailPort, SentMessage, SmsMessage, SmsPort } from './ports/messaging';

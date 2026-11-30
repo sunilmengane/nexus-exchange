@@ -7,5 +7,4 @@ export * from './recipient/status';
 export * from './redact';
 export * from './settings';
 export * from './staff/views';
-export * from './state-machines';
 export * from './transfer/status';

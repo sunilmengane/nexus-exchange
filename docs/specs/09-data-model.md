@@ -273,10 +273,9 @@ tenant 1─* tenant_subscription *─1 plan ; tenant 1─* invoice 1─* invoice
 ```sql
 -- Platform settings (S14) — see 25
 platform.setting(key pk, category, label, description, type, value jsonb, default_value jsonb, risk ('INSTANT','CONFIRM','TWO_PERSON','LOCKED','PLANNED'), scope_text, min_value numeric, max_value numeric, options jsonb, locked_reason, overrides_tenant bool, updated_at, updated_by)
-platform.setting_change(id, key, from_value jsonb, to_value jsonb, reason, proposed_by, proposed_at, scheduled_for null, status ('PENDING_APPROVAL','APPROVED','REJECTED','WITHDRAWN','APPLIED'), approved_by, approved_at, check (approved_by is null or approved_by <> proposed_by))   -- superseded by platform.approval_request kind SETTING_CHANGE (P21-03, D-21); unused, to be dropped
+platform.setting_change(id, key, from_value jsonb, to_value jsonb, reason, proposed_by, proposed_at, scheduled_for null, status ('PENDING_APPROVAL','APPROVED','REJECTED','WITHDRAWN','APPLIED'), approved_by, approved_at, check (approved_by is null or approved_by <> proposed_by))
 -- Generic two-person approval used by settings, integrations, KYB approval, failover order, webhook replay on money providers
 platform.approval_request(id, tenant_id null, kind, target_type, target_id, payload jsonb, reason, requested_by, requested_at, status, decided_by, decided_at, decision_note, check (decided_by is null or decided_by <> requested_by))
-   -- P21-03: + expires_at, scheduled_for, applied_at, version; status PENDING_APPROVAL|APPROVED|REJECTED|WITHDRAWN|EXPIRED|APPLIED; history in platform.approval_request_history; one open request per (kind, target)
 
 -- Integrations (S15)
 integration.connector(id, provider, category ('payin','payout','fx','kyc','aml','msg','bank','docs','ops','ai'), environment ('SANDBOX','LIVE'), enabled, critical bool, requires_static_ip bool, failover_order int null, health jsonb, updated_at)

@@ -5,7 +5,6 @@
 // the hash chain are set by the database (the API has no grant for them).
 import { redactForAudit } from '@nexus/core';
 import type { TenantContext, Transaction } from '@nexus/db';
-import type { PlatformContext } from '@nexus/db/platform';
 
 /** Kysely shape of the columns the API may write (column grants in the audit migration). */
 export interface AuditDb {
@@ -70,29 +69,6 @@ export async function recordAudit<DB extends AuditDb>(
   meta: AuditRequestMeta,
   event: AuditEvent,
 ): Promise<void> {
-  await insertAudit(trx, ctx.tenantId, ctx, meta, event);
-}
-
-/**
- * P21-03 · Writes one platform-wide audit event (tenant_id NULL) in `trx`, which must be a
- * withPlatform() transaction: only app_platform may write platform events (audit RLS).
- */
-export async function recordPlatformAudit<DB extends AuditDb>(
-  trx: Transaction<DB>,
-  ctx: PlatformContext,
-  meta: AuditRequestMeta,
-  event: AuditEvent,
-): Promise<void> {
-  await insertAudit(trx, null, ctx, meta, event);
-}
-
-async function insertAudit<DB extends AuditDb>(
-  trx: Transaction<DB>,
-  tenantId: string | null,
-  ctx: { readonly actorType: string; readonly actorId: string | null },
-  meta: AuditRequestMeta,
-  event: AuditEvent,
-): Promise<void> {
   if (!ACTION.test(event.action) || event.action.length > 100) {
     throw new InvalidAuditEventError(
       `action must be a dotted lower-case verb, got "${event.action}"`,
@@ -107,7 +83,7 @@ async function insertAudit<DB extends AuditDb>(
   await db
     .insertInto('audit.audit_event')
     .values({
-      tenant_id: tenantId,
+      tenant_id: ctx.tenantId,
       actor_type: ctx.actorType,
       actor_id: ctx.actorId,
       impersonated_by: event.impersonatedBy ?? null,
