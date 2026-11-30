@@ -1,12 +1,6 @@
 // story: P21-01 · BR-ST-04 · BR-ST-08 · rule 1 · Typed settings: defaults, guard rails, fallback.
 import { describe, expect, it } from 'vitest';
-import {
-  SETTING_KEYS,
-  isSettingKey,
-  parseSetting,
-  settingDefault,
-  toStoredValue,
-} from './index';
+import { SETTING_KEYS, isSettingKey, parseSetting, settingDefault, toStoredValue } from './index';
 
 describe('registry', () => {
   it('holds all 63 settings of 25 §2, keyed category.name', () => {
@@ -21,7 +15,12 @@ describe('registry', () => {
   });
 
   it('BR-ST-08: the "Default OFF in prod" switches are off by default', () => {
-    for (const key of ['modules.assistant', 'modules.req', 'payout.mwallet', 'integ.hooks'] as const)
+    for (const key of [
+      'modules.assistant',
+      'modules.req',
+      'payout.mwallet',
+      'integ.hooks',
+    ] as const)
       expect(settingDefault(key), key).toBe(false);
   });
 
@@ -67,7 +66,10 @@ describe('parseSetting', () => {
   });
 
   it('enums must be one of the options', () => {
-    expect(parseSetting('security.cust2fa', 'OFF')).toEqual({ value: 'REQUIRED', issue: 'invalid' });
+    expect(parseSetting('security.cust2fa', 'OFF')).toEqual({
+      value: 'REQUIRED',
+      issue: 'invalid',
+    });
   });
 
   it('bool and text must have their JSON type; text is 1–500 characters', () => {

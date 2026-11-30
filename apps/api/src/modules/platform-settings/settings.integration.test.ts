@@ -65,7 +65,11 @@ describe('registry vs platform.setting seed', () => {
           options: row.options,
         },
         key,
-      ).toEqual({ type: def.type, default: toStoredValue(key, def.default as never), ...rails(def) });
+      ).toEqual({
+        type: def.type,
+        default: toStoredValue(key, def.default as never),
+        ...rails(def),
+      });
     }
   });
 });

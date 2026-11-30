@@ -6,15 +6,7 @@
 import type { Money } from '../money';
 
 export type SettingType =
-  | 'bool'
-  | 'text'
-  | 'enum'
-  | 'money'
-  | 'int'
-  | 'minutes'
-  | 'bps'
-  | 'percent'
-  | 'years';
+  'bool' | 'text' | 'enum' | 'money' | 'int' | 'minutes' | 'bps' | 'percent' | 'years';
 
 /** Whole-number types. Values are exact integers (never fractions), so a JS number is safe. */
 export type WholeNumberType = Extract<SettingType, 'int' | 'minutes' | 'bps' | 'percent' | 'years'>;
@@ -48,11 +40,7 @@ export interface WholeNumberSettingDef {
 }
 
 export type SettingDef =
-  | BoolSettingDef
-  | TextSettingDef
-  | EnumSettingDef
-  | MoneySettingDef
-  | WholeNumberSettingDef;
+  BoolSettingDef | TextSettingDef | EnumSettingDef | MoneySettingDef | WholeNumberSettingDef;
 
 const bool = (value: boolean): BoolSettingDef => ({ type: 'bool', default: value });
 const text = (value: string): TextSettingDef => ({ type: 'text', default: value });
