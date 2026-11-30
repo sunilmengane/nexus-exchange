@@ -27,6 +27,32 @@ const verifyToken = env.SUPABASE_URL
   ? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL })
   : null;
 
+/**
+ * P22-04: Supabase Auth delivers its codes through these hooks (messaging ports). A connector mode
+ * without adapters yet, or a malformed secret, leaves the hooks out (Supabase then reports the
+ * failed delivery) instead of stopping every other route.
+ */
+function authHooksOrNothing(database: NonNullable<typeof db>) {
+  try {
+    return {
+      authHooks: {
+        secretKey: hookSecretKey(env.AUTH_HOOK_SECRET ?? ''),
+        messaging: messagingPorts(env.CONNECTOR_MODE ?? '', env.MOCK_OUTBOX_DIR || undefined),
+        recipientOf: accountRecipientResolver(database),
+      },
+    };
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        msg: 'auth hooks not configured',
+        name: error instanceof Error ? error.name : typeof error,
+      }),
+    );
+    return {};
+  }
+}
+
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
   healthChecks: db ? [databaseHealthCheck(db)] : [],
@@ -61,15 +87,7 @@ const app = createApp({
       }
     : {}),
   // P22-04: Supabase Auth delivers its codes through these hooks (messaging ports).
-  ...(db && env.AUTH_HOOK_SECRET && env.CONNECTOR_MODE
-    ? {
-        authHooks: {
-          secretKey: hookSecretKey(env.AUTH_HOOK_SECRET),
-          messaging: messagingPorts(env.CONNECTOR_MODE, env.MOCK_OUTBOX_DIR || undefined),
-          recipientOf: accountRecipientResolver(db),
-        },
-      }
-    : {}),
+  ...(db && env.AUTH_HOOK_SECRET && env.CONNECTOR_MODE ? authHooksOrNothing(db) : {}),
   ...(platformDb && env.JOB_TOKEN_SECRET && env.CRON_SECRET
     ? {
         worker: {

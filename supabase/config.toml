@@ -264,8 +264,9 @@ otp_expiry = 600
 [auth.sms]
 # Allow/disallow the phone provider. When false, users can't sign up or sign in with SMS.
 # To block new signups only, set enable_signup = false under [auth] instead.
-# P22-04: on, for phone checks at sign-up (C2-01); codes go out through the Send SMS hook below.
-enabled = true
+# P22-04: off. On, it would also allow sign-in by SMS code alone (no password). C2-01 decides how
+# phone numbers are checked; the Send SMS hook below is ready for it.
+enabled = false
 # If enabled, users need to confirm their phone number before signing in.
 enable_confirmations = false
 # Template for sending OTP to users

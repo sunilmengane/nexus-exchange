@@ -12,6 +12,7 @@ import { accountEmailForMessage } from '../../modules/identity';
 import type { MessagingPorts } from '../../modules/integrations';
 import { tenantBrandName } from '../../modules/tenancy';
 import type { AppEnv } from '../context';
+import { logUnexpected } from '../problem';
 import { verifyStandardWebhook } from '../standard-webhook';
 
 /** The parts of Supabase's user object the hooks use. */
@@ -43,10 +44,13 @@ export interface AuthHookDeps {
 /** Accounts in identity.user_account: tenant accounts by their stored email, platform staff by theirs. */
 export function accountRecipientResolver(db: Kysely<unknown>): RecipientResolver {
   return async (user) => {
-    const { rows } = await sql<{ account_id: string; tenant_id: string | null }>`
-      select account_id, tenant_id from identity.resolve_actor(${user.id}::uuid)`.execute(db);
+    const { rows } = await sql<{ account_id: string; tenant_id: string | null; status: string }>`
+      select account_id, tenant_id, status from identity.resolve_actor(${user.id}::uuid)`.execute(
+      db,
+    );
     const account = rows[0];
-    if (!account) return null;
+    // Codes only for active accounts: a deactivated (P1-05) or not yet active account gets nothing.
+    if (account?.status !== 'ACTIVE') return null;
     if (!account.tenant_id) {
       // Platform staff sign in with their real email (08 §9).
       return { tenantId: null, email: user.email ?? null, brandName: t('common.brand') };
@@ -61,13 +65,13 @@ export function accountRecipientResolver(db: Kysely<unknown>): RecipientResolver
   };
 }
 
-/** Supabase email_action_type -> our message. Others (e.g. email_change) are not offered yet. */
+/**
+ * Supabase email_action_type -> our message. Only what a story offers; every other type is refused,
+ * so Supabase sends nothing. In particular sign-in by email code (magiclink, email) is refused: it
+ * would skip the password and the API's sign-in (C2-03). The sign-up confirmation comes with C2-01,
+ * whose flow creates the account before any code is sent; email_change with its own story.
+ */
 const EMAIL_MESSAGES: Record<string, { subject: MessageKey; text: MessageKey; tag: string }> = {
-  signup: {
-    subject: 'auth.email.signup.subject',
-    text: 'auth.email.signup.text',
-    tag: 'auth.signup',
-  },
   recovery: {
     subject: 'auth.email.recovery.subject',
     text: 'auth.email.recovery.text',
@@ -78,16 +82,6 @@ const EMAIL_MESSAGES: Record<string, { subject: MessageKey; text: MessageKey; ta
     text: 'auth.email.reauthentication.text',
     tag: 'auth.reauthentication',
   },
-  magiclink: {
-    subject: 'auth.email.signin.subject',
-    text: 'auth.email.signin.text',
-    tag: 'auth.signin',
-  },
-  email: {
-    subject: 'auth.email.signin.subject',
-    text: 'auth.email.signin.text',
-    tag: 'auth.signin',
-  },
 };
 
 const CODE = /^\d{6}$/;
@@ -97,9 +91,22 @@ function hookError(c: Context<AppEnv>, status: 400 | 401 | 422 | 500, message: s
   return c.json({ error: { http_code: status, message } }, status);
 }
 
+/** A delivery failure answers in the hook format (Supabase shows it), logged without content. */
+async function deliver(c: Context<AppEnv>, send: () => Promise<unknown>) {
+  try {
+    await send();
+    return c.json({}, 200);
+  } catch (error) {
+    logUnexpected(c.get('ctx').requestId, error);
+    return hookError(c, 500, 'delivery failed');
+  }
+}
+
+type Verified = { ok: true; payload: Record<string, unknown> } | { ok: false; status: 400 | 401 };
+
 export function registerAuthHookRoutes(app: Hono<AppEnv>, deps?: AuthHookDeps) {
-  async function verified(c: Context<AppEnv>): Promise<Record<string, unknown> | null> {
-    if (!deps) return null;
+  async function verified(c: Context<AppEnv>): Promise<Verified> {
+    if (!deps) return { ok: false, status: 401 };
     const body = await c.req.text();
     const ok = verifyStandardWebhook(
       deps.secretKey,
@@ -111,20 +118,23 @@ export function registerAuthHookRoutes(app: Hono<AppEnv>, deps?: AuthHookDeps) {
       body,
       deps.nowSeconds?.(),
     );
-    if (!ok) return null;
+    if (!ok) return { ok: false, status: 401 };
     try {
       const parsed: unknown = JSON.parse(body);
-      return typeof parsed === 'object' && parsed !== null
-        ? (parsed as Record<string, unknown>)
-        : null;
+      return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+        ? { ok: true, payload: parsed as Record<string, unknown> }
+        : { ok: false, status: 400 };
     } catch {
-      return null;
+      return { ok: false, status: 400 };
     }
   }
+  const refuse = (c: Context<AppEnv>, v: Extract<Verified, { ok: false }>) =>
+    hookError(c, v.status, v.status === 401 ? 'invalid signature' : 'bad payload');
 
   app.post('/v1/hooks/auth/send-email', async (c) => {
-    const payload = await verified(c);
-    if (!payload || !deps) return hookError(c, 401, 'invalid signature');
+    const v = await verified(c);
+    if (!v.ok || !deps) return refuse(c, v.ok ? { ok: false, status: 401 } : v);
+    const { payload } = v;
     const user = payload.user as AuthHookUser | undefined;
     const data = payload.email_data as { token?: string; email_action_type?: string } | undefined;
     const message = EMAIL_MESSAGES[data?.email_action_type ?? ''];
@@ -135,20 +145,24 @@ export function registerAuthHookRoutes(app: Hono<AppEnv>, deps?: AuthHookDeps) {
     const recipient = await deps.recipientOf(user);
     if (!recipient?.email) return hookError(c, 422, 'no recipient for this user');
     const values = { brand: recipient.brandName, code: data.token };
-    await deps.messaging.email.send({
-      to: recipient.email,
-      fromName: recipient.brandName,
-      subject: t(message.subject, values),
-      text: t(message.text, values),
-      tag: message.tag,
-      reference: `auth-email-${c.req.header('webhook-id') ?? ''}`,
-    });
-    return c.json({}, 200);
+    return deliver(c, () =>
+      deps.messaging.email.send({
+        to: recipient.email as string,
+        fromName: recipient.brandName,
+        subject: t(message.subject, values),
+        text: t(message.text, values),
+        tag: message.tag,
+        reference: `auth-email-${c.req.header('webhook-id') ?? ''}`,
+      }),
+    );
   });
 
+  // Ready for the phone check of C2-01; Supabase's phone provider stays off until then (config.toml),
+  // so no sign-in by SMS code exists.
   app.post('/v1/hooks/auth/send-sms', async (c) => {
-    const payload = await verified(c);
-    if (!payload || !deps) return hookError(c, 401, 'invalid signature');
+    const v = await verified(c);
+    if (!v.ok || !deps) return refuse(c, v.ok ? { ok: false, status: 401 } : v);
+    const { payload } = v;
     const user = payload.user as AuthHookUser | undefined;
     const otp = (payload.sms as { otp?: string } | undefined)?.otp;
     // A phone change goes to the new number; Supabase stores numbers without the "+".
@@ -157,11 +171,12 @@ export function registerAuthHookRoutes(app: Hono<AppEnv>, deps?: AuthHookDeps) {
 
     const recipient = await deps.recipientOf(user);
     if (!recipient) return hookError(c, 422, 'no recipient for this user');
-    await deps.messaging.sms.send(
-      phone.startsWith('+') ? phone : `+${phone}`,
-      t('auth.sms.code', { brand: recipient.brandName, code: otp }),
-      smsSenderId(recipient.brandName),
+    return deliver(c, () =>
+      deps.messaging.sms.send(
+        phone.startsWith('+') ? phone : `+${phone}`,
+        t('auth.sms.code', { brand: recipient.brandName, code: otp }),
+        smsSenderId(recipient.brandName),
+      ),
     );
-    return c.json({}, 200);
   });
 }

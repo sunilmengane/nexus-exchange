@@ -1,6 +1,7 @@
 // story: P22-04 · 08 §9 · 13 §6 · The Send Email / Send SMS hooks against the local database: only
 // signed, fresh requests; customer codes go to the account's real email under the tenant's brand,
-// never to the alias; staff codes to their own email; unknown users get nothing.
+// never to the alias; staff codes to their own email; unknown or deactivated users get nothing, and
+// sign-in by email code is never offered.
 import { createHmac } from 'node:crypto';
 import { createDatabase, sql, type Kysely } from '@nexus/db';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -23,6 +24,7 @@ const TENANT = 'a9000000-0000-4000-8000-00000000000a';
 const CUSTOMER_AUTH = 'e9000000-0000-4000-8000-000000000001';
 const STAFF_AUTH = 'e9000000-0000-4000-8000-000000000002';
 const UNKNOWN_AUTH = 'e9000000-0000-4000-8000-000000000003';
+const DISABLED_AUTH = 'e9000000-0000-4000-8000-000000000004';
 const ALIAS = 'c_a9000000000040008000000000000000a_0123@login.nexus.test';
 
 let admin: Kysely<unknown>;
@@ -77,12 +79,17 @@ beforeAll(async () => {
   );
   await sql`insert into auth.users (id, email) values
             (${CUSTOMER_AUTH}, ${ALIAS}), (${STAFF_AUTH}, 'ops@platform.test'),
-            (${UNKNOWN_AUTH}, 'stranger@example.test')`.execute(admin);
+            (${UNKNOWN_AUTH}, 'stranger@example.test'), (${DISABLED_AUTH}, 'gone@platform.test')`.execute(
+    admin,
+  );
   await sql`insert into identity.user_account (id, auth_user_id, actor_type, tenant_id, email_ci) values
             ('f9000000-0000-4000-8000-000000000001', ${CUSTOMER_AUTH}, 'CUSTOMER', ${TENANT}, 'ada@mail.test'),
             ('f9000000-0000-4000-8000-000000000002', ${STAFF_AUTH}, 'PLATFORM_STAFF', null, 'ops@platform.test')`.execute(
     admin,
   );
+  await sql`insert into identity.user_account (id, auth_user_id, actor_type, tenant_id, email_ci, status)
+            values ('f9000000-0000-4000-8000-000000000004', ${DISABLED_AUTH}, 'CUSTOMER', ${TENANT},
+                    'gone@mail.test', 'DISABLED')`.execute(admin);
 });
 
 beforeEach(() => {
@@ -127,15 +134,56 @@ describe('Send Email hook (P22-04)', () => {
     ]);
   });
 
-  it('sends nothing for a user without an account, or an email type not offered yet', async () => {
+  it('sends nothing for a user without an account, a deactivated account, or a type not offered', async () => {
     expect(
-      (await emailHook({ id: UNKNOWN_AUTH, email: 'stranger@example.test' }, 'signup')).status,
+      (await emailHook({ id: UNKNOWN_AUTH, email: 'stranger@example.test' }, 'recovery')).status,
     ).toBe(422);
-    expect((await emailHook({ id: CUSTOMER_AUTH, email: ALIAS }, 'email_change')).status).toBe(422);
+    expect((await emailHook({ id: DISABLED_AUTH, email: 'gone@platform.test' })).status).toBe(422);
+    for (const type of ['email_change', 'signup', 'invite']) {
+      expect((await emailHook({ id: CUSTOMER_AUTH, email: ALIAS }, type)).status).toBe(422);
+    }
     expect((await emailHook({ id: CUSTOMER_AUTH, email: ALIAS }, 'recovery', 'abc')).status).toBe(
       400,
     );
     expect(emails).toEqual([]);
+  });
+
+  it('never sends a sign-in code: that would skip the password and the API (C2-03)', async () => {
+    for (const type of ['magiclink', 'email']) {
+      expect((await emailHook({ id: CUSTOMER_AUTH, email: ALIAS }, type)).status).toBe(422);
+    }
+    expect(emails).toEqual([]);
+  });
+
+  it('a signed request whose body is not an object is a bad payload, not a bad signature', async () => {
+    expect((await signed('/v1/hooks/auth/send-email', [1, 2])).status).toBe(400);
+  });
+
+  it('a failed delivery answers 500 in the hook format', async () => {
+    const failing = createApp({
+      authHooks: {
+        secretKey: KEY,
+        messaging: { ...messaging, email: { send: () => Promise.reject(new Error('down')) } },
+        recipientOf: accountRecipientResolver(db),
+        nowSeconds: () => NOW,
+      },
+    });
+    const body = JSON.stringify({
+      user: { id: CUSTOMER_AUTH, email: ALIAS },
+      email_data: { token: '123456', email_action_type: 'recovery' },
+    });
+    const signature = `v1,${createHmac('sha256', KEY).update(`msg_2.${NOW}.${body}`).digest('base64')}`;
+    const res = await failing.request('/v1/hooks/auth/send-email', {
+      method: 'POST',
+      headers: {
+        'webhook-id': 'msg_2',
+        'webhook-timestamp': String(NOW),
+        'webhook-signature': signature,
+      },
+      body,
+    });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: { http_code: 500, message: 'delivery failed' } });
   });
 
   it('refuses unsigned, wrongly signed and stale requests (13 §6)', async () => {
