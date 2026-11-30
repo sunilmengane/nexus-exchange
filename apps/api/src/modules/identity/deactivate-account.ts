@@ -59,7 +59,8 @@ export async function deactivateAccount<DB extends AuditDb>(
     where id = ${accountId} for update`.execute(trx);
   const account = rows[0];
   if (!account) throw new AppError('NOT_FOUND');
-  // P1-05 is about staff; closing a customer's account is its own story (C2).
+  // P1-05 is about staff; closing a customer's account is its own story (C2). The update policy
+  // already hides customer accounts from FOR UPDATE (NOT_FOUND); this is the second barrier.
   if (account.actor_type !== 'TENANT_STAFF') throw new AppError('FORBIDDEN');
   // Nobody locks themselves out.
   if (ctx.actorId === accountId) {

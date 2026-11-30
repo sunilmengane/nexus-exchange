@@ -182,7 +182,8 @@ describe('deactivateAccount (P1-05)', () => {
     expect(await codeOf(deactivate(OPS[1], 1))).toBe('INVALID_STATE_TRANSITION');
     // A retry with the version seen before (lost response) says "not possible", not "changed".
     expect(await codeOf(deactivate(OPS[1], 0))).toBe('INVALID_STATE_TRANSITION');
-    expect(await codeOf(deactivate(CUSTOMER[1], 0))).toBe('FORBIDDEN');
+    // Customer accounts are outside the staff update policy, so not even found here (C2 closes them).
+    expect(await codeOf(deactivate(CUSTOMER[1], 0))).toBe('NOT_FOUND');
     expect(await codeOf(deactivate(OTHER[1], 0))).toBe('NOT_FOUND');
   });
 
