@@ -78,6 +78,20 @@ describe('SwitchResolver', () => {
     });
   });
 
+  it('BR-ST-05: platform-only switches (pay-in, payout) answer from the platform alone', async () => {
+    const { resolver, tenantSwitches, entitlements } = resolverWith({
+      platform: [{ key: 'payin.card', value: false }],
+      tenant: new Map([['payin.card', true]]),
+    });
+    expect(await resolver.resolve('payin.card', TENANT)).toEqual({
+      enabled: false,
+      disabledBy: 'PLATFORM',
+    });
+    expect(await resolver.resolve('payout.bank', TENANT)).toEqual({ enabled: true });
+    expect(tenantSwitches).not.toHaveBeenCalled();
+    expect(entitlements).not.toHaveBeenCalled();
+  });
+
   it('without a tenant (platform staff) answers from the platform alone', async () => {
     const { resolver, tenantSwitches } = resolverWith();
     expect(await resolver.resolve('modules.send', null)).toEqual({ enabled: true });

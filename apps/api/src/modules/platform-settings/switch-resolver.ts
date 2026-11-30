@@ -6,7 +6,13 @@
 //   tenant   → the tenancy module's tenant switches (tenancy.tenant_feature, own tenant via RLS).
 // The platform layer is read first and a platform Off short-circuits: a kill switch answers
 // without touching the tenant's rows.
-import { resolveSwitch, type SwitchState, type TenantSwitchKey } from '@nexus/core';
+import {
+  isTenantSwitchKey,
+  resolveSwitch,
+  type SwitchKey,
+  type SwitchState,
+  type TenantSwitchKey,
+} from '@nexus/core';
 import type { SettingsService } from './settings-service';
 
 /** Whether a tenant's plan includes a feature (BR-BL-02: entitlements are hard limits). */
@@ -28,8 +34,12 @@ export interface SwitchResolverDeps {
 }
 
 export interface SwitchResolver {
-  /** For a tenant's request; `null` (platform staff, no tenant) answers from the platform alone. */
-  resolve(key: TenantSwitchKey, tenantId: string | null): Promise<SwitchState>;
+  /**
+   * The effective value of `key` for `tenantId`. Platform-only switches (payin.*, payout.*, …) and
+   * `tenantId = null` (platform-wide work) answer from the platform alone; work done for a tenant
+   * must pass that tenant's id, even when the caller is platform staff.
+   */
+  resolve(key: SwitchKey, tenantId: string | null): Promise<SwitchState>;
 }
 
 export function createSwitchResolver({
@@ -40,7 +50,7 @@ export function createSwitchResolver({
   return {
     async resolve(key, tenantId) {
       const platform = await settings.get(key);
-      if (!platform || tenantId === null) {
+      if (!platform || tenantId === null || !isTenantSwitchKey(key)) {
         return resolveSwitch({ platform, plan: true, tenant: true });
       }
       const [plan, tenant] = await Promise.all([
