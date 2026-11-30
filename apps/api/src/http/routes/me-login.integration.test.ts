@@ -46,8 +46,17 @@ const ACCOUNTS = [
     'DISABLED',
     'gone@mail.test',
   ],
+  [
+    'e8000000-0000-4000-8000-000000000004',
+    'f8000000-0000-4000-8000-000000000004',
+    TENANT_A,
+    'CUSTOMER',
+    'ACTIVE',
+    'unlinked@mail.test',
+  ],
 ] as const;
-const [CUSTOMER, STAFF, DISABLED] = ACCOUNTS;
+const [CUSTOMER, STAFF, DISABLED, UNLINKED] = ACCOUNTS;
+const CUSTOMER_RECORD = 'c8000000-0000-4000-8000-00000000000a';
 
 let admin: Kysely<unknown>;
 let db: Kysely<unknown>;
@@ -96,6 +105,13 @@ beforeAll(async () => {
       admin,
     );
   }
+  // P1-01: CUSTOMER acts for a customer record; UNLINKED (link removed or never made) does not.
+  await sql`insert into customer.customer (id, tenant_id, type, status, customer_ref)
+            values (${CUSTOMER_RECORD}, ${TENANT_A}, 'INDIVIDUAL', 'ACTIVE', 'CUS-98001')`.execute(
+    admin,
+  );
+  await sql`insert into customer.customer_user (customer_id, user_id, tenant_id)
+            values (${CUSTOMER_RECORD}, ${CUSTOMER[1]}, ${TENANT_A})`.execute(admin);
 });
 
 beforeEach(() => {
@@ -110,6 +126,10 @@ beforeEach(() => {
 });
 
 afterAll(async () => {
+  await sql`delete from customer.customer_user where customer_id = ${CUSTOMER_RECORD}`.execute(
+    admin,
+  );
+  await sql`delete from customer.customer where id = ${CUSTOMER_RECORD}`.execute(admin);
   await sql`delete from identity.user_account where tenant_id in (${TENANT_A}, ${TENANT_B})`.execute(
     admin,
   );
@@ -170,12 +190,16 @@ describe('POST /v1/me/login (C2-03)', () => {
     }
   });
 
-  it('refuses staff and disabled accounts, and ends the session Supabase just issued', async () => {
-    for (const [, , , , , email] of [STAFF, DISABLED]) {
+  it('refuses staff, disabled and unlinked accounts, and ends the session Supabase just issued', async () => {
+    for (const [, , , , , email] of [STAFF, DISABLED, UNLINKED]) {
       const res = await login(HOST_A, { email, password: 'right-password' });
       expect(res.status).toBe(401);
     }
-    expect(revoked).toEqual([`token.${STAFF[0]}.sig`, `token.${DISABLED[0]}.sig`]);
+    expect(revoked).toEqual([
+      `token.${STAFF[0]}.sig`,
+      `token.${DISABLED[0]}.sig`,
+      `token.${UNLINKED[0]}.sig`,
+    ]);
   });
 
   it('rejects a malformed request', async () => {
