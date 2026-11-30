@@ -2,11 +2,15 @@
 // the deployment comes with the deploy story). Vercel serves the default-exported Hono app.
 // DATABASE_URL (app_user) with SUPABASE_URL and FIELD_ENC_KEY enables the /v1/tenant routes and
 // backs /health/deep; DATABASE_URL_PLATFORM
-// (app_platform) with JOB_TOKEN_SECRET and CRON_SECRET enables the worker at /internal/jobs/*.
+// (app_platform) with JOB_TOKEN_SECRET and CRON_SECRET enables the worker at /internal/jobs/*;
+// DATABASE_URL with AUTH_HOOK_SECRET and CONNECTOR_MODE enables the Supabase Auth hooks (P22-04).
 import { createDatabase, databaseHealthCheck } from '@nexus/db';
 import { createApp } from './app';
 import { databaseActorResolver, supabaseTokenVerifier } from './http/auth';
+import { accountRecipientResolver } from './http/routes/auth-hooks';
 import { supabasePasswordAuth } from './http/routes/me-login';
+import { hookSecretKey } from './http/standard-webhook';
+import { messagingPorts } from './modules/integrations';
 import { envKeyProvider, tenantKeyring } from './security';
 import { assertJobSecrets, consumers } from './worker';
 
@@ -53,6 +57,16 @@ const app = createApp({
           verifyToken,
           resolveActor: databaseActorResolver(db),
           ...supabasePasswordAuth(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY),
+        },
+      }
+    : {}),
+  // P22-04: Supabase Auth delivers its codes through these hooks (messaging ports).
+  ...(db && env.AUTH_HOOK_SECRET && env.CONNECTOR_MODE
+    ? {
+        authHooks: {
+          secretKey: hookSecretKey(env.AUTH_HOOK_SECRET),
+          messaging: messagingPorts(env.CONNECTOR_MODE, env.MOCK_OUTBOX_DIR || undefined),
+          recipientOf: accountRecipientResolver(db),
         },
       }
     : {}),

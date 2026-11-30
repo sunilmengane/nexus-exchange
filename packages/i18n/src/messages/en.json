@@ -451,5 +451,14 @@
   "customer.login.password": "Password",
   "customer.login.submit": "Log in",
   "customer.login.failed": "That email and password do not match an account. Check them and try again.",
-  "customer.signOut": "Log out"
+  "customer.signOut": "Log out",
+  "auth.email.signup.subject": "Confirm your email for {brand}",
+  "auth.email.signup.text": "Your {brand} code is {code}.\n\nEnter it to confirm your email address. If you did not try to create an account, you can ignore this email.\n\nNever share this code. {brand} will never ask you for it.",
+  "auth.email.recovery.subject": "Reset your {brand} password",
+  "auth.email.recovery.text": "Your {brand} code to reset your password is {code}.\n\nIf you did not ask for this, you can ignore this email: your password has not changed.\n\nNever share this code. {brand} will never ask you for it.",
+  "auth.email.reauthentication.subject": "Confirm it is you",
+  "auth.email.reauthentication.text": "Your {brand} confirmation code is {code}.\n\nNever share this code. {brand} will never ask you for it.",
+  "auth.email.signin.subject": "Your {brand} sign-in code",
+  "auth.email.signin.text": "Your {brand} sign-in code is {code}.\n\nIf you did not try to sign in, you can ignore this email.\n\nNever share this code. {brand} will never ask you for it.",
+  "auth.sms.code": "{code} is your {brand} code. Never share it, not even with {brand}."
 }
