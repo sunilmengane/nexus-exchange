@@ -5,4 +5,5 @@ export * from './money';
 export * from './recipient/status';
 export * from './redact';
 export * from './staff/views';
+export * from './state-machines';
 export * from './transfer/status';
