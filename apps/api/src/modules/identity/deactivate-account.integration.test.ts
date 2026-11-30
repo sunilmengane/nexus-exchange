@@ -2,7 +2,7 @@
 // machine decides, the version must match, history (audit) and outbox are written in the same
 // transaction, every session ends, and the next request with a still-valid token is refused.
 import { randomUUID } from 'node:crypto';
-import { AppError } from '@nexus/core';
+import { ACCOUNT_STATUSES, AppError, canTransitionAccount } from '@nexus/core';
 import { createDatabase, sql, withTenant, type Kysely, type TenantContext } from '@nexus/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
@@ -84,6 +84,11 @@ beforeAll(async () => {
   }
   await sql`insert into identity.staff_role_assignment (user_id, role_id)
             select ${OPS[1]}::uuid, id from identity.role where code = 'TENANT_OPS' and is_builtin`.execute(
+    admin,
+  );
+  // ADMIN is tenant A's only admin.
+  await sql`insert into identity.staff_role_assignment (user_id, role_id)
+            select ${ADMIN[1]}::uuid, id from identity.role where code = 'TENANT_ADMIN' and is_builtin`.execute(
     admin,
   );
   // OPS is signed in on two devices.
@@ -169,8 +174,19 @@ describe('deactivateAccount (P1-05)', () => {
 
   it('refuses what the state machine and scope do not allow', async () => {
     expect(await codeOf(deactivate(OPS[1], 1))).toBe('INVALID_STATE_TRANSITION');
+    // A retry with the version seen before (lost response) says "not possible", not "changed".
+    expect(await codeOf(deactivate(OPS[1], 0))).toBe('INVALID_STATE_TRANSITION');
     expect(await codeOf(deactivate(CUSTOMER[1], 0))).toBe('FORBIDDEN');
     expect(await codeOf(deactivate(OTHER[1], 0))).toBe('NOT_FOUND');
+  });
+
+  it('nobody deactivates themselves, and a tenant keeps its last active admin', async () => {
+    expect(await codeOf(deactivate(ADMIN[1], 0))).toBe('FORBIDDEN');
+    const asOps: TenantContext = { ...ctxA, actorId: OPS[1] };
+    expect(await codeOf(deactivate(ADMIN[1], 0, asOps))).toBe('FORBIDDEN');
+    const { rows } = await sql<{ status: string }>`
+      select status from identity.user_account where id = ${ADMIN[1]}`.execute(admin);
+    expect(rows[0]?.status).toBe('ACTIVE');
   });
 
   it('the database itself refuses a status change outside the state machine', async () => {
@@ -180,5 +196,29 @@ describe('deactivateAccount (P1-05)', () => {
       ),
     );
     expect(await codeOf(direct)).toMatch(/invalid account status change/);
+  });
+
+  it('the database allows exactly the transitions of the core state machine (no drift)', async () => {
+    const pairs = ACCOUNT_STATUSES.flatMap((from) =>
+      ACCOUNT_STATUSES.filter((to) => to !== from).map((to) => [from, to] as const),
+    );
+    for (const [i, [from, to]] of pairs.entries()) {
+      const authUser = `e1500000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`;
+      const account = `f1500000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`;
+      await sql`insert into auth.users (id, email) values (${authUser}, ${`pair${i}@a.test`})`.execute(
+        admin,
+      );
+      await sql`insert into identity.user_account (id, auth_user_id, actor_type, tenant_id, email_ci, status)
+                values (${account}, ${authUser}, 'TENANT_STAFF', ${TENANT_A}, ${`pair${i}@a.test`}, ${from})`.execute(
+        admin,
+      );
+      const attempt = sql`update identity.user_account set status = ${to}, version = version + 1
+                          where id = ${account}`.execute(admin);
+      expect([from, to, (await codeOf(attempt)) === 'resolved']).toEqual([
+        from,
+        to,
+        canTransitionAccount(from, to),
+      ]);
+    }
   });
 });
