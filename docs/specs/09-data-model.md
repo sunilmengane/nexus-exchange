@@ -188,6 +188,9 @@ ledger.period(period pk, status ('OPEN','CLOSED'), closed_by, closed_at)
 --   journal.request_hash (replay with other lines is refused); entry.account_scope copied from the account
 --   (foreign key (account_id, currency, account_scope) also enforces entry currency = account currency).
 --   app roles have SELECT only; writes go through ledger.post_journal / ensure_account (platform variants for app_platform).
+-- As built in P3-02: ledger.balance also carries tenant_id, customer_id (RLS), normal_side and no_negative (copied);
+--   posted_minor is on the account's NORMAL side (credit-normal: credits - debits); check (not no_negative or posted - held >= 0)
+--   with no_negative from account_template (CUSTOMER_WALLET, PAYOUT_PREFUND, 10 §8.3); rows locked FOR UPDATE in account-id order.
 ```
 
 ## 11. compliance

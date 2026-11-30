@@ -82,6 +82,13 @@ describe('P3-01a chart of accounts (10 §2)', () => {
     });
   });
 
+  it('P3-02: only CUSTOMER_WALLET and PAYOUT_PREFUND may never go negative (10 §8.3)', () => {
+    const noNegative = Object.entries(ACCOUNT_TEMPLATES)
+      .filter(([, t]) => 'noNegative' in t && t.noNegative)
+      .map(([name]) => name);
+    expect(noNegative.sort()).toEqual(['CUSTOMER_WALLET', 'PAYOUT_PREFUND']);
+  });
+
   it('keeps normal sides consistent with account types', () => {
     for (const [name, t] of Object.entries(ACCOUNT_TEMPLATES) as [
       AccountTemplate,

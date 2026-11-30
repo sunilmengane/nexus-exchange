@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   ACCOUNT_TEMPLATES,
+  AppError,
   LedgerRejection,
   type AccountDims,
   type AccountTemplate,
@@ -84,6 +85,15 @@ async function rejection(p: Promise<unknown>): Promise<LedgerRejection> {
   return error as LedgerRejection;
 }
 
+/** Committed balance (normal side) of any account, read as postgres. */
+async function platformBalance(accountId: string): Promise<bigint> {
+  const { rows } = await sql<{ posted: string }>`
+    select posted_minor::text as posted from ledger.balance where account_id = ${accountId}::uuid`.execute(
+    admin,
+  );
+  return BigInt(rows[0]?.posted ?? 'NaN');
+}
+
 /** Net debit-minus-credit per account over committed entries, read as postgres. */
 async function net(accountId: string): Promise<bigint> {
   const { rows } = await sql<{ net: string }>`
@@ -155,8 +165,9 @@ describe('LedgerService (P3-01c) against the database', () => {
       normal_side: string;
       scope: string;
       keyed_by: string | null;
+      no_negative: boolean;
     }>`
-      select template, type, normal_side, scope, keyed_by from ledger.account_template order by template`.execute(
+      select template, type, normal_side, scope, keyed_by, no_negative from ledger.account_template order by template`.execute(
       admin,
     );
     const fromDb = Object.fromEntries(
@@ -167,6 +178,7 @@ describe('LedgerService (P3-01c) against the database', () => {
           normalSide: r.normal_side,
           scope: r.scope,
           keyedBy: r.keyed_by?.toLowerCase(),
+          noNegative: r.no_negative,
         },
       ]),
     );
@@ -178,6 +190,7 @@ describe('LedgerService (P3-01c) against the database', () => {
           normalSide: t.normalSide,
           scope: t.scope,
           keyedBy: 'keyedBy' in t ? t.keyedBy : undefined,
+          noNegative: 'noNegative' in t && t.noNegative,
         },
       ]),
     );
@@ -233,6 +246,19 @@ describe('LedgerService (P3-01c) against the database', () => {
         }),
       ),
     );
+    // P-04: NGN delivered to the payout partner's prefund (a prefund never goes negative, P3-02).
+    const prefundBefore = await platformBalance(P('prefundNgn').id);
+    await asPlatform((trx) =>
+      LedgerService.postPlatform(trx, {
+        ...draft(
+          'PREFUND_TOPUP',
+          trade,
+          [dr(P('prefundNgn'), 98805000n), cr(P('fxProviderNgn'), 98805000n)],
+          null,
+        ),
+        reference: { type: 'fx_trade', id: trade },
+      }),
+    );
     ids.push(
       await withTenant(tenantDb, staff(), (trx) =>
         LedgerService.post(
@@ -267,6 +293,16 @@ describe('LedgerService (P3-01c) against the database', () => {
     expect(await net(T('deferredRevenueGbp').id)).toBe(0n);
     expect(await net(T('payoutPayableNgn').id)).toBe(0n);
     expect(await net(T('commissionGbp').id)).toBe(-201n);
+    // P3-02: balances on the normal side, read through the service under the tenant's RLS.
+    const balances = await withTenant(tenantDb, staff(), async (trx) =>
+      Promise.all(
+        ['transferPayableGbp', 'deferredRevenueGbp', 'payoutPayableNgn', 'commissionGbp'].map(
+          async (name) => (await LedgerService.balance(trx, T(name).id))?.availableMinor,
+        ),
+      ),
+    );
+    expect(balances).toEqual([0n, 0n, 0n, 201n]);
+    expect(await platformBalance(P('prefundNgn').id)).toBe(prefundBefore);
   });
 
   it('replays return the same journal; the same key with other lines is refused', async () => {
@@ -498,5 +534,64 @@ describe('LedgerService (P3-01c) against the database', () => {
     await expect(
       tenantDb.transaction().execute((trx) => LedgerService.post(trx, d)),
     ).rejects.toThrow('ledger: post needs a withTenant() transaction');
+  });
+
+  it('P3-02 BR-WL-03 two concurrent £70 spends from a £100 wallet: exactly one succeeds', async () => {
+    const customer = randomUUID();
+    const wallet = await withTenant(tenantDb, staff(), (trx) =>
+      LedgerService.resolveAccount(trx, 'CUSTOMER_WALLET', {
+        tenantId: TENANT,
+        customerId: customer,
+        currency: 'GBP',
+      }),
+    );
+    await withTenant(tenantDb, staff(), (trx) =>
+      LedgerService.post(
+        trx,
+        draft('WALLET_TOPUP', randomUUID(), [dr(P('safeguardGbp'), 10000n), cr(wallet, 10000n)]),
+      ),
+    );
+    const spend = () =>
+      withTenant(tenantDb, staff(), (trx) =>
+        LedgerService.post(
+          trx,
+          draft('WALLET_CAPTURE', randomUUID(), [
+            dr(wallet, 7000n),
+            cr(T('transferPayableGbp'), 7000n),
+          ]),
+        ),
+      );
+    const results = await Promise.allSettled([spend(), spend()]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    // review #82: a business outcome (422 INSUFFICIENT_FUNDS), not a ledger rejection (500).
+    expect(failed?.reason).toBeInstanceOf(AppError);
+    expect((failed?.reason as AppError).code).toBe('INSUFFICIENT_FUNDS');
+    expect((failed?.reason as AppError).status).toBe(422);
+    const left = await withTenant(tenantDb, staff(), (trx) =>
+      LedgerService.balance(trx, wallet.id),
+    );
+    expect(left?.availableMinor).toBe(3000n);
+  });
+
+  it('P3-02 10 §4 journals locking the same accounts in opposite order never deadlock', async () => {
+    const a = T('transferPayableGbp');
+    const b = T('deferredRevenueGbp');
+    const before = await withTenant(tenantDb, staff(), (trx) => LedgerService.balance(trx, a.id));
+    const forward = () =>
+      withTenant(tenantDb, staff(), (trx) =>
+        LedgerService.post(trx, draft('LOCK_ORDER_A', randomUUID(), [dr(a, 1n), cr(b, 1n)])),
+      );
+    const backward = () =>
+      withTenant(tenantDb, staff(), (trx) =>
+        LedgerService.post(trx, draft('LOCK_ORDER_B', randomUUID(), [dr(b, 1n), cr(a, 1n)])),
+      );
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, (_, i) => (i % 2 === 0 ? forward() : backward())),
+    );
+    expect(results.filter((r) => r.status === 'rejected')).toEqual([]);
+    const after = await withTenant(tenantDb, staff(), (trx) => LedgerService.balance(trx, a.id));
+    expect(after?.postedMinor).toBe(before?.postedMinor);
+    expect(after?.version).toBe((before?.version ?? 0) + 10);
   });
 });

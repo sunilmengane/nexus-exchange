@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(58);
+select plan(59);
 
 -- Fixtures as postgres (owner): accounts through the platform entry point, ids kept by name.
 create temporary table acct (name text primary key, id uuid not null);
@@ -166,7 +166,11 @@ select throws_ok($$ insert into ledger.journal (idempotency_key, request_hash, e
 select throws_ok($$ update ledger.journal set description = 'x' $$, '42501', null,
   'app_user cannot update journals');
 
--- Customer C1 of tenant A: only its own wallet. Staff first moves £10 from C1's wallet.
+-- Customer C1 of tenant A: only its own wallet. Staff tops it up (P-11; a wallet never goes
+-- negative since P3-02), then moves £10 from it.
+select lives_ok($$ insert into posted select 't1', ledger.post_journal(pg_temp.jr('WALLET_TOPUP',
+            'd3100000-0000-4000-8000-0000000000d3', pg_temp.ln('sg', 'DEBIT', '5000'), pg_temp.ln('wC1', 'CREDIT', '5000'))) $$,
+  'staff posts a wallet top-up (P-11)');
 select lives_ok($$ insert into posted select 'w1', ledger.post_journal(pg_temp.jr('WALLET_CAPTURE',
             'd3000000-0000-4000-8000-0000000000d3', pg_temp.ln('wC1', 'DEBIT', '1000'), pg_temp.ln('tpA', 'CREDIT', '1000'))) $$,
   'staff posts a wallet capture (P-02)');
@@ -175,9 +179,9 @@ select set_config('app.actor_id', 'f1000000-0000-4000-8000-0000000000f1', true);
 select set_config('app.customer_id', 'c1000000-0000-4000-8000-0000000000c1', true);
 select results_eq($$ select id from ledger.account $$, $$ select id from acct where name = 'wC1' $$,
   'a customer sees only its own wallet account');
-select results_eq($$ select account_id from ledger.entry $$, $$ select id from acct where name = 'wC1' $$,
+select results_eq($$ select distinct account_id from ledger.entry $$, $$ select id from acct where name = 'wC1' $$,
   'a customer sees only entries on its own accounts');
-select results_eq($$ select id from ledger.journal $$, $$ select id from posted where name = 'w1' $$,
+select set_eq($$ select id from ledger.journal $$, $$ select id from posted where name in ('t1', 'w1') $$,
   'a customer sees only journals touching its accounts');
 select throws_ok($$ select ledger.ensure_account('CUSTOMER_WALLET', 'EUR', 'c2000000-0000-4000-8000-0000000000c2') $$,
   'NXL01', 'LEDGER_REJECTED ACCOUNT_OTHER_CUSTOMER', 'a customer cannot create another customer''s account');
