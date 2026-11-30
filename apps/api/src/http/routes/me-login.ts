@@ -132,14 +132,16 @@ export function registerCustomerLoginRoute(app: OpenAPIHono<AppEnv>, deps?: Cust
     );
     if (!session) throw new AppError('UNAUTHENTICATED');
 
-    // Hand the session out only to an active customer of this very tenant (EC-RT-05).
+    // Hand the session out only to an active customer of this very tenant (EC-RT-05) who acts for
+    // a customer record (P1-01: every customer route would refuse them otherwise).
     const token = await deps.verifyToken(session.accessToken).catch(() => null);
     const account = token ? await deps.resolveActor(token.authUserId) : null;
     if (
       !account ||
       account.actorType !== 'CUSTOMER' ||
       account.tenantId !== tenant.tenantId ||
-      account.status !== 'ACTIVE'
+      account.status !== 'ACTIVE' ||
+      !account.customerId
     ) {
       await deps.revoke(session.accessToken);
       throw new AppError('UNAUTHENTICATED');

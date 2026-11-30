@@ -28,6 +28,8 @@ export interface Actor {
   readonly permissions: ReadonlySet<string>;
   /** Authenticator assurance level of this session: aal2 after two-step sign-in. */
   readonly aal: 'aal1' | 'aal2';
+  /** CUSTOMER actors: the customer they act for (sets app.customer_id, 09 §0.3); null otherwise. */
+  readonly customerId: string | null;
 }
 
 export interface AppEnv {
