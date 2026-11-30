@@ -5,6 +5,5 @@ export * from './metrics';
 export * from './money';
 export * from './recipient/status';
 export * from './redact';
-export * from './settings';
 export * from './staff/views';
 export * from './transfer/status';

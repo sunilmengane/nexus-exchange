@@ -13,9 +13,7 @@
 - **BR-ST-08** The **Default** column is the value in the finalized mockup and the staging seed. Where Spec notes say "Default OFF in prod" (money requests, mobile-wallet payouts, tenant webhooks, assistant), the production seed uses Off until the linked OQ is answered (D-23).
 
 ## 1a. Data model
-`platform.setting(key pk, category, label, description, type, value jsonb, default jsonb, risk, scope_text, min, max, options jsonb, locked_reason, overrides_tenant bool, placeholder bool, owner, updated_at, updated_by)` and `platform.setting_change(id, key, from jsonb, to jsonb, reason, proposed_by, proposed_at, scheduled_for, status PENDING_APPROVAL|APPROVED|REJECTED|WITHDRAWN|APPLIED, approved_by, approved_at)`. Constraint: `approved_by <> proposed_by`.
-
-**Owner** (CLAUDE.md rule 10, decided 30 Nov 2026), by category: `comp`, `kyc` → **MLRO**; `security` → **Tech lead**; `limits`, `payin`, `payout` → **Client (Product/Finance)**; `platform`, `modules`, `notify`, `integ` → **Client (Product/Ops)**. The owner decides a setting's value and confirms Placeholder values (BR-ST-07); stored as `MLRO`, `TECH_LEAD`, `CLIENT_PRODUCT_FINANCE`, `CLIENT_PRODUCT_OPS`. API in [11 §3.6](11-api-spec.md).
+`platform.setting(key pk, category, label, description, type, value jsonb, default jsonb, risk, scope_text, min, max, options jsonb, locked_reason, overrides_tenant bool, updated_at, updated_by)` and `platform.setting_change(id, key, from jsonb, to jsonb, reason, proposed_by, proposed_at, scheduled_for, status PENDING_APPROVAL|APPROVED|REJECTED|WITHDRAWN|APPLIED, approved_by, approved_at)`. Constraint: `approved_by <> proposed_by`. API in [11 §3.6](11-api-spec.md).
 
 ## 2. Catalogue
 
