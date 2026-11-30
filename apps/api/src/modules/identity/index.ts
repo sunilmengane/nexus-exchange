@@ -2,8 +2,3 @@
 // roles and authentication live in http/auth.ts and the identity migrations.
 export { accountIdsWithEmail, maskedEmails } from './emails';
 export { loginAlias, normaliseLoginEmail } from './login-alias';
-export {
-  deactivateAccount,
-  type DeactivateAccountInput,
-  type DeactivatedAccount,
-} from './deactivate-account';
