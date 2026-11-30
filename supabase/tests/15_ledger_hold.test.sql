@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(34);
+select plan(38);
 
 create temporary table acct (name text primary key, id uuid not null);
 insert into acct
@@ -62,11 +62,11 @@ select lives_ok($$ select ledger.post_journal(pg_temp.jr('WALLET_TOPUP', 'd01000
   pg_temp.ln('sg', 'DEBIT', '60000'), pg_temp.ln('wC1', 'CREDIT', '60000'))) $$, 'wallet C1 funded £600');
 
 -- P-02: hold £503 the moment the customer approves (BR-WL-12).
-select lives_ok($$ insert into holds select 'h1', ledger.place_hold(pg_temp.hd('WALLET_HOLD', 'd1000000-0000-4000-8000-0000000000d1', 'wC1', '50300')) $$,
+select lives_ok($$ insert into holds select 'h1', h.id from ledger.place_hold(pg_temp.hd('WALLET_HOLD', 'd1000000-0000-4000-8000-0000000000d1', 'wC1', '50300')) h $$,
   'P-02 places a £503.00 wallet hold');
 select results_eq($$ select * from pg_temp.bal('wC1') $$, $$ values (60000::bigint, 50300::bigint, 9700::bigint) $$,
   'available = posted - held');
-select is(ledger.place_hold(pg_temp.hd('WALLET_HOLD', 'd1000000-0000-4000-8000-0000000000d1', 'wC1', '50300')),
+select is((select id from ledger.place_hold(pg_temp.hd('WALLET_HOLD', 'd1000000-0000-4000-8000-0000000000d1', 'wC1', '50300'))),
   (select id from holds where name = 'h1'), 'a replay returns the same hold');
 select results_eq($$ select held from pg_temp.bal('wC1') $$, $$ values (50300::bigint) $$, 'and holds nothing twice');
 select throws_ok($$ select ledger.place_hold(pg_temp.hd('WALLET_HOLD', 'd1000000-0000-4000-8000-0000000000d1', 'wC1', '50000')) $$,
@@ -100,10 +100,14 @@ select throws_ok($$ select ledger.release_hold((select id from holds where name 
   'NXL01', 'LEDGER_REJECTED HOLD_NOT_ACTIVE', 'a captured hold cannot be released');
 
 -- EC-CW-06: hold, then screening fails -> release; releasing again changes nothing.
-select lives_ok($$ insert into holds select 'h2', ledger.place_hold(pg_temp.hd('WALLET_HOLD', 'd3000000-0000-4000-8000-0000000000d3', 'wC1', '9700')) $$,
+select lives_ok($$ insert into holds select 'h2', h.id from ledger.place_hold(pg_temp.hd('WALLET_HOLD', 'd3000000-0000-4000-8000-0000000000d3', 'wC1', '9700')) h $$,
   'a second hold takes the rest of the wallet');
+select throws_ok($$ select ledger.place_hold(pg_temp.hd('WALLET_HOLD', 'd3500000-0000-4000-8000-0000000000d3', 'wC1', '9223372036854775807')) $$,
+  'NXL03', 'INSUFFICIENT_FUNDS', 'review #87: an amount that would overflow held is INSUFFICIENT_FUNDS, not a raw error');
 select lives_ok($$ select ledger.release_hold((select id from holds where name = 'h2')) $$, 'EC-CW-06 the hold is released');
 select lives_ok($$ select ledger.release_hold((select id from holds where name = 'h2')) $$, 'releasing twice is a no-op');
+select results_eq($$ select status from ledger.place_hold(pg_temp.hd('WALLET_HOLD', 'd3000000-0000-4000-8000-0000000000d3', 'wC1', '9700')) $$,
+  $$ values ('RELEASED') $$, 'review #87: replaying a released hold says RELEASED, and reserves nothing');
 select results_eq($$ select * from pg_temp.bal('wC1') $$, $$ values (9700::bigint, 0::bigint, 9700::bigint) $$,
   'the released funds are available again, once');
 select throws_ok($$ select ledger.post_journal(pg_temp.cap(pg_temp.jr('WALLET_CAPTURE', 'd3000000-0000-4000-8000-0000000000d3',
@@ -115,6 +119,8 @@ select set_config('app.actor_type', 'CUSTOMER', true);
 select set_config('app.actor_id', 'f2000000-0000-4000-8000-0000000000f2', true);
 select set_config('app.customer_id', 'c2000000-0000-4000-8000-0000000000c2', true);
 select is((select count(*)::int from ledger.hold), 0, 'a customer sees only its own holds');
+select throws_ok($$ select ledger.place_hold(pg_temp.hd('WALLET_HOLD', 'd1000000-0000-4000-8000-0000000000d1', 'wC1', '50300')) $$,
+  'NXL01', 'LEDGER_REJECTED ACCOUNT_OTHER_CUSTOMER', 'review #87: replaying another customer''s hold key reveals nothing');
 select throws_ok($$ select ledger.release_hold((select id from holds where name = 'h2')) $$,
   'NXL01', 'LEDGER_REJECTED UNKNOWN_HOLD', 'a customer cannot release another customer''s hold');
 
@@ -132,8 +138,8 @@ select set_config('app.actor_type', 'SYSTEM', true);
 select lives_ok($$ select ledger.post_platform_journal(pg_temp.jr('PREFUND_TOPUP', 'd4000000-0000-4000-8000-0000000000d4',
   pg_temp.ln('pf', 'DEBIT', '200000000', 'NGN'), pg_temp.ln('fxpN', 'CREDIT', '200000000', 'NGN'))) $$,
   'prefund funded with ₦2,000,000 (P-04)');
-select lives_ok($$ insert into holds select 'p1', ledger.place_platform_hold(pg_temp.hd('PAYOUT_HOLD', 'd5000000-0000-4000-8000-0000000000d5', 'pf', '98800000')
-  || '{"tenantId":"a0000000-0000-4000-8000-00000000000a"}') $$, 'P-05 reserves ₦988,000 of the prefund for tenant A''s payout');
+select lives_ok($$ insert into holds select 'p1', h.id from ledger.place_platform_hold(pg_temp.hd('PAYOUT_HOLD', 'd5000000-0000-4000-8000-0000000000d5', 'pf', '98800000')
+  || '{"tenantId":"a0000000-0000-4000-8000-00000000000a"}') h $$, 'P-05 reserves ₦988,000 of the prefund for tenant A''s payout');
 select lives_ok($$ select ledger.post_platform_journal(pg_temp.cap(pg_temp.jr('PAYOUT_COMPLETED', 'd5000000-0000-4000-8000-0000000000d5',
   pg_temp.ln('ppA', 'DEBIT', '98800000', 'NGN'), pg_temp.ln('pf', 'CREDIT', '98800000', 'NGN'),
   pg_temp.ln('feesN', 'DEBIT', '5000', 'NGN'), pg_temp.ln('pf', 'CREDIT', '5000', 'NGN'))
@@ -143,8 +149,18 @@ reset role;  -- app_platform reads no ledger table directly; check as the owner
 select results_eq($$ select * from pg_temp.bal('pf') $$, $$ values (101195000::bigint, 0::bigint, 101195000::bigint) $$,
   'prefund: ₦2,000,000 - ₦988,050 posted, nothing held');
 set local role app_platform;
-select lives_ok($$ insert into holds select 'p2', ledger.place_platform_hold(pg_temp.hd('PAYOUT_HOLD', 'd6000000-0000-4000-8000-0000000000d6', 'pf', '101195000')
-  || '{"tenantId":"a0000000-0000-4000-8000-00000000000a"}') $$, 'P-05 a second payout reserves the rest');
+select lives_ok($$ insert into holds select 'p2', h.id from ledger.place_platform_hold(pg_temp.hd('PAYOUT_HOLD', 'd6000000-0000-4000-8000-0000000000d6', 'pf', '101195000')
+  || '{"tenantId":"a0000000-0000-4000-8000-00000000000a"}') h $$, 'P-05 a second payout reserves the rest');
+
+-- A tenant journal cannot capture a prefund (platform) hold, as it cannot release one.
+reset role;
+set local role app_user;
+select set_config('app.tenant_id', 'a0000000-0000-4000-8000-00000000000a', true);
+select set_config('app.actor_type', 'TENANT_STAFF', true);
+select set_config('app.actor_id', 'e0000000-0000-4000-8000-00000000000e', true);
+select throws_ok($$ select ledger.post_journal(pg_temp.cap(pg_temp.jr('PAYOUT_COMPLETED', 'd6000000-0000-4000-8000-0000000000d6',
+  pg_temp.ln('ppA', 'DEBIT', '101195000', 'NGN'), pg_temp.ln('pf', 'CREDIT', '101195000', 'NGN')), 'p2')) $$,
+  'NXL01', 'LEDGER_REJECTED UNKNOWN_HOLD', 'review #87: prefund holds are captured on the platform pool only');
 
 -- Owner: the guard allows only the two transitions and no deletes.
 reset role;

@@ -156,7 +156,7 @@ describe('LedgerService holds (P3-03)', () => {
   it('P-02 golden: hold £503.00 at approval, capture it when funds are received', async () => {
     const wallet = await fundedWallet(60000n);
     const transfer = randomUUID();
-    const holdId = await asTenant((trx) =>
+    const { holdId } = await asTenant((trx) =>
       LedgerService.placeHold(trx, hold('WALLET_HOLD', transfer, wallet, 50300n)),
     );
     expect(await available(wallet)).toEqual({ posted: 60000n, held: 50300n, available: 9700n });
@@ -187,18 +187,25 @@ describe('LedgerService holds (P3-03)', () => {
 
   it('EC-CW-06 a hold released after failed screening frees the funds once', async () => {
     const wallet = await fundedWallet(5000n);
-    const holdId = await asTenant((trx) =>
-      LedgerService.placeHold(trx, hold('WALLET_HOLD', randomUUID(), wallet, 5000n)),
+    const ref = randomUUID();
+    const { holdId } = await asTenant((trx) =>
+      LedgerService.placeHold(trx, hold('WALLET_HOLD', ref, wallet, 5000n)),
     );
     await asTenant((trx) => LedgerService.releaseHold(trx, holdId));
     await asTenant((trx) => LedgerService.releaseHold(trx, holdId));
+    expect(await available(wallet)).toEqual({ posted: 5000n, held: 0n, available: 5000n });
+    // review #87: a replay says RELEASED instead of pretending to reserve again.
+    const replay = await asTenant((trx) =>
+      LedgerService.placeHold(trx, hold('WALLET_HOLD', ref, wallet, 5000n)),
+    );
+    expect(replay).toEqual({ holdId, status: 'RELEASED' });
     expect(await available(wallet)).toEqual({ posted: 5000n, held: 0n, available: 5000n });
   });
 
   it('a capture that spends less than the hold is refused, and the transaction stays usable', async () => {
     const wallet = await fundedWallet(1000n);
     const transfer = randomUUID();
-    const holdId = await asTenant((trx) =>
+    const { holdId } = await asTenant((trx) =>
       LedgerService.placeHold(trx, hold('WALLET_HOLD', transfer, wallet, 1000n)),
     );
     await asTenant(async (trx) => {
@@ -217,7 +224,7 @@ describe('LedgerService holds (P3-03)', () => {
     expect(await available(wallet)).toEqual({ posted: 1000n, held: 0n, available: 1000n });
   });
 
-  it('P-05/P-06/P-07 golden: prefund reserved on the platform pool, captured by the tenant journal, a second released', async () => {
+  it('P-05/P-06/P-07 golden: prefund reserved on the platform pool, captured by the payout worker, a second released', async () => {
     const transfer = randomUUID();
     await asPlatform((trx) =>
       LedgerService.postPlatform(
@@ -230,7 +237,7 @@ describe('LedgerService holds (P3-03)', () => {
         ),
       ),
     );
-    const payoutHold = await asPlatform((trx) =>
+    const { holdId: payoutHold } = await asPlatform((trx) =>
       LedgerService.placePlatformHold(trx, {
         ...hold('PAYOUT_HOLD', transfer, prefund, 98800000n),
       }),
@@ -241,21 +248,26 @@ describe('LedgerService holds (P3-03)', () => {
       available: 1200000n,
     });
 
-    await asTenant((trx) =>
-      LedgerService.post(trx, {
-        ...journal('PAYOUT_COMPLETED', transfer, [
-          dr(payoutPayableNgn, 98800000n),
-          cr(prefund, 98800000n),
-          dr(payoutFeesNgn, 5000n),
-          cr(prefund, 5000n),
-        ]),
-        captureHoldIds: [payoutHold],
-      }),
+    const p06 = {
+      ...journal('PAYOUT_COMPLETED', transfer, [
+        dr(payoutPayableNgn, 98800000n),
+        cr(prefund, 98800000n),
+        dr(payoutFeesNgn, 5000n),
+        cr(prefund, 5000n),
+      ]),
+      captureHoldIds: [payoutHold],
+    };
+    // review #87: a tenant request cannot capture a prefund hold; the payout worker does.
+    const refused = await asTenant((trx) => LedgerService.post(trx, p06)).then(
+      () => undefined,
+      (e: unknown) => e,
     );
+    expect((refused as LedgerRejection).problems).toEqual([{ reason: 'UNKNOWN_HOLD' }]);
+    await asPlatform((trx) => LedgerService.postPlatform(trx, p06));
     expect(await available(prefund)).toEqual({ posted: 1195000n, held: 0n, available: 1195000n });
 
     const second = randomUUID();
-    const failedPayout = await asPlatform((trx) =>
+    const { holdId: failedPayout } = await asPlatform((trx) =>
       LedgerService.placePlatformHold(trx, hold('PAYOUT_HOLD', second, prefund, 1195000n)),
     );
     await asPlatform((trx) => LedgerService.releasePlatformHold(trx, failedPayout));

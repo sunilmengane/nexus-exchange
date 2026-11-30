@@ -130,6 +130,13 @@ begin
     if existing.tenant_id is distinct from p_tenant or existing.request_hash <> v_hash then
       raise exception 'IDEMPOTENCY_KEY_REUSED' using errcode = 'NXL02';
     end if;
+    -- A replay is answered only to a caller who may act on that hold (review of #87).
+    if existing.account_scope = 'PLATFORM' and not p_platform then
+      raise exception 'LEDGER_REJECTED HOLD_NOT_ALLOWED' using errcode = 'NXL01';
+    end if;
+    if app.actor_type() = 'CUSTOMER' and existing.customer_id is distinct from app.customer_id() then
+      raise exception 'LEDGER_REJECTED ACCOUNT_OTHER_CUSTOMER' using errcode = 'NXL01';
+    end if;
     return existing.id;
   end if;
 
@@ -170,6 +177,13 @@ begin
     if existing.tenant_id is distinct from p_tenant or existing.request_hash <> v_hash then
       raise exception 'IDEMPOTENCY_KEY_REUSED' using errcode = 'NXL02';
     end if;
+    -- A replay is answered only to a caller who may act on that hold (review of #87).
+    if existing.account_scope = 'PLATFORM' and not p_platform then
+      raise exception 'LEDGER_REJECTED HOLD_NOT_ALLOWED' using errcode = 'NXL01';
+    end if;
+    if app.actor_type() = 'CUSTOMER' and existing.customer_id is distinct from app.customer_id() then
+      raise exception 'LEDGER_REJECTED ACCOUNT_OTHER_CUSTOMER' using errcode = 'NXL01';
+    end if;
     return existing.id;
   end if;
 
@@ -178,16 +192,20 @@ begin
     update ledger.balance set held_minor = held_minor + v_amount, version = version + 1,
                               updated_at = now()
     where account_id = a.id;
-  exception when check_violation then
+  exception when check_violation or numeric_value_out_of_range then
     raise exception 'INSUFFICIENT_FUNDS' using errcode = 'NXL03';
   end;
   return v_id;
 end
 $$;
 
-create or replace function ledger.place_hold(p jsonb) returns uuid
+-- Both entry points return the hold and its status: a replay of a hold since released or captured
+-- says so instead of looking like a fresh reservation (review of #87).
+create or replace function ledger.place_hold(p jsonb) returns table (id uuid, status text)
   language plpgsql security definer set search_path = ''
   as $$
+declare
+  v_id uuid;
 begin
   if app.tenant_id() is null then
     raise exception 'ledger.place_hold needs a tenant context' using errcode = '42501';
@@ -195,22 +213,25 @@ begin
   if p ? 'tenantId' then
     raise exception 'LEDGER_REJECTED BAD_PAYLOAD tenantId comes from the context' using errcode = 'NXL01';
   end if;
-  return ledger._place_hold(app.tenant_id(), p, false);
+  v_id := ledger._place_hold(app.tenant_id(), p, false);
+  return query select h.id, h.status from ledger.hold h where h.id = v_id;
 end
 $$;
 
-create or replace function ledger.place_platform_hold(p jsonb) returns uuid
+create or replace function ledger.place_platform_hold(p jsonb) returns table (id uuid, status text)
   language plpgsql security definer set search_path = ''
   as $$
 declare
   v_tenant uuid;
+  v_id uuid;
 begin
   begin
     v_tenant := (p ->> 'tenantId')::uuid;
   exception when invalid_text_representation then
     raise exception 'LEDGER_REJECTED BAD_TENANT_ID' using errcode = 'NXL01';
   end;
-  return ledger._place_hold(v_tenant, p - 'tenantId', true);
+  v_id := ledger._place_hold(v_tenant, p - 'tenantId', true);
+  return query select h.id, h.status from ledger.hold h where h.id = v_id;
 end
 $$;
 
@@ -273,7 +294,11 @@ declare
   n int := 0;
 begin
   for h in select * from ledger.hold where id = any(p_holds) order by id for update loop
+    -- Prefund (platform) holds are captured on the platform pool only, as they are released
+    -- (review of #87): the tenant entry point always runs with a tenant context, the platform
+    -- pool never does.
     if h.tenant_id is distinct from p_tenant
+       or (h.account_scope = 'PLATFORM' and app.tenant_id() is not null)
        or (app.actor_type() = 'CUSTOMER' and h.customer_id is distinct from app.customer_id()) then
       raise exception 'LEDGER_REJECTED UNKNOWN_HOLD' using errcode = 'NXL01';
     end if;
@@ -337,7 +362,7 @@ begin
     ) hs on hs.account_id = d.account_id
     where b.account_id = d.account_id;
     get diagnostics updated = row_count;
-  exception when check_violation then
+  exception when check_violation or numeric_value_out_of_range then
     raise exception 'INSUFFICIENT_FUNDS' using errcode = 'NXL03';
   end;
   if updated <> (select count(distinct e.account_id) from ledger.entry e where e.journal_id = p_journal) then

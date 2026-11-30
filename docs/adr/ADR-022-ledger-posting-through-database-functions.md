@@ -37,3 +37,12 @@ Option 1.
 - The posting rules exist twice: in `packages/core/src/ledger` for early, complete error lists, and in SQL as the final word. The chart of accounts is mirrored in `ledger.account_template`. An integration test in P3-01c compares the two copies.
 - Callers pass their own transaction, so a posting commits or rolls back with the business change and its outbox event (rule 3).
 - Platform jobs (trial balance, P3-04) read through their own definer functions, not through table grants to `app_platform`.
+
+## Addendum: ledger hold status and rule 3 (P3-03, decision 2, approved by Sunil 30 Nov 2026)
+Rule 3 asks every status change to go through a core state machine, write history and an outbox event, and use optimistic locking. Ledger holds (`ACTIVE → RELEASED | CAPTURED`) follow it partly, by approved exception:
+- **State machine:** `packages/core/src/state-machines/ledger-hold.ts`. `ledger.guard_hold` refuses any other transition, and any change to the other columns, even for the owner.
+- **History:** the hold row itself. Both end states are final, and `released_at` / `captured_at` + `captured_by_journal_id` record when and by what.
+- **No outbox event of its own.** The business event belongs to the caller's transition, e.g. the transfer's `FUNDS_RECEIVED` or the payout's `PAYOUT_FAILED`, written in the same transaction as the hold change.
+- **Locking:** pessimistic, not optimistic. Every status change takes `SELECT … FOR UPDATE` on the hold, and then on the balance row, in the order account → hold → balance.
+
+Also from the review of #87: prefund (platform) holds are placed, captured and released on the platform pool only. Placing a hold returns its current status, so a replay of a released or captured hold never looks like a fresh reservation.

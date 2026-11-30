@@ -19,6 +19,7 @@ import {
   validateHoldDraft,
   validateJournal,
   type HoldDraft,
+  type LedgerHoldStatus,
   type AccountDims,
   type AccountScope,
   type LedgerAccountStatus,
@@ -305,36 +306,51 @@ function validateHold(draft: HoldDraft): void {
   }
 }
 
+/** A placed hold. A replay returns the same hold with its CURRENT status: RELEASED or CAPTURED
+ *  means nothing is reserved any more (the caller decides; a new reservation needs a new key). */
+export interface PlacedHold {
+  readonly holdId: string;
+  readonly status: LedgerHoldStatus;
+}
+
+async function runPlace<DB>(
+  trx: Transaction<DB>,
+  query: RawBuilder<{ id: string; status: LedgerHoldStatus }>,
+): Promise<PlacedHold> {
+  return inSavepoint(trx, async () => {
+    const { rows } = await query.execute(trx);
+    const row = rows[0];
+    if (!row) throw new Error('ledger hold function returned no hold');
+    return { holdId: row.id, status: row.status };
+  });
+}
+
 /**
- * P3-03: reserves part of a wallet of the current tenant (P-02, BR-WL-12) and returns the hold id;
- * a replay returns the same hold. A hold beyond the available balance throws AppError
- * INSUFFICIENT_FUNDS (422). Capture it with post({ ...draft, captureHoldIds: [id] }).
+ * P3-03: reserves part of a wallet of the current tenant (P-02, BR-WL-12). A hold beyond the
+ * available balance throws AppError INSUFFICIENT_FUNDS (422). Capture it with
+ * post({ ...draft, captureHoldIds: [holdId] }).
  */
-async function placeHold<DB>(trx: Transaction<DB>, draft: HoldDraft): Promise<string> {
+async function placeHold<DB>(trx: Transaction<DB>, draft: HoldDraft): Promise<PlacedHold> {
   if (draft.tenantId === null) throw new LedgerRejection([{ reason: 'BAD_TENANT_ID' }]);
   validateHold(draft);
   if ((await contextTenant(trx, 'placeHold')) !== draft.tenantId) {
     throw new LedgerRejection([{ reason: 'BAD_TENANT_ID' }]);
   }
-  return inSavepoint(trx, async () => {
-    const { rows } = await sql<{ id: string }>`
-      select ledger.place_hold(${holdPayload(draft, false)}::jsonb) as id`.execute(trx);
-    const id = rows[0]?.id;
-    if (!id) throw new Error('ledger.place_hold returned no id');
-    return id;
-  });
+  return runPlace(
+    trx,
+    sql<{ id: string; status: LedgerHoldStatus }>`
+      select id, status from ledger.place_hold(${holdPayload(draft, false)}::jsonb)`,
+  );
 }
 
 /** Platform work only: reserves part of any wallet or prefund (P-05), for a tenant or none. */
-async function placePlatformHold<DB>(trx: Transaction<DB>, draft: HoldDraft): Promise<string> {
+async function placePlatformHold<DB>(trx: Transaction<DB>, draft: HoldDraft): Promise<PlacedHold> {
   validateHold(draft);
-  return inSavepoint(trx, async () => {
-    const { rows } = await sql<{ id: string }>`
-      select ledger.place_platform_hold(${holdPayload(draft, true)}::jsonb) as id`.execute(trx);
-    const id = rows[0]?.id;
-    if (!id) throw new Error('ledger.place_platform_hold returned no id');
-    return id;
-  });
+  return runPlace(
+    trx,
+    sql<{ id: string; status: LedgerHoldStatus }>`
+      select id, status from ledger.place_platform_hold(${holdPayload(draft, true)}::jsonb)`,
+  );
 }
 
 /** P3-03: releases a hold of the current tenant (P-07, EC-CW-06); releasing twice is a no-op. */
