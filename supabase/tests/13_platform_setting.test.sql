@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(23);
+select plan(25);
 
 select is((select count(*)::int from platform.setting), 63, 'all 63 settings of 25 §2 are seeded');
 select is(
@@ -28,6 +28,14 @@ select is(
      and value = 'false'::jsonb),
   array['integ.hooks', 'modules.assistant', 'modules.req', 'payout.mwallet'],
   'BR-ST-08: the "Default OFF in prod" switches are seeded Off'
+);
+select is(
+  (select array_agg(distinct category || '=' || owner order by category || '=' || owner)
+   from platform.setting),
+  array['comp=MLRO', 'integ=CLIENT_PRODUCT_OPS', 'kyc=MLRO', 'limits=CLIENT_PRODUCT_FINANCE',
+        'modules=CLIENT_PRODUCT_OPS', 'notify=CLIENT_PRODUCT_OPS', 'payin=CLIENT_PRODUCT_FINANCE',
+        'payout=CLIENT_PRODUCT_FINANCE', 'platform=CLIENT_PRODUCT_OPS', 'security=TECH_LEAD'],
+  'every setting has its owner by category (rule 10, 25 §1a)'
 );
 select ok(
   (select bool_and(value = default_value) from platform.setting),
@@ -87,6 +95,10 @@ select throws_ok(
   $$ insert into platform.setting_change (key, from_value, to_value, reason, proposed_by, status)
      values ('limits.max', '1', '2', 'test', 'c0000000-0000-4000-8000-00000000000c', 'APPROVED') $$,
   '23514', null, 'an approved change always names its approver'
+);
+select throws_ok(
+  $$ update platform.setting set owner = 'TECH_LEAD' where key = 'comp.fuzzy' $$,
+  '42501', null, 'the owner of a setting cannot be changed at run time'
 );
 select throws_ok(
   $$ update platform.setting set risk = 'INSTANT' where key = 'platform.maint' $$,

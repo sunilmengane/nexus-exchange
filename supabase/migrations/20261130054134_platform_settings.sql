@@ -61,6 +61,9 @@ create table platform.setting (
   default_value jsonb not null,
   risk text not null check (risk in ('INSTANT', 'CONFIRM', 'TWO_PERSON', 'LOCKED', 'PLANNED')),
   scope_text text not null,
+  -- CLAUDE.md rule 10 / 25 §1a: who decides this setting's value, by category (decided 30 Nov 2026).
+  owner text not null
+    check (owner in ('MLRO', 'TECH_LEAD', 'CLIENT_PRODUCT_FINANCE', 'CLIENT_PRODUCT_OPS')),
   min_value numeric,
   max_value numeric check (max_value is null or min_value is null or max_value >= min_value),
   options jsonb
@@ -74,6 +77,11 @@ create table platform.setting (
   updated_at timestamptz not null default now(),
   updated_by uuid,
   check (category = split_part(key, '.', 1)),
+  check (owner = case
+    when category in ('comp', 'kyc') then 'MLRO'
+    when category = 'security' then 'TECH_LEAD'
+    when category in ('limits', 'payin', 'payout') then 'CLIENT_PRODUCT_FINANCE'
+    else 'CLIENT_PRODUCT_OPS' end),
   check (platform.setting_value_ok(type, value, min_value, max_value, options)),
   check (platform.setting_value_ok(type, default_value, min_value, max_value, options)),
   -- A money setting keeps the currency it was defined in (a GBP limit never becomes NGN).
@@ -97,8 +105,8 @@ begin
   if old.risk = 'PLANNED' and current_user <> 'postgres' then
     raise exception 'setting % is planned and cannot change yet', old.key using errcode = '42501';
   end if;
-  if new.key <> old.key or new.type <> old.type then
-    raise exception 'a setting key or type cannot change' using errcode = '42501';
+  if new.key <> old.key or new.type <> old.type or new.owner <> old.owner then
+    raise exception 'a setting key, type or owner cannot change' using errcode = '42501';
   end if;
   new.updated_at := now();
   return new;
@@ -149,9 +157,15 @@ revoke all on function platform.setting_guard() from public;
 -- setting change until the linked OQ (37, 40) is answered.
 insert into platform.setting
   (key, category, label, description, type, value, risk, scope_text, min_value, max_value, options,
-   locked_reason, overrides_tenant, placeholder, default_value)
+   locked_reason, overrides_tenant, placeholder, default_value, owner)
 select key, category, label, description, type, value, risk, scope_text, min_value, max_value,
-       options, locked_reason, overrides_tenant, placeholder, value
+       options, locked_reason, overrides_tenant, placeholder, value,
+       case
+         when category in ('comp', 'kyc') then 'MLRO'
+         when category = 'security' then 'TECH_LEAD'
+         when category in ('limits', 'payin', 'payout') then 'CLIENT_PRODUCT_FINANCE'
+         else 'CLIENT_PRODUCT_OPS'
+       end
 from (values
   ('platform.maint', 'platform', 'Maintenance mode', 'Shows maintenance page; in-flight transfers continue; consoles open. RB-07', 'bool', 'false'::jsonb, 'TWO_PERSON', 'All tenants and customers', null, null, null, null, false, false),
   ('platform.maintmsg', 'platform', 'Maintenance message', null, 'text', '"We''re making improvements. Sending will be back by 06:00 UK time."'::jsonb, 'INSTANT', 'All customers', null, null, null, null, false, false),
