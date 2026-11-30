@@ -9,3 +9,11 @@ export {
   type SettingsServiceOptions,
   type StoredSetting,
 } from './settings-service';
+export {
+  ALL_ENTITLED,
+  createSwitchResolver,
+  type EntitlementPort,
+  type SwitchResolver,
+  type SwitchResolverDeps,
+  type TenantSwitchReader,
+} from './switch-resolver';
