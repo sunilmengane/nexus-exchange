@@ -1,2 +1,3 @@
-// story: P1-05 · rule 3 · State machines (07). Status changes anywhere go through these.
+// The state machines of rule 3: allowed transitions and their outbox events (no I/O).
 export * from './account';
+export * from './approval';
