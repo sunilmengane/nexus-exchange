@@ -233,11 +233,12 @@ enable_confirmations = false
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
 secure_password_change = false
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
-max_frequency = "1s"
+# BR-SE-02: resend after 60 s.
+max_frequency = "60s"
 # Number of characters used in the email OTP.
 otp_length = 6
-# Number of seconds before the email OTP expires (defaults to 1 hour).
-otp_expiry = 3600
+# Number of seconds before the email OTP expires (defaults to 1 hour). BR-SE-02: 10 minutes.
+otp_expiry = 600
 
 # Use a production-ready SMTP server
 # [auth.email.smtp]
@@ -263,13 +264,15 @@ otp_expiry = 3600
 [auth.sms]
 # Allow/disallow the phone provider. When false, users can't sign up or sign in with SMS.
 # To block new signups only, set enable_signup = false under [auth] instead.
-enabled = false
+# P22-04: on, for phone checks at sign-up (C2-01); codes go out through the Send SMS hook below.
+enabled = true
 # If enabled, users need to confirm their phone number before signing in.
 enable_confirmations = false
 # Template for sending OTP to users
 template = "Your code is {{ .Code }}"
 # Controls the minimum amount of time that must pass before sending another sms otp.
-max_frequency = "5s"
+# BR-SE-02: resend after 60 s.
+max_frequency = "60s"
 
 # Use pre-defined map of phone number to OTP for testing.
 # Keys are the phone number with country code and without the + prefix.
@@ -294,6 +297,19 @@ inactivity_timeout = "15m"
 [auth.hook.custom_access_token]
 enabled = true
 uri = "pg-functions://postgres/identity/custom_access_token_hook"
+
+# P22-04 · 08 §9 · 17: Supabase makes the codes; the API delivers them (alias logins -> the real
+# address, tenant brand, messaging ports; mocks locally). The secret is local only: supabase/.env
+# (gitignored) and apps/api/.env.local hold the same AUTH_HOOK_SECRET (see .env.example).
+[auth.hook.send_email]
+enabled = true
+uri = "http://host.docker.internal:3002/v1/hooks/auth/send-email"
+secrets = "env(AUTH_HOOK_SECRET)"
+
+[auth.hook.send_sms]
+enabled = true
+uri = "http://host.docker.internal:3002/v1/hooks/auth/send-sms"
+secrets = "env(AUTH_HOOK_SECRET)"
 
 # Configure one of the supported SMS providers: `twilio`, `twilio_verify`, `messagebird`, `textlocal`, `vonage`.
 [auth.sms.twilio]

@@ -58,6 +58,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: supabase/setup-cli@v3
         with: { version: '${{ env.SUPABASE_CLI_VERSION }}' }
+      - name: Auth hook secret for this run (P22-04; supabase/config.toml reads it)
+        run: echo "AUTH_HOOK_SECRET=v1,whsec_$(openssl rand -base64 32)" >> "$GITHUB_ENV"
       - name: Start Postgres and the pooler, apply migrations + seed
         run: supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector
       - uses: pnpm/action-setup@v5
@@ -75,6 +77,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: supabase/setup-cli@v3
         with: { version: '${{ env.SUPABASE_CLI_VERSION }}' }
+      - name: Auth hook secret for this run (P22-04; Auth calls the API's hooks with it)
+        run: |
+          echo "::add-mask::$(openssl rand -base64 32 | tee /tmp/hook-key)"
+          echo "AUTH_HOOK_SECRET=v1,whsec_$(cat /tmp/hook-key)" >> "$GITHUB_ENV" && rm /tmp/hook-key
+          echo "CONNECTOR_MODE=mock" >> "$GITHUB_ENV"
       - name: Start Postgres, the pooler and Auth (migrations + seed, incl. the sample staff member)
         run: supabase start -x realtime,storage-api,imgproxy,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector
       - name: Local Supabase URL and publishable key for the console (local demo values only)
@@ -137,6 +144,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: supabase/setup-cli@v3
         with: { version: '${{ env.SUPABASE_CLI_VERSION }}' }
+      - name: Auth hook secret for this run (P22-04; supabase/config.toml reads it)
+        run: echo "AUTH_HOOK_SECRET=v1,whsec_$(openssl rand -base64 32)" >> "$GITHUB_ENV"
       - name: Start database and apply migrations + seed
         run: supabase db start
       - name: pgTAP

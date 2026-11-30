@@ -5,6 +5,7 @@ import { AppError } from '@nexus/core';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { requestContext, type AppEnv } from './http/context';
 import { logUnexpected, problem, problemSchema, toAppError } from './http/problem';
+import { registerAuthHookRoutes, type AuthHookDeps } from './http/routes/auth-hooks';
 import { registerHealthRoutes, type HealthCheck } from './http/routes/health';
 import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
@@ -20,6 +21,8 @@ export interface AppDeps {
   tenant?: TenantRouteDeps;
   /** POST /v1/me/login (C2-03); without it the route refuses every request with 401. */
   customerLogin?: CustomerLoginDeps;
+  /** Supabase Auth Send Email / Send SMS hooks (P22-04); without them both answer 401. */
+  authHooks?: AuthHookDeps;
   /** /internal/jobs/* (P22-03); left out when the platform pool or job secrets are not configured. */
   worker?: WorkerDeps;
 }
@@ -57,6 +60,7 @@ export function createApp(deps: AppDeps = {}) {
   registerHealthRoutes(app, deps.healthChecks ?? []);
   registerTenantCustomerRoutes(app, deps.tenant);
   registerCustomerLoginRoute(app, deps.customerLogin);
+  registerAuthHookRoutes(app, deps.authHooks);
   // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).
   if (deps.worker) registerJobRoutes(app, deps.worker);
 
