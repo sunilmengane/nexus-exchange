@@ -12,7 +12,7 @@ describe('P3-01a chart of accounts (10 §2)', () => {
       `TRANSFER_PAYABLE:${T}:GBP`,
     );
     expect(accountCode('CUSTOMER_WALLET', { tenantId: T, customerId: C, currency: 'GBP' })).toBe(
-      `CUSTOMER_WALLET:${C}:GBP`,
+      `CUSTOMER_WALLET:${T}:${C}:GBP`,
     );
     expect(accountCode('PAYIN_CLEARING', { provider: 'TRUELAYER', currency: 'GBP' })).toBe(
       'PAYIN_CLEARING:TRUELAYER:GBP',

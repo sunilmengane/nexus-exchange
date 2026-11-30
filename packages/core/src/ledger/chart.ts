@@ -4,7 +4,7 @@
 // is rebuilt identically by ledger.ensure_account() in the database (P3-01b), so keep them in step.
 //
 // Code format: TEMPLATE[:dimension]:CCY, e.g. SAFEGUARD_BANK:GBP, TRANSFER_PAYABLE:{tenantId}:GBP,
-// CUSTOMER_WALLET:{customerId}:GBP, PAYIN_CLEARING:{PROVIDER}:GBP, PAYOUT_PREFUND:{PARTNER}:NGN.
+// CUSTOMER_WALLET:{tenantId}:{customerId}:GBP, PAYIN_CLEARING:{PROVIDER}:GBP, PAYOUT_PREFUND:{PARTNER}:NGN.
 // ':' separates parts because template names contain '_' and uuids contain '-'.
 import { isCurrencyCode, type CurrencyCode } from '../money';
 
@@ -158,9 +158,11 @@ export function accountSpec(template: AccountTemplate, dims: AccountDims): Accou
       need(PARTY_CODE.test(value), template, `${key} must match ${PARTY_CODE.source}`);
   }
 
+  // Customer codes carry the tenant too, so one tenant can never claim or probe another tenant's
+  // customer account by guessing a customer id (ADR-022, review of #78).
   const dimension =
     def.scope === 'CUSTOMER'
-      ? dims.customerId
+      ? `${dims.tenantId}:${dims.customerId}`
       : def.scope === 'TENANT'
         ? dims.tenantId
         : (dims.provider ?? dims.partner);
