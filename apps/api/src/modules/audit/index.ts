@@ -2,7 +2,6 @@
 export {
   InvalidAuditEventError,
   recordAudit,
-  recordPlatformAudit,
   type AuditDb,
   type AuditEvent,
   type AuditRequestMeta,

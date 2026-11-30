@@ -13,8 +13,7 @@ create temporary view perms as
 grant select on perms to app_user;
 
 select is((select count(*)::int from identity.permission where scope = 'TENANT'), 22, '22 tenant permissions (02 §4.2)');
-select is((select count(*)::int from identity.permission where scope = 'PLATFORM'), 25,
-  '25 platform permissions (02 §4.3 + platform.settings.approve, 25 BR-ST-02 / P21-03)');
+select is((select count(*)::int from identity.permission where scope = 'PLATFORM'), 24, '24 platform permissions (02 §4.3)');
 select is((select count(*)::int from perms where role = 'TENANT_ADMIN'), 22, 'tenant admin has every tenant permission');
 select ok(exists (select from perms where role = 'TENANT_SUPPORT' and perm = 'tenant.customer.mfa.reset'),
   'support can reset MFA');
