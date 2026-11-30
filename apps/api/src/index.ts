@@ -10,7 +10,7 @@ import { databaseActorResolver, supabaseTokenVerifier } from './http/auth';
 import { accountRecipientResolver } from './http/routes/auth-hooks';
 import { supabasePasswordAuth } from './http/routes/me-login';
 import { hookSecretKey } from './http/standard-webhook';
-import { messagingPorts } from './modules/integrations';
+import { MockInProductionError, messagingPorts } from './modules/integrations';
 import { envKeyProvider, tenantKeyring } from './security';
 import { assertJobSecrets, consumers } from './worker';
 
@@ -30,7 +30,8 @@ const verifyToken = env.SUPABASE_URL
 /**
  * P22-04: Supabase Auth delivers its codes through these hooks (messaging ports). A connector mode
  * without adapters yet, or a malformed secret, leaves the hooks out (Supabase then reports the
- * failed delivery) instead of stopping every other route.
+ * failed delivery) instead of stopping every other route. A mock in production does stop the API
+ * (EC-ST-14).
  */
 function authHooksOrNothing(database: NonNullable<typeof db>) {
   try {
@@ -42,6 +43,7 @@ function authHooksOrNothing(database: NonNullable<typeof db>) {
       },
     };
   } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
     console.error(
       JSON.stringify({
         level: 'error',

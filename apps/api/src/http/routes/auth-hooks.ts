@@ -172,11 +172,12 @@ export function registerAuthHookRoutes(app: Hono<AppEnv>, deps?: AuthHookDeps) {
     const recipient = await deps.recipientOf(user);
     if (!recipient) return hookError(c, 422, 'no recipient for this user');
     return deliver(c, () =>
-      deps.messaging.sms.send(
-        phone.startsWith('+') ? phone : `+${phone}`,
-        t('auth.sms.code', { brand: recipient.brandName, code: otp }),
-        smsSenderId(recipient.brandName),
-      ),
+      deps.messaging.sms.send({
+        to: phone.startsWith('+') ? phone : `+${phone}`,
+        text: t('auth.sms.code', { brand: recipient.brandName, code: otp }),
+        senderId: smsSenderId(recipient.brandName),
+        reference: `auth-sms-${c.req.header('webhook-id') ?? ''}`,
+      }),
     );
   });
 }

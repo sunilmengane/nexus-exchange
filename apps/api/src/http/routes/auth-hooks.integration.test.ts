@@ -6,7 +6,7 @@ import { createHmac } from 'node:crypto';
 import { createDatabase, sql, type Kysely } from '@nexus/db';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
-import type { EmailMessage, MessagingPorts } from '../../modules/integrations';
+import type { EmailMessage, MessagingPorts, SmsMessage } from '../../modules/integrations';
 import { hookSecretKey } from '../standard-webhook';
 import { accountRecipientResolver } from './auth-hooks';
 
@@ -30,15 +30,12 @@ const ALIAS = 'c_a9000000000040008000000000000000a_0123@login.nexus.test';
 let admin: Kysely<unknown>;
 let db: Kysely<unknown>;
 let emails: EmailMessage[];
-let texts: { to: string; body: string; senderId: string | null }[];
+let texts: SmsMessage[];
 
 const messaging: MessagingPorts = {
   email: { send: async (m) => (emails.push(m), { providerMessageId: 'e' }) },
   sms: {
-    send: async (to, body, senderId) => (
-      texts.push({ to, body, senderId }),
-      { providerMessageId: 's' }
-    ),
+    send: async (m) => (texts.push(m), { providerMessageId: 's' }),
   },
 };
 
@@ -218,8 +215,9 @@ describe('Send SMS hook (P22-04)', () => {
     expect(texts).toEqual([
       {
         to: '+447700900471',
-        body: '654321 is your Brand Pay code. Never share it, not even with Brand Pay.',
+        text: '654321 is your Brand Pay code. Never share it, not even with Brand Pay.',
         senderId: 'Brand Pay',
+        reference: 'auth-sms-msg_1',
       },
     ]);
   });
