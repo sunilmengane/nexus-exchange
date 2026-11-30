@@ -10,6 +10,17 @@ export {
   type StoredSetting,
 } from './settings-service';
 export {
+  APPROVAL_KINDS,
+  createApprovalService,
+  type ApprovalActor,
+  type ApprovalDb,
+  type ApprovalKind,
+  type ApprovalRef,
+  type ApprovalRequest,
+  type ApprovalService,
+  type NewApprovalRequest,
+} from './approval-service';
+export {
   ALL_ENTITLED,
   createSwitchResolver,
   type EntitlementPort,

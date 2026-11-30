@@ -7,7 +7,8 @@ set local search_path = extensions, public;
 
 select plan(25);
 
-select is((select count(*)::int from platform.setting), 63, 'all 63 settings of 25 §2 are seeded');
+select is((select count(*)::int from platform.setting), 64,
+  'all 64 settings of 25 §2 are seeded (63 + platform.approval_ttl_hours, P21-03)');
 select is(
   (select value from platform.setting where key = 'security.pwd'), '12'::jsonb,
   'security.pwd is 12 characters'
