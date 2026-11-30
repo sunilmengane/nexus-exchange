@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
 import { databaseActorResolver } from '../../http/auth';
 import type { AuditDb } from '../audit';
-import { envKeyProvider, tenantKeyring } from '../../security';
+import { ensureTenantDataKey, envKeyProvider, tenantKeyring } from '../../security';
 import { deactivateAccount } from './deactivate-account';
 
 function env(name: string): string {
@@ -52,6 +52,8 @@ const OTHER = [
 const ACCOUNTS = [ADMIN, OPS, CUSTOMER, OTHER];
 
 let admin: Kysely<unknown>;
+// The customers route used to probe the token reads with the tenant's data key (P17-01).
+const keys = envKeyProvider(Buffer.alloc(32, 7).toString('base64'));
 let db: Kysely<AuditDb>;
 
 const ctxA: TenantContext = { tenantId: TENANT_A, actorType: 'TENANT_STAFF', actorId: ADMIN[1] };
@@ -86,6 +88,7 @@ beforeAll(async () => {
             select ${OPS[1]}::uuid, id from identity.role where code = 'TENANT_OPS' and is_builtin`.execute(
     admin,
   );
+  await admin.transaction().execute((trx) => ensureTenantDataKey(trx, keys, TENANT_A));
   // ADMIN is tenant A's only admin.
   await sql`insert into identity.staff_role_assignment (user_id, role_id)
             select ${ADMIN[1]}::uuid, id from identity.role where code = 'TENANT_ADMIN' and is_builtin`.execute(
@@ -109,6 +112,9 @@ afterAll(async () => {
     admin,
   );
   await sql`delete from auth.users where id::text like 'e1500000-%'`.execute(admin);
+  await sql`delete from platform.tenant_data_key where tenant_id in (${TENANT_A}, ${TENANT_B})`.execute(
+    admin,
+  );
   await sql`delete from tenancy.tenant where id in (${TENANT_A}, ${TENANT_B})`.execute(admin);
   await Promise.all([admin?.destroy(), db?.destroy()]);
 });
@@ -122,7 +128,7 @@ const opsRequest = () =>
         verifyToken: async () => ({ authUserId: OPS[0], aal: 'aal2' }),
         resolveActor: databaseActorResolver(db as unknown as Kysely<unknown>),
       },
-      keyring: tenantKeyring(envKeyProvider(Buffer.alloc(32, 7).toString('base64'))),
+      keyring: tenantKeyring(keys),
     },
   }).request('/v1/tenant/customers/counts', { headers: { Authorization: 'Bearer a.b.c' } });
 
