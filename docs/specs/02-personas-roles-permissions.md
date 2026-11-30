@@ -125,6 +125,7 @@ Format `domain.resource.action`. Enforced in API guards and reflected in UI (hid
 | `platform.reports.regulatory` | ✓ | ✓ | – | ✓ | – | – | – | ✓ |
 | `platform.staff.manage` | ✓ | – | – | – | – | – | – | – |
 | `platform.settings.manage` | ✓ | – | – | – | – | – | ✓ | – |
+| `platform.settings.approve` (2nd approver, BR-ST-02; added with P21-03) | ✓ | – | – | – | – | – | ✓ | – |
 | `platform.audit.read` | ✓ | ✓ | – | – | – | – | – | ✓ |
 | `platform.pii.read` (unmasked) | ✓ | ✓ | ✓ | – | ✓ | ✓ | – | – |
 
