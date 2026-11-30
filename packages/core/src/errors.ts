@@ -27,6 +27,8 @@ export const ERRORS = define({
   RATE_LIMITED: { status: 429, title: 'Too many requests' },
   TENANT_NOT_LIVE: { status: 403, title: 'This service is not available yet' },
   FEATURE_NOT_ENABLED: { status: 403, title: 'Feature not enabled' },
+  /** P21-02 · BR-ST-01: a platform kill switch (25 "modules.*") is Off, e.g. sending money. */
+  MODULE_DISABLED: { status: 503, title: 'This service is switched off for now' },
   PLAN_LIMIT_REACHED: { status: 403, title: 'Plan limit reached' },
   CUSTOMER_NOT_ACTIVE: { status: 403, title: 'Account not active' },
   CUSTOMER_FROZEN: { status: 403, title: 'Account needs attention' },
