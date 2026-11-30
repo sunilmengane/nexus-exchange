@@ -11,6 +11,7 @@
 // Every database call runs inside a savepoint: a LedgerRejection, whichever side found it, leaves
 // the caller's transaction usable (it can record a failure state and its outbox event).
 import {
+  AppError,
   LEDGER_PROBLEM_REASONS,
   LedgerRejection,
   accountSpec,
@@ -30,6 +31,8 @@ import { sql, type RawBuilder, type Transaction } from '@nexus/db';
 /** Postgres errors raised by the ledger functions (see the P3-01b migration). */
 const REJECTED = 'NXL01';
 const KEY_REUSED = 'NXL02';
+/** A wallet or prefund would go below zero (P3-02): a business outcome, not a caller bug. */
+const INSUFFICIENT_FUNDS = 'NXL03';
 
 /** Database reasons whose name differs from the core reason they correspond to. */
 const DB_ALIASES: Readonly<Record<string, LedgerProblemReason>> = {
@@ -48,6 +51,7 @@ function isReason(value: string): value is LedgerProblemReason {
 /** Turns a ledger database error into a LedgerRejection; anything else is rethrown unchanged. */
 function mapDbError(error: unknown): never {
   const e = error as { code?: unknown; message?: unknown };
+  if (e.code === INSUFFICIENT_FUNDS) throw new AppError('INSUFFICIENT_FUNDS'); // 422 (11 §4)
   if (e.code === KEY_REUSED) throw new LedgerRejection([{ reason: 'IDEMPOTENCY_KEY_REUSED' }]);
   if (e.code !== REJECTED || typeof e.message !== 'string') throw error;
 

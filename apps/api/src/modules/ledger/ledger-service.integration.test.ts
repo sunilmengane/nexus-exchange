@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   ACCOUNT_TEMPLATES,
+  AppError,
   LedgerRejection,
   type AccountDims,
   type AccountTemplate,
@@ -563,10 +564,10 @@ describe('LedgerService (P3-01c) against the database', () => {
     const results = await Promise.allSettled([spend(), spend()]);
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-    expect(failed?.reason).toBeInstanceOf(LedgerRejection);
-    expect((failed?.reason as LedgerRejection).problems).toEqual([
-      { reason: 'INSUFFICIENT_FUNDS' },
-    ]);
+    // review #82: a business outcome (422 INSUFFICIENT_FUNDS), not a ledger rejection (500).
+    expect(failed?.reason).toBeInstanceOf(AppError);
+    expect((failed?.reason as AppError).code).toBe('INSUFFICIENT_FUNDS');
+    expect((failed?.reason as AppError).status).toBe(422);
     const left = await withTenant(tenantDb, staff(), (trx) =>
       LedgerService.balance(trx, wallet.id),
     );

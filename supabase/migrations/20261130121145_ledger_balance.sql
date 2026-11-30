@@ -6,6 +6,10 @@
 -- CUSTOMER_WALLET and PAYOUT_PREFUND may never go below zero (10 §8.3, decision 2): a check
 -- constraint on the row enforces it, whatever writes it; postings get INSUFFICIENT_FUNDS.
 -- Rows are locked FOR UPDATE in account-id order before they change (10 §4: no deadlocks).
+-- Like the other ledger tables (ADR-022, 09 §0.3 exception), tenant_id is NULL for platform rows,
+-- so the tenant_isolation policy is written out instead of calling app.enable_tenant_rls().
+-- A breach raises SQLSTATE NXL03 'INSUFFICIENT_FUNDS': a normal business outcome (BR-WL-03; the API
+-- answers 422 INSUFFICIENT_FUNDS), unlike NXL01 rejections, which are caller bugs.
 
 -- 1. Which templates may never be negative (mirrored in packages/core ledger/chart.ts).
 alter table ledger.account_template add column no_negative boolean not null default false;
@@ -31,7 +35,20 @@ comment on table ledger.balance is
   'Balance per account on its normal side (09 §10, 10 §1.5). Written only by ledger posting functions.';
 create index balance_tenant on ledger.balance (tenant_id) where tenant_id is not null;
 
--- Rows for accounts that exist already, from their committed entries (normal side).
+-- Rows for accounts that exist already, from their committed entries (normal side). A wallet or
+-- prefund already below zero (possible before this migration) stops it with a clear message.
+do $$
+begin
+  if exists (
+    select from ledger.account a join ledger.account_template t on t.template = a.purpose
+    where t.no_negative
+      and coalesce((select sum(case when e.side = a.normal_side then e.amount_minor else -e.amount_minor end)
+                    from ledger.entry e where e.account_id = a.id), 0) < 0
+  ) then
+    raise exception 'ledger_balance migration: a CUSTOMER_WALLET or PAYOUT_PREFUND is already negative; resolve it (reversal or top-up) before adding the floor';
+  end if;
+end
+$$;
 insert into ledger.balance (account_id, tenant_id, customer_id, normal_side, no_negative, posted_minor)
 select a.id, a.tenant_id, a.customer_id, a.normal_side, t.no_negative,
        coalesce((select sum(case when e.side = a.normal_side then e.amount_minor else -e.amount_minor end)
@@ -52,6 +69,21 @@ $$;
 create trigger account_balance_row after insert on ledger.account
   for each row execute function ledger.create_balance_row();
 
+-- The floor is copied onto each balance row (a check constraint cannot read another table); a
+-- template change re-copies it, and fails if an existing balance would breach the new floor.
+create or replace function ledger.sync_no_negative() returns trigger
+  language plpgsql security definer set search_path = ''
+  as $$
+begin
+  update ledger.balance b set no_negative = new.no_negative
+  from ledger.account a where a.id = b.account_id and a.purpose = new.template;
+  return null;
+end
+$$;
+create trigger account_template_no_negative after update of no_negative on ledger.account_template
+  for each row when (old.no_negative is distinct from new.no_negative)
+  execute function ledger.sync_no_negative();
+
 -- 3. RLS: like accounts. Tenants read their own balances; customers only their own accounts'.
 alter table ledger.balance enable row level security;
 alter table ledger.balance force row level security;
@@ -66,6 +98,8 @@ grant select on ledger.balance to app_user;
 create or replace function ledger._apply_balances(p_journal uuid) returns void
   language plpgsql set search_path = ''
   as $$
+declare
+  updated int;
 begin
   perform 1 from ledger.balance b
   where b.account_id in (select e.account_id from ledger.entry e where e.journal_id = p_journal)
@@ -83,10 +117,16 @@ begin
       group by e.account_id
     ) d
     where b.account_id = d.account_id;
+    get diagnostics updated = row_count;
   exception when check_violation then
     -- No codes, amounts or balances in the message: it can reach logs (rule 11).
-    raise exception 'LEDGER_REJECTED INSUFFICIENT_FUNDS' using errcode = 'NXL01';
+    raise exception 'INSUFFICIENT_FUNDS' using errcode = 'NXL03';
   end;
+  -- Every touched account must have moved: a missing balance row would skip the floor silently.
+  if updated <> (select count(distinct e.account_id) from ledger.entry e where e.journal_id = p_journal) then
+    raise exception 'ledger: balance row missing for an account of journal %', p_journal
+      using errcode = 'XX000';
+  end if;
 end
 $$;
 
@@ -257,5 +297,5 @@ $$;
 
 
 -- Trigger and internal functions: never callable by anyone but their owner.
-revoke execute on function ledger.create_balance_row(), ledger._apply_balances(uuid),
+revoke execute on function ledger.create_balance_row(), ledger.sync_no_negative(), ledger._apply_balances(uuid),
   ledger._post_journal(uuid, jsonb) from public, anon, authenticated;

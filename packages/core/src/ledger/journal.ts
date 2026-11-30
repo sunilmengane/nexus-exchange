@@ -74,8 +74,6 @@ export const LEDGER_PROBLEM_REASONS = [
   'BAD_PAYLOAD',
   'UNKNOWN_TEMPLATE',
   'BAD_DIMENSIONS',
-  // P3-02: a CUSTOMER_WALLET or PAYOUT_PREFUND balance would go below zero (10 §8.3).
-  'INSUFFICIENT_FUNDS',
 ] as const;
 export type LedgerProblemReason = (typeof LEDGER_PROBLEM_REASONS)[number];
 

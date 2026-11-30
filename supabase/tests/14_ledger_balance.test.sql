@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(22);
+select plan(25);
 
 create temporary table acct (name text primary key, id uuid not null);
 insert into acct
@@ -68,7 +68,7 @@ select lives_ok($$ select ledger.post_journal(pg_temp.jr('WALLET_TOPUP', 'd20000
   pg_temp.ln('sg', 'DEBIT', '5000'), pg_temp.ln('wC1', 'CREDIT', '5000'))) $$, 'wallet top-up £50.00 (P-11)');
 select throws_ok($$ select ledger.post_journal(pg_temp.jr('WALLET_CAPTURE', 'd3000000-0000-4000-8000-0000000000d3',
   pg_temp.ln('wC1', 'DEBIT', '5001'), pg_temp.ln('tpA', 'CREDIT', '5001'))) $$,
-  'NXL01', 'LEDGER_REJECTED INSUFFICIENT_FUNDS', 'a wallet spend beyond the balance is refused');
+  'NXL03', 'INSUFFICIENT_FUNDS', 'a wallet spend beyond the balance is refused');
 select is(pg_temp.bal('wC1'), 5000::bigint, 'the refused spend left the wallet untouched');
 select lives_ok($$ select ledger.post_journal(pg_temp.jr('WALLET_CAPTURE', 'd3000000-0000-4000-8000-0000000000d3',
   pg_temp.ln('wC1', 'DEBIT', '5000'), pg_temp.ln('tpA', 'CREDIT', '5000'))) $$,
@@ -98,7 +98,7 @@ select lives_ok($$ select ledger.post_platform_journal(pg_temp.jr('PREFUND_TOPUP
   'prefund funded from the FX provider (P-04); FX_PROVIDER may go negative');
 select throws_ok($$ select ledger.post_platform_journal(pg_temp.jr('PAYOUT_COMPLETED', 'd5000000-0000-4000-8000-0000000000d5',
   pg_temp.ln('fxpN', 'DEBIT', '1001', 'NGN'), pg_temp.ln('pf', 'CREDIT', '1001', 'NGN'))) $$,
-  'NXL01', 'LEDGER_REJECTED INSUFFICIENT_FUNDS', 'a prefund can never be over-committed (10 §8.3)');
+  'NXL03', 'INSUFFICIENT_FUNDS', 'a prefund can never be over-committed (10 §8.3)');
 
 -- Owner: the asset reads positive, invariant 2 holds, and the constraint guards even direct writes.
 reset role;
@@ -111,6 +111,16 @@ select is_empty($$
   'invariant 2 (10 §8): every balance equals the sum of its entries');
 select throws_ok($$ update ledger.balance set posted_minor = -1 where account_id = (select id from acct where name = 'wC1') $$,
   '23514', null, 'the no-negative constraint holds even for direct writes');
+
+select lives_ok($$ update ledger.account_template set no_negative = true where template = 'TRANSFER_PAYABLE' $$,
+  'review #82: changing a template''s floor re-copies it onto existing balances');
+select is((select no_negative from ledger.balance where account_id = (select id from acct where name = 'tpA')), true,
+  'the existing TRANSFER_PAYABLE balance now carries the new floor');
+-- (Both roll back with the test.) A journal whose account lost its balance row is refused loudly.
+delete from ledger.balance where account_id = (select id from acct where name = 'fxpN');
+select throws_ok($$ select ledger.post_platform_journal(pg_temp.jr('PREFUND_TOPUP', 'd6000000-0000-4000-8000-0000000000d6',
+  pg_temp.ln('pf', 'DEBIT', '1', 'NGN'), pg_temp.ln('fxpN', 'CREDIT', '1', 'NGN'))) $$,
+  'XX000', null, 'review #82: a missing balance row never lets a posting skip its balance');
 
 select * from finish();
 rollback;
