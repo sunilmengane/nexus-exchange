@@ -65,6 +65,15 @@ export const LEDGER_PROBLEM_REASONS = [
   'BAD_TENANT_ID',
   'BAD_VALUE_DATE',
   'BAD_REVERSAL_OF',
+  // Found only by the database (ledger.post_journal, ADR-022), mapped by LedgerService (P3-01c).
+  'UNKNOWN_ACCOUNT',
+  'ACCOUNT_OTHER_CUSTOMER',
+  'ALREADY_REVERSED',
+  'REVERSAL_MISMATCH',
+  'IDEMPOTENCY_KEY_REUSED',
+  'BAD_PAYLOAD',
+  'UNKNOWN_TEMPLATE',
+  'BAD_DIMENSIONS',
 ] as const;
 export type LedgerProblemReason = (typeof LEDGER_PROBLEM_REASONS)[number];
 
@@ -73,6 +82,8 @@ export interface LedgerProblem {
   readonly reason: LedgerProblemReason;
   readonly line?: number;
   readonly currency?: CurrencyCode;
+  /** Extra text from the database (reason codes and template names only, never PII). */
+  readonly detail?: string;
 }
 
 /**
