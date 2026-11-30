@@ -28,3 +28,16 @@ export async function accountIdsWithEmail(
   );
   return rows.map((r) => r.id);
 }
+
+/**
+ * P22-04 · The full email of one account, only to send that person a message (auth codes). Inside
+ * the caller's withTenant() transaction. Never logged, never returned to another person.
+ */
+export async function accountEmailForMessage(
+  trx: Transaction<unknown>,
+  accountId: string,
+): Promise<string | null> {
+  const { rows } = await sql<{ email_ci: string }>`
+    select email_ci from identity.user_account where id = ${accountId}`.execute(trx);
+  return rows[0]?.email_ci ?? null;
+}

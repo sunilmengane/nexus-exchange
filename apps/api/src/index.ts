@@ -2,11 +2,15 @@
 // the deployment comes with the deploy story). Vercel serves the default-exported Hono app.
 // DATABASE_URL (app_user) with SUPABASE_URL and FIELD_ENC_KEY enables the /v1/tenant routes and
 // backs /health/deep; DATABASE_URL_PLATFORM
-// (app_platform) with JOB_TOKEN_SECRET and CRON_SECRET enables the worker at /internal/jobs/*.
+// (app_platform) with JOB_TOKEN_SECRET and CRON_SECRET enables the worker at /internal/jobs/*;
+// DATABASE_URL with AUTH_HOOK_SECRET and CONNECTOR_MODE enables the Supabase Auth hooks (P22-04).
 import { createDatabase, databaseHealthCheck } from '@nexus/db';
 import { createApp } from './app';
 import { databaseActorResolver, supabaseTokenVerifier } from './http/auth';
+import { accountRecipientResolver } from './http/routes/auth-hooks';
 import { supabasePasswordAuth } from './http/routes/me-login';
+import { hookSecretKey } from './http/standard-webhook';
+import { MockInProductionError, messagingPorts } from './modules/integrations';
 import { envKeyProvider, tenantKeyring } from './security';
 import { assertJobSecrets, consumers } from './worker';
 
@@ -22,6 +26,34 @@ const platformDb = env.DATABASE_URL_PLATFORM
 const verifyToken = env.SUPABASE_URL
   ? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL })
   : null;
+
+/**
+ * P22-04: Supabase Auth delivers its codes through these hooks (messaging ports). A connector mode
+ * without adapters yet, or a malformed secret, leaves the hooks out (Supabase then reports the
+ * failed delivery) instead of stopping every other route. A mock in production does stop the API
+ * (EC-ST-14).
+ */
+function authHooksOrNothing(database: NonNullable<typeof db>) {
+  try {
+    return {
+      authHooks: {
+        secretKey: hookSecretKey(env.AUTH_HOOK_SECRET ?? ''),
+        messaging: messagingPorts(env.CONNECTOR_MODE ?? '', env.MOCK_OUTBOX_DIR || undefined),
+        recipientOf: accountRecipientResolver(database),
+      },
+    };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        msg: 'auth hooks not configured',
+        name: error instanceof Error ? error.name : typeof error,
+      }),
+    );
+    return {};
+  }
+}
 
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
@@ -56,6 +88,8 @@ const app = createApp({
         },
       }
     : {}),
+  // P22-04: Supabase Auth delivers its codes through these hooks (messaging ports).
+  ...(db && env.AUTH_HOOK_SECRET && env.CONNECTOR_MODE ? authHooksOrNothing(db) : {}),
   ...(platformDb && env.JOB_TOKEN_SECRET && env.CRON_SECRET
     ? {
         worker: {

@@ -3,6 +3,7 @@ export * from './errors';
 export * from './ledger';
 export * from './metrics';
 export * from './money';
+export * from './messaging/sms-sender';
 export * from './recipient/status';
 export * from './redact';
 export * from './settings';
