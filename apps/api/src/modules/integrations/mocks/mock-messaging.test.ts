@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { messagingPorts } from '../messaging';
+import { MockInProductionError, messagingPorts } from '../messaging';
 
 let dir: string;
 beforeEach(async () => {
@@ -39,15 +39,42 @@ describe('mock messaging (P11-01)', () => {
 
   it('records an SMS, and refuses a number that is not E.164 or a bad sender id', async () => {
     const { sms } = messagingPorts('mock', dir);
-    await sms.send('+447700900471', 'Your code is 123456', 'Nexus');
+    const text = (to: string, senderId: string | null, reference = 'ref-s1') =>
+      sms.send({ to, text: 'Your code is 123456', senderId, reference });
+    const first = await text('+447700900471', 'Nexus');
     expect(await lines('sms')).toMatchObject([
-      { to: '+447700900471', body: 'Your code is 123456', senderId: 'Nexus' },
+      { to: '+447700900471', text: 'Your code is 123456', senderId: 'Nexus', reference: 'ref-s1' },
     ]);
-    await expect(sms.send('07700900471', 'x', 'Nexus')).rejects.toThrow();
-    await expect(sms.send('+447700900471', 'x', 'NexusExchange1')).rejects.toThrow();
-    await expect(sms.send('+447700900471', 'x', '12345')).rejects.toThrow();
+    await expect(text('07700900471', 'Nexus')).rejects.toThrow();
+    await expect(text('+447700900471', 'NexusExchange1')).rejects.toThrow();
+    await expect(text('+447700900471', '12345')).rejects.toThrow();
     // null: the adapter's numeric sender (OQ-24).
-    await expect(sms.send('+447700900471', 'x', null)).resolves.toBeTruthy();
+    await expect(text('+447700900471', null)).resolves.toBeTruthy();
+    // A resend (new reference) is a new message, as a real provider would say.
+    expect((await text('+447700900471', 'Nexus', 'ref-s2')).providerMessageId).not.toBe(
+      first.providerMessageId,
+    );
+  });
+
+  it('refuses email addresses and header text a provider would refuse', async () => {
+    const { email } = messagingPorts('mock', dir);
+    const base = {
+      to: 'tunde@mail.test',
+      fromName: 'Brand',
+      subject: 'Your code',
+      text: 'x',
+      tag: 'auth.recovery',
+      reference: 'r',
+    };
+    for (const to of ['@', 'tunde@', 'a b@mail.test', 'tunde@mail']) {
+      await expect(email.send({ ...base, to })).rejects.toThrow(/invalid recipient/);
+    }
+    await expect(email.send({ ...base, subject: 'a\nBcc: x@y.test' })).rejects.toThrow();
+  });
+
+  it('EC-ST-14: a production deployment never gets the mocks', () => {
+    expect(() => messagingPorts('mock', dir, 'production')).toThrow(MockInProductionError);
+    expect(() => messagingPorts('mock', dir, 'preview')).not.toThrow();
   });
 
   it('never falls back to the mocks unless CONNECTOR_MODE is mock', () => {
