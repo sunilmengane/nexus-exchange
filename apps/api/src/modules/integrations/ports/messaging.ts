@@ -22,10 +22,19 @@ export interface EmailPort {
   send(msg: EmailMessage): Promise<SentMessage>;
 }
 
-export interface SmsPort {
+export interface SmsMessage {
+  /** E.164. */
+  readonly to: string;
+  readonly text: string;
   /**
-   * `to` in E.164; `senderId` the tenant's alphanumeric sender (11 characters at most), or null for
-   * the adapter's numeric sender where alphanumeric is not allowed (14 §5, OQ-24).
+   * The tenant's alphanumeric sender (11 characters at most), or null for the adapter's numeric
+   * sender where alphanumeric is not allowed (14 §5, OQ-24).
    */
-  send(to: string, body: string, senderId: string | null): Promise<SentMessage>;
+  readonly senderId: string | null;
+  /** Deterministic reference (rule 5): the same message sent twice carries the same reference. */
+  readonly reference: string;
+}
+
+export interface SmsPort {
+  send(msg: SmsMessage): Promise<SentMessage>;
 }
