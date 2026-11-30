@@ -43,6 +43,8 @@ export interface JournalDraft {
   readonly valueDate?: string;
   /** The journal this one reverses (10 §1.2). */
   readonly reversalOf?: string;
+  /** P3-03: ACTIVE holds this journal captures (full capture; the database checks the amounts). */
+  readonly captureHoldIds?: readonly string[];
   readonly lines: readonly JournalLine[];
 }
 
@@ -74,6 +76,12 @@ export const LEDGER_PROBLEM_REASONS = [
   'BAD_PAYLOAD',
   'UNKNOWN_TEMPLATE',
   'BAD_DIMENSIONS',
+  // P3-03 holds.
+  'BAD_CAPTURE',
+  'HOLD_NOT_ALLOWED',
+  'UNKNOWN_HOLD',
+  'HOLD_NOT_ACTIVE',
+  'HOLD_CAPTURE_MISMATCH',
 ] as const;
 export type LedgerProblemReason = (typeof LEDGER_PROBLEM_REASONS)[number];
 
@@ -111,7 +119,7 @@ export interface ValidatedJournal extends JournalDraft {
 }
 
 /** Largest value of a Postgres bigint (entry.amount_minor, journal totals). */
-const MAX_MINOR = 2n ** 63n - 1n;
+export const MAX_MINOR = 2n ** 63n - 1n;
 const EVENT_TYPE = /^[A-Z][A-Z0-9_]{2,63}$/;
 const REFERENCE_TYPE = /^[a-z][a-z0-9_]{1,39}$/;
 /** No ':' so the idempotency key stays parseable. */
@@ -175,7 +183,10 @@ export function debitMinusCreditByAccount(lines: readonly JournalLine[]): Map<st
   return net;
 }
 
-function keyProblems(draft: JournalDraft): LedgerProblem[] {
+/** Event type, reference and idempotency key checks shared by journals and holds (10 §1.3). */
+export function keyProblems(
+  draft: Pick<JournalDraft, 'eventType' | 'reference' | 'idempotencyKey'>,
+): LedgerProblem[] {
   const out: LedgerProblem[] = [];
   const eventOk = EVENT_TYPE.test(draft.eventType);
   if (!eventOk) out.push({ reason: 'BAD_EVENT_TYPE' });
@@ -204,6 +215,13 @@ export function validateJournal(draft: JournalDraft): ValidatedJournal {
     problems.push({ reason: 'BAD_VALUE_DATE' });
   if (draft.reversalOf !== undefined && !UUID_PATTERN.test(draft.reversalOf))
     problems.push({ reason: 'BAD_REVERSAL_OF' });
+  if (
+    draft.captureHoldIds !== undefined &&
+    (draft.captureHoldIds.length === 0 ||
+      draft.captureHoldIds.some((id) => !UUID_PATTERN.test(id)) ||
+      new Set(draft.captureHoldIds).size !== draft.captureHoldIds.length)
+  )
+    problems.push({ reason: 'BAD_CAPTURE' });
   if (draft.lines.length < 2) problems.push({ reason: 'TOO_FEW_LINES' });
 
   draft.lines.forEach((line, i) => {

@@ -191,6 +191,9 @@ ledger.period(period pk, status ('OPEN','CLOSED'), closed_by, closed_at)
 -- As built in P3-02: ledger.balance also carries tenant_id, customer_id (RLS), normal_side and no_negative (copied);
 --   posted_minor is on the account's NORMAL side (credit-normal: credits - debits); check (not no_negative or posted - held >= 0)
 --   with no_negative from account_template (CUSTOMER_WALLET, PAYOUT_PREFUND, 10 §8.3); rows locked FOR UPDATE in account-id order.
+-- As built in P3-03: ledger.hold also has currency, account_scope, tenant_id (the tenant it is for), customer_id, idempotency_key +
+--   request_hash, event_type, captured_at, captured_by_journal_id, created_by; only CUSTOMER_WALLET / PAYOUT_PREFUND take holds;
+--   ACTIVE -> RELEASED | CAPTURED (final, guarded); capture is part of post_journal (captureHoldIds, full capture); no expiry (OQ-68).
 ```
 
 ## 11. compliance
