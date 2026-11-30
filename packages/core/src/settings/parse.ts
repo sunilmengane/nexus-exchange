@@ -20,7 +20,9 @@ function parseMoney(def: Extract<SettingDef, { type: 'money' }>, raw: unknown): 
   if (keys.length !== 2 || keys[0] !== 'amount' || keys[1] !== 'currency') return null;
   const { amount, currency } = raw as { amount: unknown; currency: unknown };
   if (typeof amount !== 'string' || !MINOR_UNITS.test(amount)) return null;
+  // A money setting keeps the currency it was defined in (also checked by the database).
   if (typeof currency !== 'string' || !isCurrencyCode(currency)) return null;
+  if (currency !== def.default.currency) return null;
   const minor = BigInt(amount);
   if (def.min !== undefined && minor < def.min) return null;
   if (def.max !== undefined && minor > def.max) return null;
@@ -32,9 +34,9 @@ function parseValue(def: SettingDef, raw: unknown): unknown {
     case 'bool':
       return typeof raw === 'boolean' ? raw : null;
     case 'text':
-      return typeof raw === 'string' && raw.length >= 1 && raw.length <= MAX_TEXT_LENGTH
-        ? raw
-        : null;
+      if (typeof raw !== 'string') return null;
+      // Characters as Postgres length() counts them (code points, not UTF-16 units).
+      return [...raw].length >= 1 && [...raw].length <= MAX_TEXT_LENGTH ? raw : null;
     case 'enum':
       return typeof raw === 'string' && def.options.includes(raw) ? raw : null;
     case 'money':

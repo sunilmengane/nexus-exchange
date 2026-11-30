@@ -20,8 +20,9 @@ describe('registry', () => {
     }
   });
 
-  it('BR-ST-08: the assistant is off by default (production value)', () => {
-    expect(settingDefault('modules.assistant')).toBe(false);
+  it('BR-ST-08: the "Default OFF in prod" switches are off by default', () => {
+    for (const key of ['modules.assistant', 'modules.req', 'payout.mwallet', 'integ.hooks'] as const)
+      expect(settingDefault(key), key).toBe(false);
   });
 
   it('recognises known keys only', () => {
@@ -75,6 +76,9 @@ describe('parseSetting', () => {
     expect(parseSetting('platform.maintmsg', '').issue).toBe('invalid');
     expect(parseSetting('platform.maintmsg', 'x'.repeat(501)).issue).toBe('invalid');
     expect(parseSetting('platform.maintmsg', 'x'.repeat(500)).issue).toBeUndefined();
+    // Counted like Postgres length(): 500 emoji are 500 characters (1,000 UTF-16 units).
+    expect(parseSetting('platform.maintmsg', '🛠'.repeat(500)).issue).toBeUndefined();
+    expect(parseSetting('platform.maintmsg', '🛠'.repeat(501)).issue).toBe('invalid');
   });
 
   it('money must be {amount: minor-units string, currency: known code} and nothing else', () => {
@@ -95,9 +99,16 @@ describe('parseSetting', () => {
         issue: 'invalid',
       });
     }
-    expect(parseSetting('kyc.tier1', { amount: '0', currency: 'EUR' }).value).toEqual({
+    expect(parseSetting('kyc.tier1', { amount: '0', currency: 'GBP' }).value).toEqual({
       minor: 0n,
-      currency: 'EUR',
+      currency: 'GBP',
+    });
+  });
+
+  it('money keeps the currency it was defined in (a GBP limit never becomes EUR)', () => {
+    expect(parseSetting('limits.max', { amount: '2500000', currency: 'EUR' })).toEqual({
+      value: { minor: 2_500_000n, currency: 'GBP' },
+      issue: 'invalid',
     });
   });
 });

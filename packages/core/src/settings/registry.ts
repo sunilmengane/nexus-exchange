@@ -71,7 +71,7 @@ const whole = (
   rails: Pick<WholeNumberSettingDef, 'min' | 'max' | 'options'> = {},
 ): WholeNumberSettingDef => ({ type, default: value, ...rails });
 
-/** 25 §2, in catalogue order. BR-ST-08: modules.assistant carries the production default (Off). */
+/** 25 §2, in catalogue order. BR-ST-08: the four "Default OFF in prod" switches carry Off. */
 export const SETTINGS = {
   // 2.1 Platform and maintenance
   'platform.maint': bool(false),
@@ -83,7 +83,7 @@ export const SETTINGS = {
   // 2.2 Customer app modules
   'modules.send': bool(true),
   'modules.wallet': bool(true),
-  'modules.req': bool(true),
+  'modules.req': bool(false), // BR-ST-08: Off in prod until OQ-37
   'modules.biz': bool(true),
   'modules.alerts': bool(true),
   'modules.refer': bool(false),
@@ -97,7 +97,7 @@ export const SETTINGS = {
   'payin.credit': bool(false),
   // 2.4 Payout methods
   'payout.bank': bool(true),
-  'payout.mwallet': bool(true),
+  'payout.mwallet': bool(false), // BR-ST-08: Off in prod until OQ-40 (CF-22)
   'payout.cash': bool(false),
   // 2.5 Identity checks
   'kyc.idfirst': bool(true),
@@ -143,7 +143,7 @@ export const SETTINGS = {
   'comp.cookie': bool(true),
   // 2.10 Integrations
   'integ.api': bool(false),
-  'integ.hooks': bool(true),
+  'integ.hooks': bool(false), // BR-ST-08: Off in prod until built
   'integ.sandbox': bool(true),
   'integ.oncall_alerts': bool(true),
 } as const satisfies Record<string, SettingDef>;

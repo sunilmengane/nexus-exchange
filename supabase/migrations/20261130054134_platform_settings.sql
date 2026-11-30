@@ -14,35 +14,37 @@ create function platform.setting_value_ok(
 language sql immutable
 set search_path = ''
 as $$
+  -- Each branch checks the JSON type before it casts, so a wrong type is a check failure (23514),
+  -- never a cast error. Whole numbers stay within JS safe integers (the API reads them as numbers).
   select coalesce(
-    case p_type
-      when 'bool' then jsonb_typeof(p_value) = 'boolean'
-      when 'text' then jsonb_typeof(p_value) = 'string'
-                       and length(p_value #>> '{}') between 1 and 500
-      when 'enum' then jsonb_typeof(p_value) = 'string'
-                       and p_options is not null and p_options @> jsonb_build_array(p_value)
-      when 'money' then jsonb_typeof(p_value) = 'object'
-                        and (select array_agg(k order by k) from jsonb_object_keys(p_value) k)
-                            = array['amount', 'currency']
-                        and (p_value ->> 'amount') ~ '^(0|[1-9][0-9]{0,17})$'
-                        and (p_value ->> 'currency') ~ '^[A-Z]{3}$'
-                        and (p_min is null or (p_value ->> 'amount')::numeric >= p_min)
-                        and (p_max is null or (p_value ->> 'amount')::numeric <= p_max)
-      when 'int' then jsonb_typeof(p_value) = 'number'
-      when 'minutes' then jsonb_typeof(p_value) = 'number'
-      when 'bps' then jsonb_typeof(p_value) = 'number'
-      when 'percent' then jsonb_typeof(p_value) = 'number'
-      when 'years' then jsonb_typeof(p_value) = 'number'
+    case
+      when p_type = 'bool' then jsonb_typeof(p_value) = 'boolean'
+      when p_type = 'text' then jsonb_typeof(p_value) = 'string'
+                                and length(p_value #>> '{}') between 1 and 500
+      when p_type = 'enum' then jsonb_typeof(p_value) = 'string'
+                                and p_options is not null and p_options @> jsonb_build_array(p_value)
+      when p_type = 'money' then
+        case when jsonb_typeof(p_value) = 'object'
+                  and (select array_agg(k order by k) from jsonb_object_keys(p_value) k)
+                      = array['amount', 'currency']
+                  and jsonb_typeof(p_value -> 'amount') = 'string'
+                  and (p_value ->> 'amount') ~ '^(0|[1-9][0-9]{0,17})$'
+                  and (p_value ->> 'currency') ~ '^[A-Z]{3}$'
+             then (p_min is null or (p_value ->> 'amount')::numeric >= p_min)
+                  and (p_max is null or (p_value ->> 'amount')::numeric <= p_max)
+             else false
+        end
+      when p_type in ('int', 'minutes', 'bps', 'percent', 'years') then
+        case when jsonb_typeof(p_value) = 'number'
+             then (p_value #>> '{}')::numeric = trunc((p_value #>> '{}')::numeric)
+                  and (p_value #>> '{}')::numeric between -9007199254740991 and 9007199254740991
+                  and (p_min is null or (p_value #>> '{}')::numeric >= p_min)
+                  and (p_max is null or (p_value #>> '{}')::numeric <= p_max)
+                  and (p_options is null or p_options @> jsonb_build_array(p_value))
+             else false
+        end
       else false
-    end
-    and (
-      p_type not in ('int', 'minutes', 'bps', 'percent', 'years') or (
-        (p_value #>> '{}')::numeric = trunc((p_value #>> '{}')::numeric)
-        and (p_min is null or (p_value #>> '{}')::numeric >= p_min)
-        and (p_max is null or (p_value #>> '{}')::numeric <= p_max)
-        and (p_options is null or p_options @> jsonb_build_array(p_value))
-      )
-    ),
+    end,
     false);
 $$;
 
@@ -73,7 +75,9 @@ create table platform.setting (
   updated_by uuid,
   check (category = split_part(key, '.', 1)),
   check (platform.setting_value_ok(type, value, min_value, max_value, options)),
-  check (platform.setting_value_ok(type, default_value, min_value, max_value, options))
+  check (platform.setting_value_ok(type, default_value, min_value, max_value, options)),
+  -- A money setting keeps the currency it was defined in (a GBP limit never becomes NGN).
+  check (type <> 'money' or value ->> 'currency' = default_value ->> 'currency')
 );
 
 comment on table platform.setting is
@@ -88,6 +92,10 @@ as $$
 begin
   if old.risk = 'LOCKED' and current_user <> 'postgres' then
     raise exception 'setting % is locked: %', old.key, old.locked_reason using errcode = '42501';
+  end if;
+  -- BR-ST-02: a PLANNED setting is shown but disabled until the feature is built (a migration).
+  if old.risk = 'PLANNED' and current_user <> 'postgres' then
+    raise exception 'setting % is planned and cannot change yet', old.key using errcode = '42501';
   end if;
   if new.key <> old.key or new.type <> old.type then
     raise exception 'a setting key or type cannot change' using errcode = '42501';
@@ -114,7 +122,9 @@ create table platform.setting_change (
   approved_by uuid,
   approved_at timestamptz,
   -- Self-approval is impossible (CLAUDE.md rule 10).
-  check (approved_by is null or approved_by <> proposed_by)
+  check (approved_by is null or approved_by <> proposed_by),
+  -- An approved or applied change always names its approver and when they approved it.
+  check (status not in ('APPROVED', 'APPLIED') or (approved_by is not null and approved_at is not null))
 );
 create index setting_change_key_idx on platform.setting_change (key, proposed_at desc);
 
@@ -134,7 +144,9 @@ grant execute on function platform.setting_value_ok(text, jsonb, numeric, numeri
   to app_platform;
 revoke all on function platform.setting_guard() from public;
 
--- 25 §2. BR-ST-08: modules.assistant carries the production value (Off); staging turns it on.
+-- 25 §2. BR-ST-08: where 25 says "Default OFF in prod" (modules.req, payout.mwallet, integ.hooks,
+-- modules.assistant) the seed carries the production value, Off; staging turns them on as a
+-- setting change until the linked OQ (37, 40) is answered.
 insert into platform.setting
   (key, category, label, description, type, value, risk, scope_text, min_value, max_value, options,
    locked_reason, overrides_tenant, placeholder, default_value)
@@ -149,7 +161,7 @@ from (values
   ('platform.status', 'platform', 'Public status page', 'Hosted status page per platform domain', 'bool', 'true'::jsonb, 'INSTANT', 'All tenants', null, null, null, null, false, false),
   ('modules.send', 'modules', 'Sending money', 'Kill switch: blocks POST /quotes and /transfers on every tenant (G-OPS-08)', 'bool', 'true'::jsonb, 'TWO_PERSON', 'Overrides tenant switches', null, null, null, null, true, false),
   ('modules.wallet', 'modules', 'Multi-currency wallets', 'Also gated by OQ-03 (principal must allow e-money). Currencies GBP, EUR (OQ-49)', 'bool', 'true'::jsonb, 'CONFIRM', 'Overrides tenant switches', null, null, null, null, true, false),
-  ('modules.req', 'modules', 'Money requests', '**New scope**: money requests were `Post` (C10-02); mockup shows ON. Default OFF in prod until OQ-37 answered', 'bool', 'true'::jsonb, 'CONFIRM', 'Overrides tenant switches', null, null, null, null, true, false),
+  ('modules.req', 'modules', 'Money requests', '**New scope**: money requests were `Post` (C10-02); mockup shows ON. Default OFF in prod until OQ-37 answered', 'bool', 'false'::jsonb, 'CONFIRM', 'Overrides tenant switches', null, null, null, null, true, false),
   ('modules.biz', 'modules', 'Business accounts', 'Ltd + LLP at launch, sole traders later (BR-KYB-06)', 'bool', 'true'::jsonb, 'CONFIRM', 'Overrides tenant switches', null, null, null, null, true, false),
   ('modules.alerts', 'modules', 'Rate alerts', '**New scope** C14-05 rate alerts', 'bool', 'true'::jsonb, 'INSTANT', 'Overrides tenant switches', null, null, null, null, true, false),
   ('modules.refer', 'modules', 'Refer a friend', 'Not in scope; setting kept, feature `Post`', 'bool', 'false'::jsonb, 'INSTANT', 'Overrides tenant switches', null, null, null, null, true, false),
@@ -161,14 +173,14 @@ from (values
   ('payin.apple', 'payin', 'Apple Pay and Google Pay', 'Planned', 'bool', 'false'::jsonb, 'PLANNED', 'All tenants', null, null, null, null, false, false),
   ('payin.credit', 'payin', 'Credit cards', 'Hard rule BR-PI-03', 'bool', 'false'::jsonb, 'LOCKED', 'All tenants', null, null, null, 'Policy: not allowed', false, false),
   ('payout.bank', 'payout', 'Bank account payouts', 'Bank payouts via Paystack (1) / Flutterwave (2)', 'bool', 'true'::jsonb, 'TWO_PERSON', 'All corridors', null, null, null, null, false, false),
-  ('payout.mwallet', 'payout', 'Mobile wallet payouts', '**Conflict CF-22**: launch rule is bank-only and CBN requires bank account above $200. Default **OFF** in prod until Client/principal confirm (OQ-40)', 'bool', 'true'::jsonb, 'CONFIRM', 'GBP to NGN', null, null, null, null, false, false),
+  ('payout.mwallet', 'payout', 'Mobile wallet payouts', '**Conflict CF-22**: launch rule is bank-only and CBN requires bank account above $200. Default **OFF** in prod until Client/principal confirm (OQ-40)', 'bool', 'false'::jsonb, 'CONFIRM', 'GBP to NGN', null, null, null, null, false, false),
   ('payout.cash', 'payout', 'Cash pickup', 'Planned', 'bool', 'false'::jsonb, 'PLANNED', 'All corridors', null, null, null, null, false, false),
   ('kyc.idfirst', 'kyc', 'ID check before the first transfer', 'BR-KYC-01', 'bool', 'true'::jsonb, 'LOCKED', 'All customers', null, null, null, 'Required by the Money Laundering Regulations', false, false),
   ('kyc.live', 'kyc', 'Liveness (selfie video) check', 'BR-KYC-03', 'bool', 'true'::jsonb, 'TWO_PERSON', 'All customers', null, null, null, null, false, false),
   ('kyc.poa', 'kyc', 'Proof of address from tier 2', 'BR-KYC tier 2', 'bool', 'true'::jsonb, 'CONFIRM', 'All customers', null, null, null, null, false, false),
   ('kyc.auto', 'kyc', 'Auto-approve low-risk ID checks', 'Auto-approve when every automatic check is green and risk = LOW', 'bool', 'true'::jsonb, 'TWO_PERSON', 'All tenants', null, null, null, null, false, false),
-  ('kyc.tier1', 'kyc', 'Tier 1 monthly limit', '**Placeholder** for MLRO (OQ-27). Replaces 06 §6.1 Tier 1 value', 'money', '{"amount":"100000","currency":"GBP"}'::jsonb, 'TWO_PERSON', 'All customers', null, null, null, null, false, false),
-  ('kyc.tier2', 'kyc', 'Tier 2 monthly limit', '**Placeholder** for MLRO (OQ-27)', 'money', '{"amount":"1500000","currency":"GBP"}'::jsonb, 'TWO_PERSON', 'All customers', null, null, null, null, false, false),
+  ('kyc.tier1', 'kyc', 'Tier 1 monthly limit', '**Placeholder** for MLRO (OQ-27). Replaces 06 §6.1 Tier 1 value', 'money', '{"amount":"100000","currency":"GBP"}'::jsonb, 'TWO_PERSON', 'All customers', null, null, null, null, false, true),
+  ('kyc.tier2', 'kyc', 'Tier 2 monthly limit', '**Placeholder** for MLRO (OQ-27)', 'money', '{"amount":"1500000","currency":"GBP"}'::jsonb, 'TWO_PERSON', 'All customers', null, null, null, null, false, true),
   ('limits.min', 'limits', 'Smallest transfer', '**Conflict CF-23**: M11 copy says £10; spec default now £2 from S14', 'money', '{"amount":"200","currency":"GBP"}'::jsonb, 'CONFIRM', 'All tenants', null, null, null, null, false, false),
   ('limits.max', 'limits', 'Largest transfer', '**Conflict CF-23**: v1 spec said £50,000; now £25,000 "before extra checks" (EDD above)', 'money', '{"amount":"2500000","currency":"GBP"}'::jsonb, 'TWO_PERSON', 'All tenants', null, null, null, null, false, false),
   ('limits.lock', 'limits', 'Quote lock', 'D-09; per-corridor override allowed, max 30', 'minutes', '15'::jsonb, 'CONFIRM', 'All tenants', null, null, '[10,15,30]'::jsonb, null, false, false),
@@ -201,7 +213,7 @@ from (values
   ('comp.export', 'comp', 'Customers can download their data', 'DSAR self-serve (C13-08)', 'bool', 'true'::jsonb, 'INSTANT', 'All customers', null, null, null, null, false, false),
   ('comp.cookie', 'comp', 'Cookie consent banner', 'PECR', 'bool', 'true'::jsonb, 'LOCKED', 'All tenants', null, null, null, 'Required by PECR', false, false),
   ('integ.api', 'integ', 'Public API for tenants', 'P20 public API remains `Post`', 'bool', 'false'::jsonb, 'CONFIRM', 'All tenants', null, null, null, null, false, false),
-  ('integ.hooks', 'integ', 'Webhooks to tenants', '**New scope** (P20 webhooks moved to M3). Default OFF in prod until built', 'bool', 'true'::jsonb, 'CONFIRM', 'All tenants', null, null, null, null, false, false),
+  ('integ.hooks', 'integ', 'Webhooks to tenants', '**New scope** (P20 webhooks moved to M3). Default OFF in prod until built', 'bool', 'false'::jsonb, 'CONFIRM', 'All tenants', null, null, null, null, false, false),
   ('integ.sandbox', 'integ', 'Sandbox environment', '**New scope**: tenant sandbox = staging tenant with mock providers (OQ-37)', 'bool', 'true'::jsonb, 'INSTANT', 'All tenants', null, null, null, null, false, false),
   ('integ.oncall_alerts', 'integ', 'Send alerts to on-call', 'Key renamed `integ.oncall_alerts` (no Grafana in v2 stack)', 'bool', 'true'::jsonb, 'CONFIRM', 'Platform', null, null, null, null, false, false)
 ) as s (key, category, label, description, type, value, risk, scope_text, min_value, max_value,

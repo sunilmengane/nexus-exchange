@@ -1,11 +1,11 @@
 -- P21-01 · 25 (BR-ST-02/04/07) · rules 4, 10: the settings registry is seeded from 25, values always
--- match their type and guard rails, LOCKED settings never change, only platform code reads or changes
+-- match their type and guard rails, LOCKED and PLANNED settings never change, only platform code reads or changes
 -- settings, settings are never added or removed at run time, and nobody approves their own change.
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(16);
+select plan(23);
 
 select is((select count(*)::int from platform.setting), 63, 'all 63 settings of 25 §2 are seeded');
 select is(
@@ -19,8 +19,15 @@ select is(
 );
 select is(
   (select array_agg(key order by key) from platform.setting where placeholder),
-  array['limits.biz_monthly', 'limits.wallet_max_t1', 'notify.chat_hours'],
+  array['kyc.tier1', 'kyc.tier2', 'limits.biz_monthly', 'limits.wallet_max_t1', 'notify.chat_hours'],
   'the values marked Placeholder in 25 are flagged (BR-ST-07)'
+);
+select is(
+  (select array_agg(key order by key) from platform.setting
+   where key in ('integ.hooks', 'modules.assistant', 'modules.req', 'payout.mwallet')
+     and value = 'false'::jsonb),
+  array['integ.hooks', 'modules.assistant', 'modules.req', 'payout.mwallet'],
+  'BR-ST-08: the "Default OFF in prod" switches are seeded Off'
 );
 select ok(
   (select bool_and(value = default_value) from platform.setting),
@@ -55,6 +62,31 @@ select throws_ok(
 select throws_ok(
   $$ update platform.setting set value = 'false' where key = 'comp.screen' $$,
   '42501', null, 'a LOCKED setting cannot change (BR-ST-02)'
+);
+select throws_ok(
+  $$ update platform.setting set value = 'true' where key = 'payout.cash' $$,
+  '42501', null, 'a PLANNED setting cannot be switched on (BR-ST-02)'
+);
+select throws_ok(
+  $$ update platform.setting set value = '{"amount":"2500000","currency":"NGN"}' where key = 'limits.max' $$,
+  '23514', null, 'a money setting keeps its currency'
+);
+select throws_ok(
+  $$ update platform.setting set value = '{"amount":2500000,"currency":"GBP"}' where key = 'limits.max' $$,
+  '23514', null, 'a money amount must be a string of minor units, not a JSON number'
+);
+select throws_ok(
+  $$ update platform.setting set value = '"abc"' where key = 'security.pwd' $$,
+  '23514', null, 'a string for a whole-number setting is a check failure, not a cast error'
+);
+select throws_ok(
+  $$ update platform.setting set value = '1e20' where key = 'notify.inbox_retention_months' $$,
+  '23514', null, 'whole numbers stay within JS safe integers'
+);
+select throws_ok(
+  $$ insert into platform.setting_change (key, from_value, to_value, reason, proposed_by, status)
+     values ('limits.max', '1', '2', 'test', 'c0000000-0000-4000-8000-00000000000c', 'APPROVED') $$,
+  '23514', null, 'an approved change always names its approver'
 );
 select throws_ok(
   $$ update platform.setting set risk = 'INSTANT' where key = 'platform.maint' $$,
