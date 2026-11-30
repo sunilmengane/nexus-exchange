@@ -7,7 +7,7 @@ import {
   ENTRY_SIDES,
   UUID_PATTERN,
   type AccountScope,
-  type AccountStatus,
+  type LedgerAccountStatus,
   type EntrySide,
 } from './chart';
 
@@ -19,7 +19,7 @@ export interface LedgerAccountRef {
   readonly scope: AccountScope;
   /** NULL for platform accounts. */
   readonly tenantId: string | null;
-  readonly status: AccountStatus;
+  readonly status: LedgerAccountStatus;
 }
 
 export interface JournalLine {

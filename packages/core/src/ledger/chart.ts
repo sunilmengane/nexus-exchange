@@ -18,8 +18,8 @@ export const ACCOUNT_SCOPES = ['PLATFORM', 'TENANT', 'CUSTOMER'] as const;
 export type AccountScope = (typeof ACCOUNT_SCOPES)[number];
 
 /** Account status (P3-01 plan, decision 3): only ACTIVE accounts take postings. */
-export const ACCOUNT_STATUSES = ['ACTIVE', 'FROZEN', 'CLOSED'] as const;
-export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
+export const LEDGER_ACCOUNT_STATUSES = ['ACTIVE', 'FROZEN', 'CLOSED'] as const;
+export type LedgerAccountStatus = (typeof LEDGER_ACCOUNT_STATUSES)[number];
 
 /** The extra dimension a platform template is keyed by, besides currency. */
 type Keyed = 'provider' | 'partner';
