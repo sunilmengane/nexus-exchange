@@ -1,4 +1,4 @@
-// story: P1-02, P1-05, P22-04 · 11 §2 (auth) · 09 §0.4 · CLAUDE.md rules 4, 11
+// story: P1-01, P1-02, P1-05, P22-04 · 11 §2 (auth) · 09 §0.4 · CLAUDE.md rules 4, 11
 // Who is calling. A route group mounts authenticate(): the Supabase access token is verified
 // (signature against Supabase's published keys, issuer, audience, expiry), then the caller's
 // account, status and permissions are read fresh from the database (token claims are only hints,
@@ -25,6 +25,8 @@ export interface ResolvedAccount {
   readonly tenantId: string | null;
   readonly status: 'INVITED' | 'ACTIVE' | 'DISABLED';
   readonly permissions: readonly string[];
+  /** The customer a CUSTOMER account acts for (its ACTIVE customer link); null otherwise. */
+  readonly customerId: string | null;
 }
 
 export type ActorResolver = (authUserId: string) => Promise<ResolvedAccount | null>;
@@ -62,13 +64,14 @@ interface ResolveRow {
   tenant_id: string | null;
   status: ResolvedAccount['status'];
   permissions: string[];
+  customer_id: string | null;
 }
 
 /** Reads the account through identity.resolve_actor() on the app_user pool (no tenant needed). */
 export function databaseActorResolver(db: Kysely<unknown>): ActorResolver {
   return async (authUserId) => {
     const { rows } = await sql<ResolveRow>`
-      select account_id, actor_type, tenant_id, status, permissions
+      select account_id, actor_type, tenant_id, status, permissions, customer_id
       from identity.resolve_actor(${authUserId}::uuid)`.execute(db);
     const row = rows[0];
     return row
@@ -78,6 +81,7 @@ export function databaseActorResolver(db: Kysely<unknown>): ActorResolver {
           tenantId: row.tenant_id,
           status: row.status,
           permissions: row.permissions,
+          customerId: row.customer_id,
         }
       : null;
   };
@@ -107,6 +111,11 @@ export function authenticate({ verifyToken, resolveActor }: AuthDeps): Middlewar
     }
     const account = await resolveActor(token.authUserId);
     if (!account || account.status !== 'ACTIVE') throw new AppError('UNAUTHENTICATED');
+    // A customer acts for a customer record (P1-01): without an active link (sign-up not finished,
+    // link removed) there is nothing they may do, and they get the same 401.
+    if (account.actorType === 'CUSTOMER' && !account.customerId) {
+      throw new AppError('UNAUTHENTICATED');
+    }
     const staff = account.actorType !== 'CUSTOMER';
     if (staff && token.aal !== 'aal2') throw new AppError('MFA_REQUIRED');
     c.set('actor', {
@@ -116,6 +125,7 @@ export function authenticate({ verifyToken, resolveActor }: AuthDeps): Middlewar
       tenantId: account.tenantId,
       permissions: new Set(account.permissions),
       aal: token.aal,
+      customerId: account.actorType === 'CUSTOMER' ? account.customerId : null,
     });
     await next();
   };
@@ -137,6 +147,16 @@ export function requirePermission(permission: string): MiddlewareHandler<AppEnv>
   };
 }
 
+/** 403 unless the verified caller is a customer (`/v1/me/*`, `/v1/customer/*`, 11 §1). */
+export function requireCustomer(): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const actor = c.get('actor');
+    if (!actor) throw new AppError('UNAUTHENTICATED');
+    if (actor.actorType !== 'CUSTOMER') throw new AppError('FORBIDDEN');
+    await next();
+  };
+}
+
 /** The withTenant() context for a tenant actor (rule 4: the tenant comes from the account). */
 export function tenantContextOf(actor: Actor): TenantContext {
   if (!actor.tenantId || actor.actorType === 'PLATFORM_STAFF') {
@@ -146,6 +166,7 @@ export function tenantContextOf(actor: Actor): TenantContext {
     tenantId: actor.tenantId,
     actorType: actor.actorType,
     actorId: actor.accountId,
-    // Customer actors get their customer id once customer.customer exists (P3).
+    // Customers see only their own customer's rows (restrictive policies, 09 §0.3).
+    ...(actor.actorType === 'CUSTOMER' ? { customerId: actor.customerId } : {}),
   };
 }
