@@ -11,7 +11,11 @@ import {
   type SettingsDb,
   type SwitchResolver,
 } from '../modules/platform-settings';
-import { createTenantFeatureReader, type TenantFeatureDb } from '../modules/tenancy';
+import {
+  TENANT_FEATURE_CACHE_TTL_MS,
+  createTenantFeatureReader,
+  type TenantFeatureDb,
+} from '../modules/tenancy';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -42,6 +46,11 @@ beforeAll(async () => {
   admin = createDatabase<unknown>({ connectionString: env('DATABASE_URL_DIRECT'), max: 1 });
   platform = createDatabase<SettingsDb>({ connectionString: env('DATABASE_URL_PLATFORM'), max: 2 });
   app = createDatabase<TenantFeatureDb>({ connectionString: env('DATABASE_URL'), max: 2 });
+});
+
+beforeEach(async () => {
+  await cleanUp();
+  // A fresh resolver per test: no platform or tenant values cached from an earlier test.
   const settings = createSettingsService({ load: createPlatformSettingsLoader(platform) });
   bust = () => settings.bust();
   resolver = createSwitchResolver({
@@ -49,11 +58,6 @@ beforeAll(async () => {
     entitlements: ALL_ENTITLED,
     tenantSwitches: createTenantFeatureReader(app),
   });
-});
-
-beforeEach(async () => {
-  await cleanUp();
-  bust();
   await sql`
     insert into tenancy.tenant (id, slug, legal_name, brand_name, country, status) values
       (${TENANT_A}, 'p21-02-a', 'P21 A Ltd', 'P21 A', 'GB', 'LIVE'),
@@ -81,14 +85,33 @@ describe('SwitchResolver on the local stack', () => {
   it('BR-ST-01: the platform kill switch beats a tenant On', async () => {
     await sql`insert into tenancy.tenant_feature (tenant_id, feature_key, enabled)
               values (${TENANT_A}, 'modules.send', true)`.execute(admin);
+    // Restored in finally (and in cleanUp), so an interrupted run never leaves sending switched off.
     await sql`update platform.setting set value = 'false' where key = 'modules.send'`.execute(
       admin,
     );
-    bust();
-    expect(await resolver.resolve('modules.send', TENANT_A)).toEqual({
-      enabled: false,
-      disabledBy: 'PLATFORM',
-    });
+    try {
+      bust();
+      expect(await resolver.resolve('modules.send', TENANT_A)).toEqual({
+        enabled: false,
+        disabledBy: 'PLATFORM',
+      });
+    } finally {
+      await sql`update platform.setting set value = 'true' where key = 'modules.send'`.execute(
+        admin,
+      );
+    }
+  });
+
+  it('tenant switches are cached for 30 s per instance (BR-ST-03)', async () => {
+    let clock = 0;
+    const read = createTenantFeatureReader(app, { now: () => clock });
+    expect((await read(TENANT_A)).get('modules.biz')).toBeUndefined();
+    await sql`insert into tenancy.tenant_feature (tenant_id, feature_key, enabled)
+              values (${TENANT_A}, 'modules.biz', false)`.execute(admin);
+    clock += TENANT_FEATURE_CACHE_TTL_MS - 1;
+    expect((await read(TENANT_A)).get('modules.biz')).toBeUndefined();
+    clock += 1;
+    expect((await read(TENANT_A)).get('modules.biz')).toBe(false);
   });
 
   it('BR-ST-08: a seeded Off module stays off even for a tenant that has it on', async () => {

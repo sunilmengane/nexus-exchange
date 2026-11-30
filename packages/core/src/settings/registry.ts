@@ -161,6 +161,11 @@ export type SettingValue<K extends SettingKey> = (typeof SETTINGS)[K] extends Bo
         ? string
         : number;
 
+/** Every on/off setting: what a route guard can check (BR-ST-05: modules, pay-in and payout methods). */
+export type SwitchKey = {
+  [K in SettingKey]: (typeof SETTINGS)[K] extends BoolSettingDef ? K : never;
+}[SettingKey];
+
 /** The settings a tenant and its plan can also switch off (25: overrides_tenant). */
 export type TenantSwitchKey = {
   [K in SettingKey]: (typeof SETTINGS)[K] extends TenantSwitchSettingDef ? K : never;

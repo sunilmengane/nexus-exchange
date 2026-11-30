@@ -29,6 +29,16 @@ function appWith(state: SwitchState, actor: Actor | null = CUSTOMER) {
     handler();
     return c.json({ ok: true }, 201);
   });
+  // A public tenant-host route: the tenant comes from the host, not a signed-in caller.
+  app.post(
+    '/test/public/quotes',
+    requireSwitch(resolver, 'modules.send', { tenantOf: () => TENANT }),
+    (c) => {
+      handler();
+      return c.json({ ok: true }, 200);
+    },
+  );
+  app.post('/test/card', requireSwitch(resolver, 'payin.card'), (c) => c.json({ ok: true }, 201));
   return { app, resolver, handler };
 }
 
@@ -58,6 +68,20 @@ describe('requireSwitch', () => {
       expect(await res.json()).toMatchObject({ code: 'FEATURE_NOT_ENABLED' });
       expect(handler).not.toHaveBeenCalled();
     }
+  });
+
+  it('guards public tenant-host routes with the tenant from `tenantOf`', async () => {
+    const { app, resolver } = appWith({ enabled: false, disabledBy: 'PLATFORM' }, null);
+    const res = await app.request('/test/public/quotes', { method: 'POST' });
+    expect(res.status).toBe(503);
+    expect(resolver.resolve).toHaveBeenCalledWith('modules.send', TENANT);
+  });
+
+  it('BR-ST-05: guards platform-only switches such as a pay-in method', async () => {
+    const { app, resolver } = appWith({ enabled: false, disabledBy: 'PLATFORM' });
+    const res = await app.request('/test/card', { method: 'POST' });
+    expect(res.status).toBe(503);
+    expect(resolver.resolve).toHaveBeenCalledWith('payin.card', TENANT);
   });
 
   it('refuses an unauthenticated request before resolving anything', async () => {
