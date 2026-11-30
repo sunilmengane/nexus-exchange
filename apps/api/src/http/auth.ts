@@ -111,8 +111,8 @@ export function authenticate({ verifyToken, resolveActor }: AuthDeps): Middlewar
     }
     const account = await resolveActor(token.authUserId);
     if (!account || account.status !== 'ACTIVE') throw new AppError('UNAUTHENTICATED');
-    // A customer acts for a customer record (P1-01): without an active link (sign-up not finished,
-    // link removed) there is nothing they may do, and they get the same 401.
+    // A customer acts for a customer record (P1-01; sign-up creates both together): without an
+    // active link (link removed) there is nothing they may do, and they get the same 401.
     if (account.actorType === 'CUSTOMER' && !account.customerId) {
       throw new AppError('UNAUTHENTICATED');
     }

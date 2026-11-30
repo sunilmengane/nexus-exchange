@@ -105,7 +105,7 @@ beforeAll(async () => {
       admin,
     );
   }
-  // P1-01: CUSTOMER acts for a customer record; UNLINKED (sign-up not finished) does not.
+  // P1-01: CUSTOMER acts for a customer record; UNLINKED (link removed or never made) does not.
   await sql`insert into customer.customer (id, tenant_id, type, status, customer_ref)
             values (${CUSTOMER_RECORD}, ${TENANT_A}, 'INDIVIDUAL', 'ACTIVE', 'CUS-98001')`.execute(
     admin,

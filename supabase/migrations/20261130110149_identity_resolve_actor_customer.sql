@@ -2,10 +2,12 @@
 -- The API maps a verified caller to its RequestContext from resolve_actor (token claims are only
 -- hints). Customers act for a customer record: resolve_actor now also returns it, so withTenant()
 -- can set app.customer_id and the restrictive customer policies show a customer only their own rows.
--- The customer is the account's ACTIVE customer.customer_user link, chosen exactly as the access
--- token hook chooses its customer_id claim (20261129144122); staff and accounts without an active
--- link get NULL (the API refuses a CUSTOMER without one). Choosing among several businesses comes
--- with the business stories.
+-- The customer is the account's ACTIVE customer.customer_user link in the account's own tenant,
+-- chosen as the access token hook chooses its customer_id claim (20261129144122); staff and accounts
+-- without an active link get NULL (the API refuses a CUSTOMER without one). Sign-up creates the
+-- account, customer and link together (11 §3.2), so a real customer always has one. The customer's
+-- own status (07 §5: FROZEN is read-only, RESTRICTED cannot send) is enforced per route; closing a
+-- customer disables the account. Choosing among several businesses comes with the business stories.
 --
 -- The return type gains a column, so the function is dropped and created again (a new column is
 -- backward compatible: the API selects its columns by name). Same security and grants as before.
@@ -33,7 +35,7 @@ create function identity.resolve_actor(auth_user uuid)
            '{}'::text[]),
          case when u.actor_type = 'CUSTOMER' then
            (select cu.customer_id from customer.customer_user cu
-            where cu.user_id = u.id and cu.status = 'ACTIVE'
+            where cu.user_id = u.id and cu.tenant_id = u.tenant_id and cu.status = 'ACTIVE'
             order by cu.customer_id limit 1)
          end
   from identity.user_account u
