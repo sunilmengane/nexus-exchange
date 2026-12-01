@@ -3,7 +3,7 @@
 // match (optimistic locking), the history is an audit event, an outbox event goes out, and every
 // Supabase session of the account ends (identity.end_sessions). All or nothing. The API refuses the
 // account's still-valid access token at once, because it reads the account status on every request.
-// Who may deactivate whom (tenant.staff.manage) is the T11 endpoint's check.
+// Who may deactivate whom (tenant.team.manage) is the T11 endpoint's check.
 import { AppError, accountTransition, type AccountStatus } from '@nexus/core';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import { recordAudit, type AuditDb, type AuditRequestMeta } from '../audit';
