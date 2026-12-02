@@ -362,6 +362,14 @@ describe('P3-01a journal validation (BR-LG-01)', () => {
     );
   });
 
+  it('P3-03 captureHoldIds: uuids, no duplicates, not empty', () => {
+    const h = 'e0000000-0000-4000-8000-00000000000e';
+    expect(reasons({ ...p01, captureHoldIds: [h] })).toEqual([]);
+    expect(reasons({ ...p01, captureHoldIds: [] })).toEqual(['BAD_CAPTURE']);
+    expect(reasons({ ...p01, captureHoldIds: [h, h] })).toEqual(['BAD_CAPTURE']);
+    expect(reasons({ ...p01, captureHoldIds: ['hold-1'] })).toEqual(['BAD_CAPTURE']);
+  });
+
   it('periodOf derives YYYY-MM from the value date', () => {
     expect(periodOf('2026-11-30')).toBe('2026-11');
     expect(periodOf('0050-01-01')).toBe('0050-01'); // review #75: years 0-99 are real years

@@ -16,7 +16,10 @@ import {
   LedgerRejection,
   accountSpec,
   isCurrencyCode,
+  validateHoldDraft,
   validateJournal,
+  type HoldDraft,
+  type LedgerHoldStatus,
   type AccountDims,
   type AccountScope,
   type LedgerAccountStatus,
@@ -125,6 +128,7 @@ function payload(draft: JournalDraft, withTenant: boolean): string {
     ...(draft.description !== undefined && { description: draft.description }),
     ...(draft.valueDate !== undefined && { valueDate: draft.valueDate }),
     ...(draft.reversalOf !== undefined && { reversalOf: draft.reversalOf }),
+    ...(draft.captureHoldIds !== undefined && { captureHoldIds: draft.captureHoldIds }),
     ...(withTenant && draft.tenantId !== null && { tenantId: draft.tenantId }),
     // Minor units as strings (rule 1): bigint never meets JSON numbers.
     lines: draft.lines.map((l) => ({
@@ -276,6 +280,92 @@ async function balance<DB>(trx: Transaction<DB>, accountId: string): Promise<Led
   };
 }
 
+function holdPayload(draft: HoldDraft, withTenant: boolean): string {
+  return JSON.stringify({
+    idempotencyKey: draft.idempotencyKey,
+    eventType: draft.eventType,
+    referenceType: draft.reference.type,
+    referenceId: draft.reference.id,
+    accountId: draft.account.id,
+    amountMinor: draft.amountMinor.toString(),
+    ...(withTenant && draft.tenantId !== null && { tenantId: draft.tenantId }),
+  });
+}
+
+/** Core checks for a hold; state-only problems go to the database so replays return the hold. */
+function validateHold(draft: HoldDraft): void {
+  try {
+    validateHoldDraft(draft);
+  } catch (error) {
+    if (
+      error instanceof LedgerRejection &&
+      error.problems.every((p) => STATE_REASONS.has(p.reason))
+    )
+      return;
+    throw error;
+  }
+}
+
+/** A placed hold. A replay returns the same hold with its CURRENT status: RELEASED or CAPTURED
+ *  means nothing is reserved any more (the caller decides; a new reservation needs a new key). */
+export interface PlacedHold {
+  readonly holdId: string;
+  readonly status: LedgerHoldStatus;
+}
+
+async function runPlace<DB>(
+  trx: Transaction<DB>,
+  query: RawBuilder<{ id: string; status: LedgerHoldStatus }>,
+): Promise<PlacedHold> {
+  return inSavepoint(trx, async () => {
+    const { rows } = await query.execute(trx);
+    const row = rows[0];
+    if (!row) throw new Error('ledger hold function returned no hold');
+    return { holdId: row.id, status: row.status };
+  });
+}
+
+/**
+ * P3-03: reserves part of a wallet of the current tenant (P-02, BR-WL-12). A hold beyond the
+ * available balance throws AppError INSUFFICIENT_FUNDS (422). Capture it with
+ * post({ ...draft, captureHoldIds: [holdId] }).
+ */
+async function placeHold<DB>(trx: Transaction<DB>, draft: HoldDraft): Promise<PlacedHold> {
+  if (draft.tenantId === null) throw new LedgerRejection([{ reason: 'BAD_TENANT_ID' }]);
+  validateHold(draft);
+  if ((await contextTenant(trx, 'placeHold')) !== draft.tenantId) {
+    throw new LedgerRejection([{ reason: 'BAD_TENANT_ID' }]);
+  }
+  return runPlace(
+    trx,
+    sql<{ id: string; status: LedgerHoldStatus }>`
+      select id, status from ledger.place_hold(${holdPayload(draft, false)}::jsonb)`,
+  );
+}
+
+/** Platform work only: reserves part of any wallet or prefund (P-05), for a tenant or none. */
+async function placePlatformHold<DB>(trx: Transaction<DB>, draft: HoldDraft): Promise<PlacedHold> {
+  validateHold(draft);
+  return runPlace(
+    trx,
+    sql<{ id: string; status: LedgerHoldStatus }>`
+      select id, status from ledger.place_platform_hold(${holdPayload(draft, true)}::jsonb)`,
+  );
+}
+
+/** P3-03: releases a hold of the current tenant (P-07, EC-CW-06); releasing twice is a no-op. */
+async function releaseHold<DB>(trx: Transaction<DB>, holdId: string): Promise<void> {
+  await contextTenant(trx, 'releaseHold');
+  await inSavepoint(trx, () => sql`select ledger.release_hold(${holdId}::uuid)`.execute(trx));
+}
+
+/** Platform work only: releases any hold (e.g. a prefund reservation after a failed payout). */
+async function releasePlatformHold<DB>(trx: Transaction<DB>, holdId: string): Promise<void> {
+  await inSavepoint(trx, () =>
+    sql`select ledger.release_platform_hold(${holdId}::uuid)`.execute(trx),
+  );
+}
+
 /** CLAUDE.md rule 2: post only through LedgerService.post() (and postPlatform for platform work). */
 export const LedgerService = {
   balance,
@@ -283,4 +373,8 @@ export const LedgerService = {
   postPlatform,
   resolveAccount,
   resolvePlatformAccount,
+  placeHold,
+  placePlatformHold,
+  releaseHold,
+  releasePlatformHold,
 } as const;
