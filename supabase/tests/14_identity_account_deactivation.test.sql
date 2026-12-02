@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(23);
+select plan(18);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a1400000-0000-4000-8000-00000000000a', 'es-brand-a', 'A', 'A', 'GB'),
@@ -101,54 +101,30 @@ select is(
 );
 reset role;
 
--- Status changes (rule 3): only along the state machine, version + 1, own tenant, staff only.
+-- Status changes (rule 3): tenant code has no raw UPDATE on accounts any more; status changes go
+-- through identity.change_staff_account_status (17_identity_account_status_guard).
 set local role app_user;
 select set_config('app.tenant_id', 'a1400000-0000-4000-8000-00000000000a', true);
 select set_config('app.actor_type', 'TENANT_STAFF', true);
-select lives_ok(
+select throws_ok(
   $$ update identity.user_account set status = 'DISABLED', version = version + 1
      where id = 'f1400000-0000-4000-8000-000000000002' $$,
-  'staff may deactivate an account of their own tenant (ACTIVE -> DISABLED, version + 1)'
-);
-select throws_ok(
-  $$ update identity.user_account set status = 'ACTIVE'
-     where id = 'f1400000-0000-4000-8000-000000000002' $$,
-  '23514', null, 'a status change without the version bump is refused'
-);
-select throws_ok(
-  $$ update identity.user_account set status = 'INVITED', version = version + 1
-     where id = 'f1400000-0000-4000-8000-000000000002' $$,
-  '23514', null, 'a transition outside the state machine is refused (DISABLED -> INVITED)'
-);
-select lives_ok(
-  $$ update identity.user_account set status = 'ACTIVE', version = version + 1
-     where id = 'f1400000-0000-4000-8000-000000000003' $$,
-  'updating another tenant''s account runs but matches nothing (checked below)'
-);
-select throws_ok(
-  $$ update identity.user_account set email_ci = 'x@a.test'
-     where id = 'f1400000-0000-4000-8000-000000000002' $$,
-  '42501', null, 'staff cannot change other account fields'
+  '42501', null, 'staff cannot change a status with a raw UPDATE'
 );
 select throws_ok(
   $$ update identity.user_account set version = 0
      where id = 'f1400000-0000-4000-8000-000000000002' $$,
-  '23514', null, 'the version can only go up by one (optimistic locking cannot be reset)'
+  '42501', null, 'nor the version'
 );
-select lives_ok(
-  $$ update identity.user_account set status = 'ACTIVE', version = version + 1
-     where id = 'f1400000-0000-4000-8000-000000000004' $$,
-  'a customer account is out of reach of the staff policy (checked below)'
+select throws_ok(
+  $$ update identity.user_account set email_ci = 'x@a.test'
+     where id = 'f1400000-0000-4000-8000-000000000002' $$,
+  '42501', null, 'nor any other account field'
 );
 select set_config('app.actor_type', 'CUSTOMER', true);
 select throws_ok(
   $$ select identity.end_sessions('f1400000-0000-4000-8000-000000000001') $$,
   '42501', null, 'a customer context cannot end anyone''s sessions'
-);
-select lives_ok(
-  $$ update identity.user_account set status = 'ACTIVE', version = version + 1
-     where id = 'f1400000-0000-4000-8000-000000000002' $$,
-  'a customer context runs the update but matches nothing (checked below)'
 );
 reset role;
 
@@ -157,10 +133,10 @@ select results_eq(
      where id in ('f1400000-0000-4000-8000-000000000002', 'f1400000-0000-4000-8000-000000000003',
                   'f1400000-0000-4000-8000-000000000004')
      order by id $$,
-  $$ values ('f1400000-0000-4000-8000-000000000002', 'DISABLED', 1),
+  $$ values ('f1400000-0000-4000-8000-000000000002', 'ACTIVE', 0),
             ('f1400000-0000-4000-8000-000000000003', 'DISABLED', 0),
             ('f1400000-0000-4000-8000-000000000004', 'DISABLED', 0) $$,
-  'only the own-tenant staff deactivation took effect (no cross-tenant or customer change)'
+  'no account changed'
 );
 
 select ok(
