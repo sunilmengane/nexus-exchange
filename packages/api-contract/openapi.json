@@ -525,6 +525,93 @@
           }
         ]
       },
+      "CustomerRecipient": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 2
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 3
+          },
+          "bankName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accountLast4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d{4}$",
+            "description": "The only part of the account number that leaves the API."
+          },
+          "relationship": {
+            "type": "string",
+            "enum": [
+              "FAMILY",
+              "FRIEND",
+              "BUSINESS",
+              "SELF",
+              "OTHER"
+            ]
+          },
+          "isFavourite": {
+            "type": "boolean"
+          },
+          "customerStatus": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "tone": {
+                "type": "string",
+                "enum": [
+                  "success",
+                  "info",
+                  "danger",
+                  "warning",
+                  "neutral"
+                ]
+              },
+              "canSend": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "label",
+              "tone",
+              "canSend"
+            ],
+            "description": "Customer view of the state (rule 12); raw states stay server-side."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "country",
+          "currency",
+          "bankName",
+          "accountLast4",
+          "relationship",
+          "isFavourite",
+          "customerStatus"
+        ]
+      },
       "CustomerSession": {
         "type": "object",
         "properties": {
@@ -1060,6 +1147,62 @@
           },
           "404": {
             "description": "Unknown customer, or another tenant’s (never 403: existence does not leak)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/recipients": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "The signed-in customer’s saved recipients (W03, M09)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Favourites first, then newest first; deleted recipients are left out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerRecipient"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
             "content": {
               "application/problem+json": {
                 "schema": {

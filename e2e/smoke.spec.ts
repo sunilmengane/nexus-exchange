@@ -44,6 +44,15 @@ test.describe('customer web (signed in)', () => {
     await expect(page.getByText(/fee £3\.00/)).toBeVisible();
   });
 
+  test('recipients are real data: the customer’s own, last four digits only', async ({ page }) => {
+    await page.goto(`${WEB}/recipients`);
+    const rows = page.getByRole('row');
+    await expect(rows.filter({ hasText: 'Mama Adebayo' })).toHaveCount(1);
+    await expect(rows.filter({ hasText: 'Ngozi Eze' })).toHaveCount(1);
+    await expect(page.getByText('6789')).toBeVisible();
+    await expect(page.getByText('0123456789')).toHaveCount(0);
+  });
+
   test('send money opens', async ({ page }) => {
     await page.goto(`${WEB}/send`);
     await expect(page.getByRole('heading', { name: 'Send money' })).toBeVisible();

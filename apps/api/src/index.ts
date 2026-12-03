@@ -36,6 +36,9 @@ const settings = platformDb
     })
   : undefined;
 
+// One keyring (and key cache) for every route that decrypts tenant data.
+const keyring = env.FIELD_ENC_KEY ? tenantKeyring(envKeyProvider(env.FIELD_ENC_KEY)) : null;
+
 const verifyToken = env.SUPABASE_URL
   ? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL })
   : null;
@@ -95,7 +98,7 @@ function quotesOrNothing(
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
   healthChecks: db ? [databaseHealthCheck(db)] : [],
-  ...(db && env.SUPABASE_URL && env.FIELD_ENC_KEY
+  ...(db && env.SUPABASE_URL && keyring
     ? {
         tenant: {
           db,
@@ -103,8 +106,17 @@ const app = createApp({
             verifyToken: verifyToken ?? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL }),
             resolveActor: databaseActorResolver(db),
           },
-          keyring: tenantKeyring(envKeyProvider(env.FIELD_ENC_KEY)),
+          keyring,
           ...(settings ? { settings } : {}),
+        },
+        // C6-01: the customer's own routes, same pool, verifier and keyring.
+        customer: {
+          db,
+          auth: {
+            verifyToken: verifyToken ?? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL }),
+            resolveActor: databaseActorResolver(db),
+          },
+          keyring,
         },
       }
     : {}),
