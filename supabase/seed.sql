@@ -50,3 +50,26 @@ on conflict do nothing;
 insert into identity.staff_role_assignment (user_id, role_id)
 select '21000000-0000-4000-8000-000000000001', id from identity.role where code = 'TENANT_ADMIN' and tenant_id is null
 on conflict do nothing;
+
+-- C6-02 · recipient.bank_directory for local development: Nigerian banks and their CBN codes (public
+-- reference data). Staging and production fill this from the payout provider's bank list (P11).
+insert into recipient.bank_directory (country, bank_code, name, aliases) values
+  ('NG', '044', 'Access Bank', '{Access}'),
+  ('NG', '023', 'Citibank Nigeria', '{Citibank}'),
+  ('NG', '050', 'Ecobank Nigeria', '{Ecobank}'),
+  ('NG', '070', 'Fidelity Bank', '{Fidelity}'),
+  ('NG', '011', 'First Bank of Nigeria', '{"First Bank",FBN}'),
+  ('NG', '214', 'First City Monument Bank', '{FCMB}'),
+  ('NG', '058', 'GTBank', '{"Guaranty Trust Bank",GTCO}'),
+  ('NG', '030', 'Heritage Bank', '{Heritage}'),
+  ('NG', '082', 'Keystone Bank', '{Keystone}'),
+  ('NG', '076', 'Polaris Bank', '{Polaris}'),
+  ('NG', '221', 'Stanbic IBTC Bank', '{Stanbic}'),
+  ('NG', '068', 'Standard Chartered Bank', '{"Standard Chartered"}'),
+  ('NG', '232', 'Sterling Bank', '{Sterling}'),
+  ('NG', '032', 'Union Bank of Nigeria', '{"Union Bank"}'),
+  ('NG', '033', 'United Bank for Africa', '{UBA}'),
+  ('NG', '215', 'Unity Bank', '{Unity}'),
+  ('NG', '035', 'Wema Bank', '{Wema,ALAT}'),
+  ('NG', '057', 'Zenith Bank', '{Zenith}')
+on conflict (country, bank_code) do nothing;

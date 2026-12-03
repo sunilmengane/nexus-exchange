@@ -41,8 +41,23 @@ test.describe('customer web (signed in)', () => {
     const rows = page.getByRole('row');
     await expect(rows.filter({ hasText: 'Mama Adebayo' })).toHaveCount(1);
     await expect(rows.filter({ hasText: 'Ngozi Eze' })).toHaveCount(1);
-    await expect(page.getByText('6789')).toBeVisible();
-    await expect(page.getByText('0123456789')).toHaveCount(0);
+    await expect(page.getByText('6785')).toBeVisible();
+    await expect(page.getByText('0123456785')).toHaveCount(0);
+  });
+
+  test('C6-02: adding a recipient checks the account name, then lists them', async ({ page }) => {
+    await page.goto(`${WEB}/recipients`);
+    await page.getByRole('link', { name: 'Add recipient' }).click();
+    await page.getByLabel('Their full name, as on their bank account').fill('Chinedu Nwankwo');
+    await page
+      .getByLabel('Bank', { exact: true })
+      .selectOption({ label: 'United Bank for Africa' });
+    // A valid NUBAN; the mock name check says CHINEDU NWANKWO holds it (FAKE).
+    await page.getByLabel('Account number').fill('3000000018');
+    await expect(page.getByText('says this account belongs to CHINEDU NWANKWO')).toBeVisible();
+    await page.getByRole('button', { name: 'Save and continue' }).click();
+    await expect(page).toHaveURL(/\/recipients$/);
+    await expect(page.getByRole('row').filter({ hasText: 'Chinedu Nwankwo' })).toHaveCount(1);
   });
 
   test('send money opens', async ({ page }) => {

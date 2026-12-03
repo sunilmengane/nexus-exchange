@@ -12,6 +12,15 @@ import {
 import { sql, type Transaction } from '@nexus/db';
 import { decryptField, type TenantKeys } from '../../security';
 
+/** Field names for encryption and search hashes (the AAD of each value, ADR-016). */
+export const RECIPIENT_FIELD = {
+  firstName: 'recipient_first_name',
+  lastName: 'recipient_last_name',
+  businessName: 'recipient_business_name',
+  accountNumber: 'recipient_account_number',
+  enquiryName: 'recipient_enquiry_name',
+} as const;
+
 export const RELATIONSHIPS = ['FAMILY', 'FRIEND', 'BUSINESS', 'SELF', 'OTHER'] as const;
 export type Relationship = (typeof RELATIONSHIPS)[number];
 
@@ -44,11 +53,11 @@ interface Row {
 
 function nameOf(keys: TenantKeys, r: Row): string {
   if (r.recipient_type === 'BUSINESS' && r.business_name) {
-    return decryptField(keys, 'recipient_business_name', r.business_name);
+    return decryptField(keys, RECIPIENT_FIELD.businessName, r.business_name);
   }
   return [
-    r.first_name ? decryptField(keys, 'recipient_first_name', r.first_name) : '',
-    r.last_name ? decryptField(keys, 'recipient_last_name', r.last_name) : '',
+    r.first_name ? decryptField(keys, RECIPIENT_FIELD.firstName, r.first_name) : '',
+    r.last_name ? decryptField(keys, RECIPIENT_FIELD.lastName, r.last_name) : '',
   ]
     .join(' ')
     .trim();
