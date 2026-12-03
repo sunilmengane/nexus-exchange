@@ -88,3 +88,64 @@ export async function listRecipients(
     customerStatus: customerRecipientView(r.status),
   }));
 }
+
+/** A recipient as a transfer pins it (BR-RC-05): the current version, and whether it can be paid. */
+export interface RecipientForTransfer extends CustomerRecipient {
+  readonly versionId: string;
+}
+
+/** C7-07: one of the customer's own recipients (RLS), or null; deleted ones are left out. */
+export async function recipientForTransfer(
+  trx: Transaction<unknown>,
+  keys: TenantKeys,
+  id: string,
+): Promise<RecipientForTransfer | null> {
+  const { rows } = await sql<Row & { version_id: string }>`
+    select r.id, r.status, r.relationship, r.is_favourite, v.id as version_id,
+           v.recipient_type, v.first_name, v.last_name, v.business_name, v.country, v.currency,
+           v.bank_name, v.account_last4
+    from recipient.recipient r
+    join recipient.recipient_version v on v.recipient_id = r.id and v.version = r.current_version
+    where r.id = ${id}::uuid and r.status <> 'DELETED'`.execute(trx);
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    id: r.id,
+    versionId: r.version_id,
+    name: nameOf(keys, r),
+    country: r.country,
+    currency: r.currency,
+    bankName: r.bank_name,
+    accountLast4: r.account_last4,
+    relationship: r.relationship,
+    isFavourite: r.is_favourite,
+    customerStatus: customerRecipientView(r.status),
+  };
+}
+
+/** What a transfer shows of its recipient: the version it pinned (BR-RC-05), last four digits only. */
+export interface PinnedRecipient {
+  readonly name: string;
+  readonly country: string;
+  readonly bankName: string | null;
+  readonly accountLast4: string | null;
+}
+
+export async function pinnedRecipient(
+  trx: Transaction<unknown>,
+  keys: TenantKeys,
+  versionId: string,
+): Promise<PinnedRecipient | null> {
+  const { rows } = await sql<Row>`
+    select v.recipient_type, v.first_name, v.last_name, v.business_name, v.country, v.bank_name,
+           v.account_last4
+    from recipient.recipient_version v where v.id = ${versionId}::uuid`.execute(trx);
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    name: nameOf(keys, r),
+    country: r.country,
+    bankName: r.bank_name,
+    accountLast4: r.account_last4,
+  };
+}
