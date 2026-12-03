@@ -1,16 +1,25 @@
-// story: C6-01 · screen W03 · 11 §3 (GET /v1/customer/recipients) · rules 4, 11, 12
+// story: C6-01, C6-02 · screens W03, M10, M18 · 11 §3 (/v1/customer/recipients, banks) · rules 4, 5, 9, 11, 12
 // The signed-in customer's own recipients. Customers only (requireCustomer); every query runs in
 // withTenant() for their tenant and customer (from their account, never the request), so RLS shows
 // them their own recipients and nobody else's. Without auth configuration (unit tests, contract
 // generation) every request is refused with 401.
-import { AppError } from '@nexus/core';
+import { AppError, customerRecipientView } from '@nexus/core';
 import { withTenant, type Kysely } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
-import { RELATIONSHIPS, listRecipients } from '../../modules/recipients';
+import type { NameEnquiryPort } from '../../modules/integrations';
+import type { IdempotencyStore } from '../../modules/jobs';
+import {
+  RELATIONSHIPS,
+  addRecipient,
+  checkAccount,
+  listBanks,
+  listRecipients,
+} from '../../modules/recipients';
 import type { TenantKeyring } from '../../security';
 import { authenticate, requireCustomer, tenantContextOf, type AuthDeps } from '../auth';
 import type { AppEnv } from '../context';
+import { idempotency } from '../idempotency';
 import { problemSchema } from '../problem';
 
 export interface CustomerRouteDeps {
@@ -18,6 +27,11 @@ export interface CustomerRouteDeps {
   /** app_user pool (DATABASE_URL). */
   db: Kysely<unknown>;
   keyring: TenantKeyring;
+  /** C6-02: the bank account name check (mock until the payout provider adapters land). Without it
+   *  adding a recipient answers 503 PROVIDER_UNAVAILABLE. */
+  nameEnquiry?: NameEnquiryPort;
+  /** Idempotency-Key records (rule 5); without it POST /v1/customer/recipients answers 503. */
+  idempotency?: IdempotencyStore;
 }
 
 const recipientSchema = z
@@ -69,6 +83,97 @@ const listRoute = createRoute({
   },
 });
 
+const bankSchema = z.object({ code: z.string(), name: z.string() }).openapi('Bank');
+const nuban = z
+  .string()
+  .regex(/^\d{10}$/)
+  .openapi({ description: '10-digit NUBAN (BR-RC-02)' });
+const bankCode = z.string().regex(/^\d{3,6}$/);
+const personName = z.string().trim().min(1).max(60);
+
+const problems = (codes: Record<number, string>) =>
+  Object.fromEntries(
+    Object.entries(codes).map(([status, description]) => [
+      status,
+      { description, content: { 'application/problem+json': { schema: problemSchema } } },
+    ]),
+  );
+
+const banksRoute = createRoute({
+  method: 'get',
+  path: '/v1/customer/banks',
+  tags: ['customer'],
+  summary: 'Banks a recipient can have in a country (M10 bank picker)',
+  security: [{ bearer: [] }],
+  middleware: [requireCustomer()] as const,
+  request: { query: z.object({ country: z.enum(['NG']) }) },
+  responses: {
+    200: {
+      description: 'Enabled banks, by name',
+      content: { 'application/json': { schema: z.object({ data: z.array(bankSchema) }) } },
+    },
+    ...problems({ 400: 'Invalid query', 401: 'Not signed in', 403: 'Not a customer' }),
+  },
+});
+
+const nameEnquiryRoute = createRoute({
+  method: 'post',
+  path: '/v1/customer/recipients/name-enquiry',
+  tags: ['customer'],
+  summary: 'Who holds this account? (NIP name enquiry, BR-RC-03, M10)',
+  security: [{ bearer: [] }],
+  middleware: [requireCustomer()] as const,
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: z.object({ country: z.enum(['NG']), bankCode, accountNumber: nuban }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: 'FOUND with the bank’s name, or UNAVAILABLE (can still be saved, unverified)',
+      content: {
+        'application/json': {
+          schema: z.object({
+            status: z.enum(['FOUND', 'UNAVAILABLE']),
+            accountName: z.string().nullable(),
+          }),
+        },
+      },
+    },
+    ...problems({
+      400: 'Invalid request',
+      401: 'Not signed in',
+      403: 'Not a customer',
+      422: 'INVALID_ACCOUNT_NUMBER: check digit fails or no such account',
+      503: 'PROVIDER_UNAVAILABLE',
+    }),
+  },
+});
+
+const addBody = z.object({
+  country: z.enum(['NG']),
+  bankCode,
+  accountNumber: nuban,
+  firstName: personName,
+  lastName: personName,
+  relationship: z.enum(RELATIONSHIPS),
+  confirmPartialMatch: z.boolean().default(false).openapi({
+    description: 'BR-RC-03: the customer saw the bank’s name and confirms a partial match.',
+  }),
+});
+
+const addResponse = z
+  .object({
+    id: z.uuid(),
+    nameCheck: z.enum(['VERIFIED', 'PARTIAL', 'UNVERIFIED']),
+    customerStatus: recipientSchema.shape.customerStatus,
+  })
+  .openapi('AddedRecipient');
+
 const refuseAll: MiddlewareHandler<AppEnv> = async () => {
   throw new AppError('UNAUTHENTICATED');
 };
@@ -80,6 +185,7 @@ export function registerCustomerRecipientRoutes(
   const guard = deps ? authenticate(deps.auth) : refuseAll;
   app.use('/v1/customer/recipients', guard);
   app.use('/v1/customer/recipients/*', guard);
+  app.use('/v1/customer/banks', guard);
 
   app.openapi(listRoute, async (c) => {
     if (!deps) throw new AppError('UNAUTHENTICATED');
@@ -90,5 +196,94 @@ export function registerCustomerRecipientRoutes(
       listRecipients(trx, await deps.keyring.forTenant(trx, ctx.tenantId)),
     );
     return c.json({ data }, 200);
+  });
+}
+
+/** C6-02 routes, registered after the list (they share its guard). */
+export function registerAddRecipientRoutes(app: OpenAPIHono<AppEnv>, deps?: CustomerRouteDeps) {
+  const need = <T>(value: T | undefined): T => {
+    if (!value) throw new AppError('PROVIDER_UNAVAILABLE');
+    return value;
+  };
+
+  app.openapi(banksRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const { country } = c.req.valid('query');
+    const data = await withTenant(deps.db, ctx, (trx) => listBanks(trx, country));
+    return c.json({ data }, 200);
+  });
+
+  app.openapi(nameEnquiryRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    return c.json(await checkAccount(need(deps.nameEnquiry), ctx, c.req.valid('json')), 200);
+  });
+
+  // Rule 5 (11 §1: recipients): Idempotency-Key required, so a retried tap never adds two.
+  const idem: MiddlewareHandler<AppEnv> = async (c, next) => {
+    const store = need(deps?.idempotency);
+    return idempotency({
+      store,
+      required: true,
+      context: (cc) => {
+        const actor = cc.get('actor');
+        return actor ? tenantContextOf(actor) : null;
+      },
+    })(c, next);
+  };
+
+  const addRoute = createRoute({
+    method: 'post',
+    path: '/v1/customer/recipients',
+    tags: ['customer'],
+    summary: 'Add a Nigerian bank recipient after the name check (C6-02, M10, M18)',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer(), idem] as const,
+    request: {
+      headers: z.object({ 'idempotency-key': z.string().min(8).max(128) }),
+      body: { content: { 'application/json': { schema: addBody } } },
+    },
+    responses: {
+      201: {
+        description: 'Saved: VERIFIED (name matched or partial match confirmed) or UNVERIFIED',
+        content: { 'application/json': { schema: addResponse } },
+      },
+      ...problems({
+        400: 'Invalid request or missing Idempotency-Key',
+        401: 'Not signed in',
+        403: 'Not a customer',
+        409: 'IDEMPOTENCY_KEY_REUSED / IDEMPOTENCY_KEY_IN_USE',
+        422: 'INVALID_ACCOUNT_NUMBER, BANK_DISABLED, or NAME_MISMATCH (confirmable: true when the customer may confirm a partial match)',
+        503: 'PROVIDER_UNAVAILABLE',
+      }),
+    },
+  });
+
+  app.openapi(addRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const { requestId, ip, userAgent } = c.get('ctx');
+    const added = await addRecipient(
+      need(deps.nameEnquiry),
+      ctx,
+      { requestId, ip, userAgent },
+      c.req.valid('json'),
+      (fn) =>
+        withTenant(deps.db, ctx, async (trx) =>
+          fn(trx, await deps.keyring.forTenant(trx, ctx.tenantId)),
+        ),
+    );
+    return c.json(
+      {
+        id: added.id,
+        nameCheck: added.nameCheck,
+        customerStatus: customerRecipientView(added.status),
+      },
+      201,
+    );
   });
 }

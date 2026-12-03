@@ -5,6 +5,8 @@ import { createDatabase, sql, type Kysely } from '@nexus/db';
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
+import { mockNameEnquiry } from '../../modules/integrations';
+import { createIdempotencyStore } from '../../modules/jobs';
 import {
   encryptField,
   ensureTenantDataKey,
@@ -134,6 +136,8 @@ beforeAll(async () => {
     customer: {
       db,
       keyring: tenantKeyring(provider),
+      nameEnquiry: mockNameEnquiry(),
+      idempotency: createIdempotencyStore(db as never),
       auth: {
         // The bearer token is the auth user id here; real signature checks are in auth.test.ts.
         verifyToken: async (token) => ({ authUserId: token.split('.')[1] ?? '', aal: 'aal2' }),
@@ -145,7 +149,15 @@ beforeAll(async () => {
 
 afterAll(async () => {
   const tenants = [TENANT_A, TENANT_B];
+  await sql`delete from jobs.idempotency_record where tenant_id = any(${tenants}::uuid[])`.execute(
+    admin,
+  );
+  await sql`delete from audit.audit_event where tenant_id = any(${tenants}::uuid[])`
+    .execute(admin)
+    .catch(() => undefined);
+  await sql`delete from jobs.outbox_event where tenant_id = any(${tenants}::uuid[])`.execute(admin);
   for (const table of [
+    'recipient.recipient_status_history',
     'recipient.recipient_version',
     'recipient.recipient',
     'customer.customer_user',
@@ -212,5 +224,201 @@ describe('GET /v1/customer/recipients (C6-01)', () => {
   it('rule 4: another customer, in the same tenant or another, sees only their own', async () => {
     expect((await recipientsOf(PEOPLE.ada[0])).map((r) => r.name)).toEqual(['Ada Sister']);
     expect((await recipientsOf(PEOPLE.bola[0])).map((r) => r.name)).toEqual(['Bola Brother']);
+  });
+});
+
+/** A valid NUBAN for the bank: the 9-digit serial plus its check digit (BR-RC-02). */
+function nuban(bankCode: string, serial: string): string {
+  const w = [3, 7, 3, 3, 7, 3, 3, 7, 3, 3, 7, 3, 3, 7, 3];
+  const d = `${bankCode.padStart(6, '0')}${serial}`;
+  const sum = [...d].reduce((s, c, i) => s + Number(c) * (w[i] ?? 0), 0);
+  return `${serial}${(10 - (sum % 10)) % 10}`;
+}
+
+const post = (authUser: string, path: string, body: unknown, key?: string) =>
+  app.request(path, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer x.${authUser}.y`,
+      'content-type': 'application/json',
+      ...(key ? { 'idempotency-key': key } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+
+describe('adding a recipient (C6-02)', () => {
+  const TUNDE = PEOPLE.tunde[0];
+  const account = nuban('058', '200000001');
+  const holder = async (acc: string) => {
+    const r = await mockNameEnquiry().nameEnquiry({
+      country: 'NG',
+      bankCode: '058',
+      accountNumber: acc,
+      reference: 'x',
+    });
+    return r.status === 'FOUND' ? r.accountName : '';
+  };
+  const titleCase = (s: string) => s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+
+  it('lists the banks of Nigeria', async () => {
+    const res = await app.request('/v1/customer/banks?country=NG', {
+      headers: { authorization: `Bearer x.${TUNDE}.y` },
+    });
+    expect(res.status).toBe(200);
+    const { data } = (await res.json()) as { data: { code: string; name: string }[] };
+    expect(data).toContainEqual({ code: '058', name: 'GTBank' });
+  });
+
+  it('BR-RC-02/03: the name enquiry checks the number first, then returns the bank’s name', async () => {
+    const bad = await post(TUNDE, '/v1/customer/recipients/name-enquiry', {
+      country: 'NG',
+      bankCode: '058',
+      accountNumber: `${account.slice(0, 9)}${(Number(account[9]) + 1) % 10}`,
+    });
+    expect(bad.status).toBe(422);
+    expect(((await bad.json()) as { code: string }).code).toBe('INVALID_ACCOUNT_NUMBER');
+    const ok = await post(TUNDE, '/v1/customer/recipients/name-enquiry', {
+      country: 'NG',
+      bankCode: '058',
+      accountNumber: account,
+    });
+    expect(await ok.json()).toEqual({ status: 'FOUND', accountName: await holder(account) });
+  });
+
+  it('rule 5: Idempotency-Key is required', async () => {
+    const res = await post(TUNDE, '/v1/customer/recipients', {
+      country: 'NG',
+      bankCode: '058',
+      accountNumber: account,
+      firstName: 'A',
+      lastName: 'B',
+      relationship: 'FAMILY',
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it('saves a matching name as verified, through the state machine, with history, outbox and audit', async () => {
+    const [first = '', ...rest] = titleCase(await holder(account)).split(' ');
+    const body = {
+      country: 'NG',
+      bankCode: '058',
+      accountNumber: account,
+      firstName: first,
+      lastName: rest.join(' '),
+      relationship: 'FRIEND',
+    };
+    const res = await post(TUNDE, '/v1/customer/recipients', body, 'add-recipient-0001');
+    expect(res.status).toBe(201);
+    const added = (await res.json()) as {
+      id: string;
+      nameCheck: string;
+      customerStatus: { canSend: boolean };
+    };
+    expect(added).toMatchObject({
+      nameCheck: 'VERIFIED',
+      customerStatus: { label: 'verified', canSend: true },
+    });
+
+    // The same tap again replays the same answer, and adds nothing.
+    const again = await post(TUNDE, '/v1/customer/recipients', body, 'add-recipient-0001');
+    expect(again.headers.get('Idempotent-Replayed')).toBe('true');
+    expect(await again.json()).toEqual(added);
+
+    const history = await sql<{ step: string }>`
+      select coalesce(from_status, '-') || '>' || to_status as step from recipient.recipient_status_history
+      where recipient_id = ${added.id} order by id`.execute(admin);
+    expect(history.rows.map((r) => r.step)).toEqual([
+      '->DRAFT',
+      'DRAFT>PENDING_VERIFICATION',
+      'PENDING_VERIFICATION>VERIFIED',
+    ]);
+    const events = await sql<{ event_type: string }>`
+      select event_type from jobs.outbox_event where aggregate_id = ${added.id} order by created_at`.execute(
+      admin,
+    );
+    expect(events.rows.map((r) => r.event_type)).toEqual([
+      'recipient.verification_started',
+      'recipient.verified',
+    ]);
+    const audit = await sql<{ action: string; after: unknown }>`
+      select action, after from audit.audit_event where target_id = ${added.id}`.execute(admin);
+    expect(audit.rows).toHaveLength(1);
+    expect(JSON.stringify(audit.rows)).not.toContain(account);
+
+    const listed = (await recipientsOf(TUNDE)).find((r) => r.id === added.id);
+    expect(listed).toMatchObject({
+      bankName: 'GTBank',
+      accountLast4: account.slice(-4),
+      relationship: 'FRIEND',
+    });
+    // Nobody else sees it.
+    expect((await recipientsOf(PEOPLE.ada[0])).find((r) => r.id === added.id)).toBeUndefined();
+  });
+
+  it('BR-RC-09: a different name is refused and nothing is saved', async () => {
+    const acc = nuban('058', '200000002');
+    const before = (await recipientsOf(TUNDE)).length;
+    const res = await post(
+      TUNDE,
+      '/v1/customer/recipients',
+      {
+        country: 'NG',
+        bankCode: '058',
+        accountNumber: acc,
+        firstName: 'Zzyzx',
+        lastName: 'Qwerty',
+        relationship: 'FAMILY',
+      },
+      'add-recipient-0002',
+    );
+    expect(res.status).toBe(422);
+    expect(((await res.json()) as { code: string }).code).toBe('NAME_MISMATCH');
+    expect((await recipientsOf(TUNDE)).length).toBe(before);
+  });
+
+  it('BR-RC-03: a partial match needs the customer’s confirmation, then saves', async () => {
+    const acc = '0987654326'; // the mock's KUNLE ADEBAYO (valid NUBAN for Access Bank, 044)
+    const body = {
+      country: 'NG',
+      bankCode: '044',
+      accountNumber: acc,
+      firstName: 'Mama',
+      lastName: 'Adebayo',
+      relationship: 'FAMILY',
+    };
+    const first = await post(TUNDE, '/v1/customer/recipients', body, 'add-recipient-0003');
+    expect(first.status).toBe(422);
+    expect(await first.json()).toMatchObject({ code: 'NAME_MISMATCH', confirmable: true });
+    const confirmed = await post(
+      TUNDE,
+      '/v1/customer/recipients',
+      { ...body, confirmPartialMatch: true },
+      'add-recipient-0004',
+    );
+    expect(confirmed.status).toBe(201);
+    expect(await confirmed.json()).toMatchObject({ nameCheck: 'PARTIAL' });
+  });
+
+  it('BR-RC-03: when the check is unavailable the recipient is saved unverified and cannot be paid', async () => {
+    // A valid NUBAN ending in 0000: the mock's provider-down scenario.
+    const ending0000 = '0000300000';
+    const res = await post(
+      TUNDE,
+      '/v1/customer/recipients',
+      {
+        country: 'NG',
+        bankCode: '058',
+        accountNumber: ending0000,
+        firstName: 'Bisi',
+        lastName: 'Ade',
+        relationship: 'OTHER',
+      },
+      'add-recipient-0005',
+    );
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({
+      nameCheck: 'UNVERIFIED',
+      customerStatus: { label: 'notVerified', canSend: false },
+    });
   });
 });
