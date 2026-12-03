@@ -1,6 +1,7 @@
 // story: P21-01 · 25 §2 · BR-ST-04 · OQ-63 · The typed registry matches the seeded platform.setting
 // rows exactly, and the service reads them on the app_platform pool (local stack, after db reset).
 import {
+  FEATURE_FLAGS,
   SETTINGS,
   SETTING_KEYS,
   TENANT_SWITCH_KEYS,
@@ -86,6 +87,30 @@ describe('P21-02: tenant switches vs platform.setting', () => {
     expect(rows.filter((row) => row.overrides_tenant).map((row) => row.key)).toEqual(
       [...TENANT_SWITCH_KEYS].sort(),
     );
+  });
+});
+
+describe('P2-04: feature flags vs platform.feature_flag seed', () => {
+  it('have the same keys, defaults and scopes, and every flag has an owner', async () => {
+    const admin = createDatabase<unknown>({ connectionString: env('DATABASE_URL_DIRECT'), max: 1 });
+    try {
+      const { rows: flags } = await sql<{
+        key: string;
+        default_enabled: boolean;
+        scope: string;
+        owner: string | null;
+      }>`select key, default_enabled, scope, owner from platform.feature_flag order by key`.execute(
+        admin,
+      );
+      expect(
+        Object.fromEntries(
+          flags.map((f) => [f.key, { default: f.default_enabled, scope: f.scope }]),
+        ),
+      ).toEqual(FEATURE_FLAGS);
+      expect(flags.every((f) => f.owner !== null)).toBe(true);
+    } finally {
+      await admin.destroy();
+    }
   });
 });
 

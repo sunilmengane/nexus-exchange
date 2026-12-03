@@ -62,7 +62,7 @@ describe('SwitchResolver', () => {
     const { resolver, tenantSwitches } = resolverWith({
       tenant: new Map([['modules.biz', false]]),
     });
-    expect(await resolver.resolve('modules.biz', TENANT)).toEqual({
+    expect(await resolver.resolve('modules.biz', TENANT, 'ANY')).toEqual({
       enabled: false,
       disabledBy: 'TENANT',
     });
@@ -96,6 +96,69 @@ describe('SwitchResolver', () => {
     const { resolver, tenantSwitches } = resolverWith();
     expect(await resolver.resolve('modules.send', null)).toEqual({ enabled: true });
     expect(tenantSwitches).not.toHaveBeenCalled();
+  });
+});
+
+describe('P2-04: feature flags (14 §4) and isEnabled', () => {
+  it('a feature flag takes its platform default from platform.feature_flag', async () => {
+    const { resolver } = resolverWith({ platform: [{ key: 'domain.custom', value: true }] });
+    expect(await resolver.isEnabled('domain.custom', { tenantId: TENANT })).toBe(true);
+    const off = resolverWith();
+    expect(await off.resolver.isEnabled('domain.custom', { tenantId: TENANT })).toBe(false);
+  });
+
+  it('PLAN flags ask the plan; TENANT flags do not, but the tenant can switch both off', async () => {
+    const { resolver, entitlements } = resolverWith({
+      platform: [
+        { key: 'marketing.campaigns', value: true },
+        { key: 'payin.bankTransfer', value: true },
+      ],
+      entitlements: async () => false,
+      tenant: new Map([['payin.bankTransfer', false]]),
+    });
+    expect(await resolver.resolve('marketing.campaigns', TENANT)).toEqual({
+      enabled: false,
+      disabledBy: 'PLAN',
+    });
+    expect(await resolver.resolve('payin.bankTransfer', TENANT)).toEqual({
+      enabled: false,
+      disabledBy: 'TENANT',
+    });
+    expect(entitlements).toHaveBeenCalledTimes(1);
+  });
+
+  it('14 §4: cards are plan-gated but not a tenant switch', async () => {
+    const { resolver, tenantSwitches } = resolverWith({
+      entitlements: async (_t, key) => key !== 'payin.card',
+    });
+    expect(await resolver.resolve('payin.card', TENANT)).toEqual({
+      enabled: false,
+      disabledBy: 'PLAN',
+    });
+    expect(tenantSwitches).not.toHaveBeenCalled();
+  });
+
+  it('OQ-68: business accounts are for business customers only', async () => {
+    const { resolver } = resolverWith();
+    expect(
+      await resolver.isEnabled('modules.biz', { tenantId: TENANT, customerType: 'BUSINESS' }),
+    ).toBe(true);
+    expect(await resolver.resolve('modules.biz', TENANT, 'INDIVIDUAL')).toEqual({
+      enabled: false,
+      disabledBy: 'CUSTOMER_TYPE',
+    });
+    // Fails closed: no type means off; staff and tenant-level checks say 'ANY'.
+    expect(await resolver.resolve('modules.biz', TENANT)).toEqual({
+      enabled: false,
+      disabledBy: 'CUSTOMER_TYPE',
+    });
+    expect(await resolver.isEnabled('modules.biz', { tenantId: TENANT, customerType: 'ANY' })).toBe(
+      true,
+    );
+    // No other flag is limited by customer type.
+    expect(
+      await resolver.isEnabled('modules.wallet', { tenantId: TENANT, customerType: 'INDIVIDUAL' }),
+    ).toBe(true);
   });
 });
 
