@@ -525,6 +525,157 @@
           }
         ]
       },
+      "CustomerRecipient": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 2
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 3
+          },
+          "bankName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accountLast4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d{4}$",
+            "description": "The only part of the account number that leaves the API."
+          },
+          "relationship": {
+            "type": "string",
+            "enum": [
+              "FAMILY",
+              "FRIEND",
+              "BUSINESS",
+              "SELF",
+              "OTHER"
+            ]
+          },
+          "isFavourite": {
+            "type": "boolean"
+          },
+          "customerStatus": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "tone": {
+                "type": "string",
+                "enum": [
+                  "success",
+                  "info",
+                  "danger",
+                  "warning",
+                  "neutral"
+                ]
+              },
+              "canSend": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "label",
+              "tone",
+              "canSend"
+            ],
+            "description": "Customer view of the state (rule 12); raw states stay server-side."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "country",
+          "currency",
+          "bankName",
+          "accountLast4",
+          "relationship",
+          "isFavourite",
+          "customerStatus"
+        ]
+      },
+      "Bank": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ]
+      },
+      "AddedRecipient": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nameCheck": {
+            "type": "string",
+            "enum": [
+              "VERIFIED",
+              "PARTIAL",
+              "UNVERIFIED"
+            ]
+          },
+          "customerStatus": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "tone": {
+                "type": "string",
+                "enum": [
+                  "success",
+                  "info",
+                  "danger",
+                  "warning",
+                  "neutral"
+                ]
+              },
+              "canSend": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "label",
+              "tone",
+              "canSend"
+            ],
+            "description": "Customer view of the state (rule 12); raw states stay server-side."
+          }
+        },
+        "required": [
+          "id",
+          "nameCheck",
+          "customerStatus"
+        ]
+      },
       "CustomerSession": {
         "type": "object",
         "properties": {
@@ -1060,6 +1211,420 @@
           },
           "404": {
             "description": "Unknown customer, or another tenant’s (never 403: existence does not leak)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/recipients": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "The signed-in customer’s saved recipients (W03, M09)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Favourites first, then newest first; deleted recipients are left out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerRecipient"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Add a Nigerian bank recipient after the name check (C6-02, M10, M18)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "country": {
+                    "type": "string",
+                    "enum": [
+                      "NG"
+                    ]
+                  },
+                  "bankCode": {
+                    "type": "string",
+                    "pattern": "^\\d{3,6}$"
+                  },
+                  "accountNumber": {
+                    "type": "string",
+                    "pattern": "^\\d{10}$",
+                    "description": "10-digit NUBAN (BR-RC-02)"
+                  },
+                  "firstName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "lastName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "relationship": {
+                    "type": "string",
+                    "enum": [
+                      "FAMILY",
+                      "FRIEND",
+                      "BUSINESS",
+                      "SELF",
+                      "OTHER"
+                    ]
+                  },
+                  "confirmPartialMatch": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "BR-RC-03: the customer saw the bank’s name and confirms a partial match."
+                  }
+                },
+                "required": [
+                  "country",
+                  "bankCode",
+                  "accountNumber",
+                  "firstName",
+                  "lastName",
+                  "relationship"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Saved: VERIFIED (name matched or partial match confirmed) or UNVERIFIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddedRecipient"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or missing Idempotency-Key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "IDEMPOTENCY_KEY_REUSED / IDEMPOTENCY_KEY_IN_USE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_ACCOUNT_NUMBER, BANK_DISABLED, or NAME_MISMATCH (confirmable: true when the customer may confirm a partial match)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PROVIDER_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/banks": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Banks a recipient can have in a country (M10 bank picker)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "NG"
+              ]
+            },
+            "required": true,
+            "name": "country",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Enabled banks, by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Bank"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/recipients/name-enquiry": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Who holds this account? (NIP name enquiry, BR-RC-03, M10)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "country": {
+                    "type": "string",
+                    "enum": [
+                      "NG"
+                    ]
+                  },
+                  "bankCode": {
+                    "type": "string",
+                    "pattern": "^\\d{3,6}$"
+                  },
+                  "accountNumber": {
+                    "type": "string",
+                    "pattern": "^\\d{10}$",
+                    "description": "10-digit NUBAN (BR-RC-02)"
+                  }
+                },
+                "required": [
+                  "country",
+                  "bankCode",
+                  "accountNumber"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "FOUND with the bank’s name, or UNAVAILABLE (can still be saved, unverified)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "FOUND",
+                        "UNAVAILABLE"
+                      ]
+                    },
+                    "accountName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "accountName"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_ACCOUNT_NUMBER: check digit fails or no such account",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PROVIDER_UNAVAILABLE",
             "content": {
               "application/problem+json": {
                 "schema": {

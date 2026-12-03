@@ -10,7 +10,13 @@ import { databaseActorResolver, supabaseTokenVerifier } from './http/auth';
 import { accountRecipientResolver } from './http/routes/auth-hooks';
 import { supabasePasswordAuth } from './http/routes/me-login';
 import { hookSecretKey } from './http/standard-webhook';
-import { MockInProductionError, fxRatePort, messagingPorts } from './modules/integrations';
+import {
+  MockInProductionError,
+  fxRatePort,
+  messagingPorts,
+  nameEnquiryPort,
+} from './modules/integrations';
+import { createIdempotencyStore, type IdempotencyDb } from './modules/jobs';
 import {
   createPlatformSettingsLoader,
   createSettingsService,
@@ -35,6 +41,9 @@ const settings = platformDb
       load: createPlatformSettingsLoader(platformDb as unknown as Kysely<SettingsDb>),
     })
   : undefined;
+
+// One keyring (and key cache) for every route that decrypts tenant data.
+const keyring = env.FIELD_ENC_KEY ? tenantKeyring(envKeyProvider(env.FIELD_ENC_KEY)) : null;
 
 const verifyToken = env.SUPABASE_URL
   ? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL })
@@ -92,10 +101,20 @@ function quotesOrNothing(
   };
 }
 
+/** C6-02: the name enquiry port (mock only so far); without it adding a recipient answers 503. */
+function nameEnquiryOrNothing() {
+  try {
+    return { nameEnquiry: nameEnquiryPort(env.CONNECTOR_MODE) };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    return {};
+  }
+}
+
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
   healthChecks: db ? [databaseHealthCheck(db)] : [],
-  ...(db && env.SUPABASE_URL && env.FIELD_ENC_KEY
+  ...(db && env.SUPABASE_URL && keyring
     ? {
         tenant: {
           db,
@@ -103,8 +122,19 @@ const app = createApp({
             verifyToken: verifyToken ?? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL }),
             resolveActor: databaseActorResolver(db),
           },
-          keyring: tenantKeyring(envKeyProvider(env.FIELD_ENC_KEY)),
+          keyring,
           ...(settings ? { settings } : {}),
+        },
+        // C6-01: the customer's own routes, same pool, verifier and keyring.
+        customer: {
+          db,
+          auth: {
+            verifyToken: verifyToken ?? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL }),
+            resolveActor: databaseActorResolver(db),
+          },
+          keyring,
+          ...nameEnquiryOrNothing(),
+          idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
         },
       }
     : {}),

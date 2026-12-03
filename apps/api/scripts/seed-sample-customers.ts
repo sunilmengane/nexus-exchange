@@ -220,6 +220,39 @@ async function seed(admin: Kysely<unknown>) {
       trx,
     );
 
+    // C6-01: Tunde's saved recipients (FAKE names and account numbers, encrypted like real ones).
+    const RECIPIENTS = [
+      [1, 'Mama', 'Adebayo', '058', 'GTBank', '0123456785', 'FAMILY', true],
+      [2, 'Kunle', 'Adebayo', '044', 'Access Bank', '0987654326', 'FAMILY', false],
+      [3, 'Ngozi', 'Eze', '057', 'Zenith Bank', '1122334457', 'FRIEND', false],
+    ] as const;
+    for (const [
+      n,
+      first,
+      last,
+      bankCode,
+      bankName,
+      account,
+      relationship,
+      favourite,
+    ] of RECIPIENTS) {
+      const rid = `d1000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+      const added = await sql<{ id: string }>`
+        insert into recipient.recipient (id, tenant_id, customer_id, status, relationship, is_favourite)
+        values (${rid}, ${TENANT}, ${id(1)}, 'ACTIVE', ${relationship}, ${favourite})
+        on conflict (id) do nothing returning id`.execute(trx);
+      if (added.rows.length === 0) continue;
+      await sql`
+        insert into recipient.recipient_version (tenant_id, recipient_id, version, recipient_type,
+          first_name, last_name, country, currency, payout_method, bank_code, bank_name,
+          account_number, account_last4, name_enquiry_status)
+        values (${TENANT}, ${rid}, 1, 'INDIVIDUAL',
+          ${encryptField(keys, 'recipient_first_name', first)},
+          ${encryptField(keys, 'recipient_last_name', last)}, 'NG', 'NGN', 'BANK', ${bankCode},
+          ${bankName}, ${encryptField(keys, 'recipient_account_number', account)},
+          ${account.slice(-4)}, 'VERIFIED')`.execute(trx);
+    }
+
     // Tunde can sign in on the customer website (C2-03): password and an authenticator (TOTP)
     // factor whose secret is published here. FAKE and local only, like the staff member in seed.sql.
     const tunde = 'e1000000-0000-4000-8000-000000000001';
