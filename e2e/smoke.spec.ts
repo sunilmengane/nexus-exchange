@@ -49,7 +49,9 @@ test.describe('customer web (signed in)', () => {
     await page.goto(`${WEB}/recipients`);
     await page.getByRole('link', { name: 'Add recipient' }).click();
     await page.getByLabel('Their full name, as on their bank account').fill('Chinedu Nwankwo');
-    await page.getByLabel('Bank', { exact: true }).selectOption({ label: 'United Bank for Africa' });
+    await page
+      .getByLabel('Bank', { exact: true })
+      .selectOption({ label: 'United Bank for Africa' });
     // A valid NUBAN; the mock name check says CHINEDU NWANKWO holds it (FAKE).
     await page.getByLabel('Account number').fill('3000000018');
     await expect(page.getByText('says this account belongs to CHINEDU NWANKWO')).toBeVisible();
