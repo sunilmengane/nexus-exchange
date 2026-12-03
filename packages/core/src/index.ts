@@ -12,3 +12,4 @@ export * from './state-machines';
 export * from './transfer/status';
 export * from './recipient/name-match';
 export * from './recipient/nuban';
+export * from './pricing/quote';
