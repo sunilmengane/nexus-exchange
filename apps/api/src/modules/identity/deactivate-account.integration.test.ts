@@ -182,7 +182,7 @@ describe('deactivateAccount (P1-05)', () => {
     expect(await codeOf(deactivate(OPS[1], 1))).toBe('INVALID_STATE_TRANSITION');
     // A retry with the version seen before (lost response) says "not possible", not "changed".
     expect(await codeOf(deactivate(OPS[1], 0))).toBe('INVALID_STATE_TRANSITION');
-    // Customer accounts are outside the staff update policy, so not even found here (C2 closes them).
+    // Customer accounts are not found on this staff path (actor_type check, NXI03; C2 closes them).
     expect(await codeOf(deactivate(CUSTOMER[1], 0))).toBe('NOT_FOUND');
     expect(await codeOf(deactivate(OTHER[1], 0))).toBe('NOT_FOUND');
   });
@@ -196,13 +196,13 @@ describe('deactivateAccount (P1-05)', () => {
     expect(rows[0]?.status).toBe('ACTIVE');
   });
 
-  it('the database itself refuses a status change outside the state machine', async () => {
+  it('tenant code cannot change a status with a raw UPDATE, even as a team manager', async () => {
     const direct = withTenant(db, ctxA, (trx) =>
-      sql`update identity.user_account set status = 'INVITED', version = version + 1 where id = ${OPS[1]}`.execute(
+      sql`update identity.user_account set status = 'ACTIVE', version = version + 1 where id = ${OPS[1]}`.execute(
         trx,
       ),
     );
-    expect(await codeOf(direct)).toMatch(/invalid account status change/);
+    expect(await codeOf(direct)).toMatch(/permission denied/);
   });
 
   it('the database allows exactly the transitions of the core state machine (no drift)', async () => {

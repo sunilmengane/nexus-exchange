@@ -3,8 +3,10 @@
 // match (optimistic locking), the history is an audit event, an outbox event goes out, and every
 // Supabase session of the account ends (identity.end_sessions). All or nothing. The API refuses the
 // account's still-valid access token at once, because it reads the account status on every request.
-// Who may deactivate whom (tenant.team.manage) is the T11 endpoint's check.
-import { AppError, accountTransition, type AccountStatus } from '@nexus/core';
+// The status itself changes only through identity.change_staff_account_status, which also checks who
+// may do it (an ACTIVE tenant.team.manage holder of the same tenant, never on themselves) and keeps the
+// last manager; this module writes the audit and outbox events (the only place that does).
+import { AppError, accountTransition, type AccountStatus, type ErrorCode } from '@nexus/core';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import { recordAudit, type AuditDb, type AuditRequestMeta } from '../audit';
 
@@ -21,27 +23,21 @@ export interface DeactivatedAccount {
   readonly sessionsEnded: number;
 }
 
-/**
- * A tenant always keeps one active admin (TENANT_ADMIN, 02), or nobody could manage its staff again.
- * Serialised per tenant (transaction advisory lock), so two admins cannot disable each other at once.
- */
-async function refuseLastAdmin<DB>(trx: Transaction<DB>, accountId: string): Promise<void> {
-  await sql`select pg_advisory_xact_lock(hashtext('identity.tenant_admins:' || app.tenant_id()::text))`.execute(
-    trx,
-  );
-  const { rows } = await sql<{ is_admin: boolean; other_admins: number }>`
-    select
-      exists (select 1 from identity.staff_role_assignment a
-              join identity.role r on r.id = a.role_id
-              where a.user_id = ${accountId} and r.code = 'TENANT_ADMIN' and r.is_builtin) as is_admin,
-      (select count(distinct u.id)::int from identity.user_account u
-       join identity.staff_role_assignment a on a.user_id = u.id
-       join identity.role r on r.id = a.role_id
-       where r.code = 'TENANT_ADMIN' and r.is_builtin and u.status = 'ACTIVE'
-         and u.id <> ${accountId}) as other_admins`.execute(trx);
-  if (rows[0]?.is_admin && rows[0].other_admins === 0) {
-    throw new AppError('FORBIDDEN', { detail: 'A tenant must keep at least one active admin.' });
-  }
+/** Errors raised by identity.change_staff_account_status (20261201143122); anything else, such as a
+ *  missing grant, is rethrown unchanged so it surfaces as a server error. */
+const DB_ERRORS: Readonly<Record<string, ErrorCode>> = {
+  NXI01: 'FORBIDDEN',
+  NXI02: 'CONFLICT_VERSION',
+  NXI03: 'NOT_FOUND',
+  NXI04: 'INVALID_STATE_TRANSITION',
+};
+
+function mapDbError(error: unknown): never {
+  const e = error as { code?: unknown; message?: unknown };
+  const code = typeof e.code === 'string' ? DB_ERRORS[e.code] : undefined;
+  if (!code) throw error;
+  // The database messages carry no PII (fixed texts and status names only).
+  throw new AppError(code, code === 'FORBIDDEN' ? { detail: String(e.message) } : {});
 }
 
 export async function deactivateAccount<DB extends AuditDb>(
@@ -56,12 +52,11 @@ export async function deactivateAccount<DB extends AuditDb>(
   // RLS: only the caller's tenant's accounts are visible.
   const { rows } = await sql<{ status: AccountStatus; version: number; actor_type: string }>`
     select status, version, actor_type from identity.user_account
-    where id = ${accountId} for update`.execute(trx);
+    where id = ${accountId}`.execute(trx);
   const account = rows[0];
-  if (!account) throw new AppError('NOT_FOUND');
-  // P1-05 is about staff; closing a customer's account is its own story (C2). The update policy
-  // already hides customer accounts from FOR UPDATE (NOT_FOUND); this is the second barrier.
-  if (account.actor_type !== 'TENANT_STAFF') throw new AppError('FORBIDDEN');
+  // P1-05 is about staff; closing a customer's account is its own story (C2), so a customer account
+  // is not found on this path (the database function refuses it the same way).
+  if (!account || account.actor_type !== 'TENANT_STAFF') throw new AppError('NOT_FOUND');
   // Nobody locks themselves out.
   if (ctx.actorId === accountId) {
     throw new AppError('FORBIDDEN', { detail: 'You cannot deactivate your own account.' });
@@ -69,13 +64,12 @@ export async function deactivateAccount<DB extends AuditDb>(
   // State before version: a retry on an account already disabled reads "not possible", not "changed".
   const transition = accountTransition(account.status, 'DISABLED');
   if (account.version !== expectedVersion) throw new AppError('CONFLICT_VERSION');
-  await refuseLastAdmin(trx, accountId);
 
-  const updated = await sql<{ version: number }>`
-    update identity.user_account set status = ${transition.to}, version = version + 1
-    where id = ${accountId} and version = ${expectedVersion}
-    returning version`.execute(trx);
-  const version = updated.rows[0]?.version;
+  // Re-checks everything under a row lock: permission, tenant, state machine, version.
+  const version = await sql<{ version: number }>`
+    select identity.change_staff_account_status(${accountId}, ${transition.to}, ${expectedVersion}) as version`
+    .execute(trx)
+    .then(({ rows: [row] }) => row?.version, mapDbError);
   if (version === undefined) throw new AppError('CONFLICT_VERSION');
 
   await recordAudit(trx, ctx, meta, {
