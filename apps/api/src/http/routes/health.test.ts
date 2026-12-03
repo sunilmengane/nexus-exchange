@@ -86,6 +86,7 @@ describe('OpenAPI contract (P19-02)', () => {
       '/v1/tenant/customers/counts',
       '/v1/tenant/customers/{id}',
       '/v1/me/login',
+      '/v1/customer/quotes/indicative',
     ]);
     expect(doc.components?.securitySchemes).toHaveProperty('bearer');
     expect(doc.components?.schemas).toHaveProperty('Problem');

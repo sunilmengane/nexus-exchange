@@ -29,7 +29,7 @@ export function QuoteCalculator({
   const [text, setText] = useState(initialText);
   const [sendMinor, setSendMinor] = useState(() => parseAmountInput(initialText, 'GBP'));
   const id = useId();
-  const quote = useIndicativeQuote(sendMinor);
+  const quote = useIndicativeQuote(sendMinor, { live: true });
 
   const overLimit = sendMinor !== null && sendMinor > remaining.minor;
   const hasAmount = sendMinor !== null && sendMinor > 0n;

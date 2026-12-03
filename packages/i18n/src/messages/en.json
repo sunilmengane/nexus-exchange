@@ -68,6 +68,7 @@
   "home.limit.label": "Sent this month",
   "home.limit.value": "{used} of {limit}",
   "home.rate.title": "Today's rate",
+  "home.rate.unavailable": "Rates are temporarily unavailable",
   "home.calculator.title": "How much will they get?",
   "home.calculator.overLimit": "You can send up to {amount} more this month.",
   "home.calculator.feeLine": "fee {fee}",
