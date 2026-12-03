@@ -1,11 +1,19 @@
-// story: T2-01 · screen T03 · Where the Customers list comes from. With NEXUS_API_URL set (always, once
+// story: T2-01, T2-02 · screens T03, T04 · Where the Customers list and Customer 360 come from. With NEXUS_API_URL set (always, once
 // deployed) it is the real API, called from the server with the signed-in staff member's own access
 // token: the API decides what they may see (permission, tenant, RLS). Without it (local work without
 // the API, unit tests) the sample mock is used.
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { createSupabaseServer } from '@nexus/web-auth/server';
-import { pageSchema, tenantCustomerSchema, type Page, type TenantCustomer } from './schemas';
+import {
+  pageSchema,
+  tenantCustomerDetailSchema,
+  tenantCustomerSchema,
+  type Page,
+  type TenantCustomer,
+  type TenantCustomerDetail,
+  type TenantTransfer,
+} from './schemas';
 import { getTenantApi, type CustomerFilter } from './tenant-api';
 
 export const CUSTOMER_CHIPS = [
@@ -25,6 +33,10 @@ export interface CustomersSource {
     limit: number;
   }): Promise<Page<TenantCustomer>>;
   counts(q: string): Promise<Record<CustomerChip, number>>;
+  /** T2-02 · one customer, masked; null when unknown or another tenant's (404). */
+  get(id: string): Promise<TenantCustomerDetail | null>;
+  /** T2-02 transfers tab. */
+  transfersOf(customerId: string): Promise<Page<TenantTransfer>>;
 }
 
 const count = z.number().int().nonnegative();
@@ -37,7 +49,7 @@ const countsSchema = z.object({
 });
 
 function httpSource(baseUrl: string): CustomersSource {
-  const call = async <T>(path: string, schema: z.ZodType<T>): Promise<T> => {
+  const call = async <T>(path: string, schema: z.ZodType<T>): Promise<T | null> => {
     const supabase = await createSupabaseServer();
     // The middleware has already checked this session with Supabase Auth on this request.
     const { data } = await supabase.auth.getSession();
@@ -49,16 +61,31 @@ function httpSource(baseUrl: string): CustomersSource {
       signal: AbortSignal.timeout(10_000),
     });
     if (res.status === 401) redirect('/login');
+    if (res.status === 404) return null;
     if (!res.ok) throw new Error(`API ${path.split('?')[0]} answered ${res.status}`);
     return schema.parse(await res.json());
   };
+  const found = <T>(value: T | null, path: string): T => {
+    if (value === null) throw new Error(`API ${path} answered 404`);
+    return value;
+  };
   return {
-    list: ({ filter, q, cursor, limit }) => {
+    list: async ({ filter, q, cursor, limit }) => {
       const query = new URLSearchParams({ filter, q, limit: String(limit) });
       if (cursor) query.set('cursor', cursor);
-      return call(`/v1/tenant/customers?${query}`, pageSchema(tenantCustomerSchema));
+      return found(
+        await call(`/v1/tenant/customers?${query}`, pageSchema(tenantCustomerSchema)),
+        '/v1/tenant/customers',
+      );
     },
-    counts: (q) => call(`/v1/tenant/customers/counts?${new URLSearchParams({ q })}`, countsSchema),
+    counts: async (q) =>
+      found(
+        await call(`/v1/tenant/customers/counts?${new URLSearchParams({ q })}`, countsSchema),
+        '/v1/tenant/customers/counts',
+      ),
+    get: (id) => call(`/v1/tenant/customers/${encodeURIComponent(id)}`, tenantCustomerDetailSchema),
+    // Transfers arrive with P4 (no /v1/tenant/transfers yet): a real customer has none to show.
+    transfersOf: async () => ({ data: [], nextCursor: null }),
   };
 }
 
@@ -75,6 +102,8 @@ function mockSource(): CustomersSource {
       );
       return Object.fromEntries(entries) as Record<CustomerChip, number>;
     },
+    get: (id) => api.getCustomer(id),
+    transfersOf: (customerId) => api.listTransfers({ customerId, limit: 50 }),
   };
 }
 

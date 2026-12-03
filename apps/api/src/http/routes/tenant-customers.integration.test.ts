@@ -105,10 +105,15 @@ beforeAll(async () => {
   await sql`insert into auth.users (id, email) values ('e6000000-0000-4000-8000-0000000000c1', 'tunde.a@mail.test')`.execute(
     admin,
   );
-  await sql`insert into identity.user_account (id, auth_user_id, actor_type, tenant_id, email_ci)
-            values (${CUSTOMER_ACCOUNT}, 'e6000000-0000-4000-8000-0000000000c1', 'CUSTOMER', ${TENANT_A}, 'tunde.a@mail.test')`.execute(
-    admin,
-  );
+  await sql`insert into identity.user_account (id, auth_user_id, actor_type, tenant_id, email_ci, phone_e164)
+            values (${CUSTOMER_ACCOUNT}, 'e6000000-0000-4000-8000-0000000000c1', 'CUSTOMER', ${TENANT_A},
+                    'tunde.a@mail.test', '+447700900123')`.execute(admin);
+  // T2-02: personal details, encrypted like real ones (FAKE values).
+  await sql`update customer.individual_profile
+            set dob = ${encryptField(keys, 'dob', '1988-04-12')},
+                address = ${encryptField(keys, 'address', JSON.stringify({ line1: '22 Rye Lane', city: 'London', postcode: 'SE15 4QL', country: 'GB' }))},
+                nationality = '{NG,GB}', occupation = 'Engineer'
+            where customer_id = 'c6000000-0000-4000-8000-000000000001'`.execute(admin);
   await sql`insert into customer.customer_user (customer_id, user_id, tenant_id)
             values ('c6000000-0000-4000-8000-000000000001', ${CUSTOMER_ACCOUNT}, ${TENANT_A})`.execute(
     admin,
@@ -118,6 +123,15 @@ beforeAll(async () => {
     tenant: {
       db,
       keyring: tenantKeyring(provider),
+      // Registry defaults (25): Tier 2 £15,000 a month; the business tier £60,000.
+      settings: {
+        get: (async (key: string) =>
+          ({
+            'kyc.tier1': { minor: 100_000n, currency: 'GBP' },
+            'kyc.tier2': { minor: 1_500_000n, currency: 'GBP' },
+            'limits.biz_monthly': { minor: 6_000_000n, currency: 'GBP' },
+          })[key]) as never,
+      },
       auth: {
         // The bearer token is the auth user id here; real signature checks are in auth.test.ts.
         verifyToken: async (token) => ({ authUserId: token.split('.')[1] ?? '', aal: 'aal2' }),
@@ -205,5 +219,71 @@ describe('GET /v1/tenant/customers (T2-01)', () => {
   it('rejects an unknown filter or a malformed cursor', async () => {
     expect((await as(SUPPORT_A, '/v1/tenant/customers?filter=EVERYONE')).status).toBe(400);
     expect((await as(SUPPORT_A, '/v1/tenant/customers?cursor=1%20or%201=1')).status).toBe(400);
+  });
+});
+
+describe('GET /v1/tenant/customers/{id} (T2-02)', () => {
+  const TUNDE = 'c6000000-0000-4000-8000-000000000001';
+  const OKON = 'c6000000-0000-4000-8000-000000000003';
+
+  it('401 without a token, 403 without tenant.customer.read, 400 for a malformed id', async () => {
+    expect((await as(null, `/v1/tenant/customers/${TUNDE}`)).status).toBe(401);
+    expect((await as(MARKETING_A, `/v1/tenant/customers/${TUNDE}`)).status).toBe(403);
+    expect((await as(SUPPORT_A, '/v1/tenant/customers/not-an-id')).status).toBe(400);
+  });
+
+  it('returns the customer with personal details masked (rule 11) and the tier limit', async () => {
+    const res = await as(SUPPORT_A, `/v1/tenant/customers/${TUNDE}`);
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body).toMatchObject({
+      id: TUNDE,
+      ref: 'CUS-96001',
+      name: 'Tunde Adebayo',
+      emailMasked: 't•••@mail.test',
+      tier: 'T2',
+      staffStatus: { group: 'ACTIVE' },
+      stats: { transferCount: 0, averageTransfer: null, openTickets: 0 },
+      personal: {
+        phoneMasked: '+44 ••••• •0123',
+        dateOfBirthMasked: '••/••/1988',
+        addressMasked: '•• London',
+        nationalities: ['NG', 'GB'],
+        occupation: 'Engineer',
+      },
+      limits: {
+        reviewedAt: null,
+        windows: [
+          {
+            window: 'ROLLING_30_DAYS',
+            used: { amountMinor: '0', currency: 'GBP' },
+            limit: { amountMinor: '1500000', currency: 'GBP' },
+          },
+        ],
+      },
+      devices: [],
+      recipients: [],
+    });
+    expect(JSON.stringify(body)).not.toMatch(/enc:v1|tunde\.a@|7700900|1988-04|Rye Lane|SE15/);
+  });
+
+  it('a business has no personal block and the business tier limit', async () => {
+    const body = await json(await as(SUPPORT_A, `/v1/tenant/customers/${OKON}`));
+    expect(body).toMatchObject({ name: 'Okon Ventures Ltd', personal: null, emailMasked: null });
+    expect((body.limits as { windows: { limit: unknown }[] }).windows[0]?.limit).toEqual({
+      amountMinor: '6000000',
+      currency: 'GBP',
+    });
+  });
+
+  it('rule 4: another tenant’s customer and an unknown id are both 404', async () => {
+    const other = await as(ADMIN_B, `/v1/tenant/customers/${TUNDE}`);
+    expect(other.status).toBe(404);
+    const unknown = await as(
+      SUPPORT_A,
+      '/v1/tenant/customers/c6000000-0000-4000-8000-0000000000ff',
+    );
+    expect(unknown.status).toBe(404);
+    expect((await json(other)).code).toBe((await json(unknown)).code);
   });
 });

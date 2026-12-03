@@ -1,6 +1,12 @@
 // story: T2-01 · The identity module (08 §4: identity.*): what other modules may use. Accounts,
 // roles and authentication live in http/auth.ts and the identity migrations.
-export { accountEmailForMessage, accountIdsWithEmail, maskedEmails } from './emails';
+export {
+  accountEmailForMessage,
+  accountIdsWithEmail,
+  maskedAccountContact,
+  maskedEmails,
+  type AccountContact,
+} from './emails';
 export { loginAlias, normaliseLoginEmail } from './login-alias';
 export {
   deactivateAccount,

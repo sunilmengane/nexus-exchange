@@ -82,5 +82,9 @@ test.describe('tenant console (signed in)', () => {
     await page.getByRole('link', { name: 'Tunde Adebayo' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Tunde Adebayo' })).toBeVisible();
     await expect(page.getByText('Limits and usage')).toBeVisible();
+    // T2-02: the real customer from the API, personal details masked (rule 11).
+    await expect(page.getByText('+44 ••••• •0123')).toBeVisible();
+    await expect(page.getByText('•• London')).toBeVisible();
+    await expect(page.getByText('22 Rye Lane')).toHaveCount(0);
   });
 });
