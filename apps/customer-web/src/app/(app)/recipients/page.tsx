@@ -4,13 +4,13 @@ import { t } from '@nexus/i18n';
 import { PageHeader } from '@nexus/ui';
 import type { Metadata } from 'next';
 import { RecipientList } from '../../../components/recipients/recipient-list';
-import { getCustomerApi } from '../../../lib/api/customer-api';
+import { listRecipients } from '../../../lib/api/recipients-source';
 
 export const metadata: Metadata = { title: t('customer.nav.recipients') };
 export const dynamic = 'force-dynamic';
 
 export default async function RecipientsPage() {
-  const recipients = await getCustomerApi().listRecipients();
+  const recipients = await listRecipients();
   return (
     <>
       <PageHeader
