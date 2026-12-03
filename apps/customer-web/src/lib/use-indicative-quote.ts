@@ -16,15 +16,11 @@ export function useDebouncedValue<T>(value: T, delayMs: number): T {
   return debounced;
 }
 
-export async function fetchIndicativeQuote(
-  send: Money,
-  signal?: AbortSignal,
-  live = false,
-): Promise<Quote> {
+export async function fetchIndicativeQuote(send: Money, signal?: AbortSignal): Promise<Quote> {
   const response = await fetch('/api/quotes/indicative', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ send: moneyToWire(send), to: 'NGN', ...(live ? { live } : {}) }),
+    body: JSON.stringify({ send: moneyToWire(send), to: 'NGN' }),
     signal: signal ?? null,
   });
   if (!response.ok) throw new Error(`quote failed: ${response.status}`);
@@ -34,18 +30,14 @@ export async function fetchIndicativeQuote(
 /** `sendMinor` null or not positive: no request (the field is empty or invalid). */
 export function useIndicativeQuote(
   sendMinor: bigint | null,
-  {
-    debounceMs = 300,
-    refreshMs,
-    live = false,
-  }: { debounceMs?: number; refreshMs?: number; live?: boolean } = {},
+  { debounceMs = 300, refreshMs }: { debounceMs?: number; refreshMs?: number } = {},
 ) {
   const settled = useDebouncedValue(sendMinor, debounceMs);
   const enabled = settled !== null && settled > 0n;
   return useQuery({
-    queryKey: ['indicative-quote', 'GBP', 'NGN', settled?.toString() ?? '', live],
+    queryKey: ['indicative-quote', 'GBP', 'NGN', settled?.toString() ?? ''],
     queryFn: ({ signal }) =>
-      fetchIndicativeQuote({ minor: settled ?? 0n, currency: 'GBP' }, signal, live),
+      fetchIndicativeQuote({ minor: settled ?? 0n, currency: 'GBP' }, signal),
     enabled,
     staleTime: 30_000,
     // BR-QT-01: while the customer edits, the indicative quote refreshes (every 30 s on W02)

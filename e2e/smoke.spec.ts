@@ -72,6 +72,19 @@ test.describe('customer web (signed in)', () => {
     await page.goto(`${WEB}/send`);
     await expect(page.getByRole('heading', { name: 'Send money' })).toBeVisible();
   });
+
+  test('C7-07: confirming Send money locks the price and creates the transfer', async ({ page }) => {
+    await page.goto(`${WEB}/send?amount=300`);
+    await page.getByText('Mama Adebayo', { exact: true }).click();
+    await page.getByLabel('Reason for sending').selectOption('FAMILY_SUPPORT');
+    await page.getByText('Pay by bank', { exact: true }).click();
+    // Local seed pricing: £300 + £3.00 fee.
+    await page.getByRole('button', { name: /Confirm and pay · £303\.00/ }).click();
+    await expect(page.getByText(/NX-\d{6}-[0-9A-Z]{6}/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Continue to your bank · £303.00' })).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel transfer' }).click();
+    await expect(page.getByRole('button', { name: 'Start a new transfer' })).toBeVisible();
+  });
 });
 
 test.describe('tenant console (signed in)', () => {
