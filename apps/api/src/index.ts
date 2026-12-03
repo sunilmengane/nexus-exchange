@@ -10,7 +10,7 @@ import { databaseActorResolver, supabaseTokenVerifier } from './http/auth';
 import { accountRecipientResolver } from './http/routes/auth-hooks';
 import { supabasePasswordAuth } from './http/routes/me-login';
 import { hookSecretKey } from './http/standard-webhook';
-import { MockInProductionError, messagingPorts } from './modules/integrations';
+import { MockInProductionError, fxRatePort, messagingPorts } from './modules/integrations';
 import {
   createPlatformSettingsLoader,
   createSettingsService,
@@ -68,6 +68,30 @@ function authHooksOrNothing(database: NonNullable<typeof db>) {
   }
 }
 
+/** P5-02: live prices need the FX rate port; only the mock exists yet (rule 9, EC-ST-14). */
+function quotesOrNothing(
+  database: NonNullable<typeof db>,
+  auth: { verifyToken: NonNullable<typeof verifyToken> },
+) {
+  if (!settings || !env.CONNECTOR_MODE) return {};
+  let rates;
+  try {
+    rates = fxRatePort(env.CONNECTOR_MODE);
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    console.error(JSON.stringify({ level: 'error', msg: 'FX rates not configured' }));
+    return {};
+  }
+  return {
+    quotes: {
+      db: database,
+      auth: { verifyToken: auth.verifyToken, resolveActor: databaseActorResolver(database) },
+      rates,
+      settings,
+    },
+  };
+}
+
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
   healthChecks: db ? [databaseHealthCheck(db)] : [],
@@ -84,6 +108,7 @@ const app = createApp({
         },
       }
     : {}),
+  ...(db && verifyToken ? quotesOrNothing(db, { verifyToken }) : {}),
   // C2-03: customer sign-in through the API (alias logins, OQ-38).
   ...(db &&
   verifyToken &&

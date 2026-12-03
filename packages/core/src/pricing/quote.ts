@@ -284,3 +284,12 @@ export function priceQuote(input: PriceInput): PricedQuote {
     ...fxRevenue(send.minor, input),
   };
 }
+
+/**
+ * BR-MN-04 [CONFIG]: the customer rate shows 2 decimals for NGN per unit, 4 for major pairs.
+ * Truncated, so the shown rate never promises more than the quoted one; a plain decimal string.
+ */
+export function rateDisplay(rate: string, receiveCurrency: CurrencyCode): string {
+  const decimals = receiveCurrency === 'NGN' ? 2 : 4;
+  return parseRate(rate).toDecimalPlaces(decimals, Decimal.ROUND_DOWN).toFixed(decimals);
+}

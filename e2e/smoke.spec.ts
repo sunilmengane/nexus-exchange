@@ -36,6 +36,14 @@ test.describe('customer web (signed in)', () => {
     await expect(page.getByText('Recent transfers')).toBeVisible();
   });
 
+  test('P5-02: the calculator prices live from the API (deck example rate)', async ({ page }) => {
+    await page.goto(WEB);
+    // Local seed: M 2000, Rp 1994, c 50, t 40 → 1 GBP = 1,976.00 NGN; £300 → ₦592,800.00, fee £3.00.
+    await expect(page.getByText('1 GBP = 1,976.00 NGN').first()).toBeVisible();
+    await expect(page.getByRole('status').getByText('592,800.00')).toBeVisible();
+    await expect(page.getByText(/fee £3\.00/)).toBeVisible();
+  });
+
   test('send money opens', async ({ page }) => {
     await page.goto(`${WEB}/send`);
     await expect(page.getByRole('heading', { name: 'Send money' })).toBeVisible();

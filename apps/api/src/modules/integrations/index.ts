@@ -3,3 +3,6 @@
 export { MockInProductionError, messagingPorts, type MessagingPorts } from './messaging';
 export { DEFAULT_MOCK_OUTBOX_DIR } from './mocks/mock-messaging';
 export type { EmailMessage, EmailPort, SentMessage, SmsMessage, SmsPort } from './ports/messaging';
+export { fxRatePort } from './fx-rates';
+export { mockFxRates } from './mocks/mock-fx-rates';
+export type { FxRate, FxRatePort, FxRates } from './ports/fx-rates';
