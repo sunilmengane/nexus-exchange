@@ -14,4 +14,4 @@ export {
   type MoneyJson,
   type TierLimit,
 } from './get-customer';
-export { customerType } from './customer-type';
+export { customerType, sendingProfile, type SendingProfile } from './customer-type';

@@ -40,7 +40,7 @@ const requestSchema = z
   })
   .openapi('IndicativeQuoteRequest');
 
-const quoteSchema = z
+export const quoteSchema = z
   .object({
     id: z.uuid(),
     type: z.enum(['INDICATIVE', 'LOCKED']),
@@ -53,6 +53,7 @@ const quoteSchema = z
     rateDisplay: z.string().openapi({ example: '1976.00' }),
     deliveryEstimate: z.object({ text: z.string(), latestAt: z.iso.datetime() }),
     expiresAt: z.iso.datetime(),
+    lockedAt: z.iso.datetime().optional(),
   })
   .openapi('Quote');
 
