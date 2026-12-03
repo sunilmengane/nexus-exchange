@@ -7,6 +7,10 @@ import { requestContext, type AppEnv } from './http/context';
 import { logUnexpected, problem, problemSchema, toAppError } from './http/problem';
 import { registerAuthHookRoutes, type AuthHookDeps } from './http/routes/auth-hooks';
 import { registerHealthRoutes, type HealthCheck } from './http/routes/health';
+import {
+  registerCustomerRecipientRoutes,
+  type CustomerRouteDeps,
+} from './http/routes/customer-recipients';
 import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
 import { registerJobRoutes, type WorkerDeps } from './worker/routes';
@@ -19,6 +23,9 @@ export interface AppDeps {
   /** /v1/tenant/* (T2-01): auth, the app_user pool and the field-encryption keyring. Without it the
    *  routes still exist (and are in the contract) but refuse every request with 401. */
   tenant?: TenantRouteDeps;
+  /** /v1/customer/* (C6-01): auth, the app_user pool and the keyring. Without it the routes still
+   *  exist (and are in the contract) but refuse every request with 401. */
+  customer?: CustomerRouteDeps;
   /** POST /v1/me/login (C2-03); without it the route refuses every request with 401. */
   customerLogin?: CustomerLoginDeps;
   /** Supabase Auth Send Email / Send SMS hooks (P22-04); without them both answer 401. */
@@ -59,6 +66,7 @@ export function createApp(deps: AppDeps = {}) {
 
   registerHealthRoutes(app, deps.healthChecks ?? []);
   registerTenantCustomerRoutes(app, deps.tenant);
+  registerCustomerRecipientRoutes(app, deps.customer);
   registerCustomerLoginRoute(app, deps.customerLogin);
   registerAuthHookRoutes(app, deps.authHooks);
   // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).
