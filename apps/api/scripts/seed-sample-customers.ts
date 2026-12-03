@@ -199,6 +199,27 @@ async function seed(admin: Kysely<unknown>) {
       }
     }
 
+    // T2-02: Tunde's personal details for the Customer 360 (FAKE, encrypted like real ones).
+    await sql`
+      update customer.individual_profile set
+        dob = ${encryptField(keys, 'dob', '1988-04-12')},
+        address = ${encryptField(
+          keys,
+          'address',
+          JSON.stringify({
+            line1: '22 Rye Lane',
+            city: 'London',
+            postcode: 'SE15 4QL',
+            country: 'GB',
+          }),
+        )},
+        nationality = '{NG,GB}', occupation = 'Software engineer'
+      where customer_id = ${id(1)} and dob is null`.execute(trx);
+    await sql`update identity.user_account set phone_e164 = '+447700900123'
+              where id = 'f1000000-0000-4000-8000-000000000001' and phone_e164 is null`.execute(
+      trx,
+    );
+
     // Tunde can sign in on the customer website (C2-03): password and an authenticator (TOTP)
     // factor whose secret is published here. FAKE and local only, like the staff member in seed.sql.
     const tunde = 'e1000000-0000-4000-8000-000000000001';

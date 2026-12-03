@@ -11,7 +11,7 @@ import { ChevronLeft } from 'lucide-react';
 import { CustomerHeader } from '../../../../../components/customers/customer-header';
 import { CustomerOverview } from '../../../../../components/customers/customer-overview';
 import { TransactionsTable } from '../../../../../components/transactions/transactions-table';
-import { getTenantApi } from '../../../../../lib/api/tenant-api';
+import { customersSource } from '../../../../../lib/api/customers-source';
 import { listHref, parseId } from '../../../../../lib/list-params';
 
 export const dynamic = 'force-dynamic';
@@ -30,7 +30,7 @@ type Props = {
 
 async function load(customerId: string) {
   const id = parseId(customerId);
-  return id ? getTenantApi().getCustomer(id) : null;
+  return id ? customersSource().get(id) : null;
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -45,10 +45,7 @@ export default async function CustomerPage({ params, searchParams }: Props) {
   const tab: Tab = TABS.find((x) => x === raw.tab) ?? 'overview';
   const path = `/t/${tenantSlug}/customers/${customer.id}`;
   const now = new Date();
-  const transfers =
-    tab === 'transfers'
-      ? await getTenantApi().listTransfers({ customerId: customer.id, limit: 50 })
-      : null;
+  const transfers = tab === 'transfers' ? await customersSource().transfersOf(customer.id) : null;
 
   return (
     <>

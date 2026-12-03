@@ -7,3 +7,10 @@ export {
   type CustomerListItem,
   type ListCustomersParams,
 } from './list-customers';
+export {
+  getCustomerDetail,
+  type CustomerDetail,
+  type LimitWindow,
+  type MoneyJson,
+  type TierLimit,
+} from './get-customer';

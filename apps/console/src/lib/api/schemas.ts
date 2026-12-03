@@ -179,7 +179,11 @@ export const tenantCustomerDetailSchema = tenantCustomerSchema.extend({
   }),
   personal: z
     .object({
-      phoneMasked: z.string().regex(/^\+\d{1,3} [• ]+\d{4}$/),
+      /** Null when the customer's account has no phone yet. */
+      phoneMasked: z
+        .string()
+        .regex(/^\+\d{1,3} [• ]+\d{4}$/)
+        .nullable(),
       dateOfBirthMasked: z
         .string()
         .regex(/^••\/••\/\d{4}$/)

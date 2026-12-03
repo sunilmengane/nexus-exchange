@@ -80,6 +80,23 @@ function filterCondition(filter: CustomerFilter): RawBuilder<unknown> {
   }
 }
 
+/** The name staff see: a business's trading (or legal) name, a person's decrypted full name. */
+export function displayName(
+  keys: TenantKeys,
+  r: Pick<
+    Row,
+    'type' | 'customer_ref' | 'first_name' | 'last_name' | 'legal_name' | 'trading_name'
+  >,
+): string {
+  if (r.type === 'BUSINESS') return r.trading_name ?? r.legal_name ?? r.customer_ref;
+  return (
+    [r.first_name, r.last_name]
+      .map((v, i) => (v ? decryptField(keys, i === 0 ? 'first_name' : 'last_name', v) : ''))
+      .join(' ')
+      .trim() || r.customer_ref
+  );
+}
+
 interface Row {
   id: string;
   customer_ref: string;
@@ -123,17 +140,10 @@ export async function listCustomers(
     page.flatMap((r) => (r.account_id ? [r.account_id] : [])),
   );
   const data = page.map((r): CustomerListItem => {
-    const name =
-      r.type === 'BUSINESS'
-        ? (r.trading_name ?? r.legal_name ?? r.customer_ref)
-        : [r.first_name, r.last_name]
-            .map((v, i) => (v ? decryptField(keys, i === 0 ? 'first_name' : 'last_name', v) : ''))
-            .join(' ')
-            .trim() || r.customer_ref;
     return {
       id: r.id,
       ref: r.customer_ref,
-      name,
+      name: displayName(keys, r),
       emailMasked: r.account_id ? (emails.get(r.account_id) ?? null) : null,
       type: r.type,
       tier: r.kyc_tier,

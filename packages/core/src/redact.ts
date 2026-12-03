@@ -108,3 +108,36 @@ export function maskEmail(email: string): string {
   if (at < 1 || at === email.length - 1) return '•••';
   return `${email.slice(0, 1)}•••@${email.slice(at + 1)}`;
 }
+
+// ITU-T E.164 country codes of one and two digits; every other code has three.
+const TWO_DIGIT_CODES = new Set(
+  '20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98'.split(
+    ' ',
+  ),
+);
+
+/**
+ * T2-02 · rule 11 masked display of an E.164 phone: country code and last four digits,
+ * "+447700900123" -> "+44 ••••• •0123". Anything that is not E.164 is fully masked.
+ */
+export function maskPhone(e164: string): string {
+  if (!/^\+[1-9]\d{6,14}$/.test(e164)) return '•••';
+  const digits = e164.slice(1);
+  const ccLength = /^[17]/.test(digits) ? 1 : TWO_DIGIT_CODES.has(digits.slice(0, 2)) ? 2 : 3;
+  const national = digits.slice(ccLength);
+  const hidden = '•'.repeat(national.length - 4);
+  const grouped = hidden.length > 5 ? `${hidden.slice(0, 5)} ${hidden.slice(5)}` : hidden;
+  return `+${digits.slice(0, ccLength)} ${grouped}${national.slice(-4)}`;
+}
+
+/** T2-02 · 02 §6 rule 2: a date of birth shows its year only, "1988-04-12" -> "••/••/1988". */
+export function maskDateOfBirth(isoDate: string): string | null {
+  const year = /^(\d{4})-\d{2}-\d{2}$/.exec(isoDate)?.[1];
+  return year ? `••/••/${year}` : null;
+}
+
+/** T2-02 · rule 11: an address shows its town only, "•• Peckham, London" style. */
+export function maskAddress(town: string | null | undefined): string | null {
+  const text = town?.trim();
+  return text && !/\d/.test(text) ? `•• ${text}` : null;
+}

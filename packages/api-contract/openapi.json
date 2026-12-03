@@ -231,6 +231,300 @@
           "joinedAt"
         ]
       },
+      "TenantCustomerDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TenantCustomer"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "stats": {
+                "type": "object",
+                "properties": {
+                  "transferCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "averageTransfer": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "amountMinor": {
+                        "type": "string",
+                        "pattern": "^-?\\d+$"
+                      },
+                      "currency": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 3
+                      }
+                    },
+                    "required": [
+                      "amountMinor",
+                      "currency"
+                    ]
+                  },
+                  "lastActiveAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "openTickets": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "transferCount",
+                  "averageTransfer",
+                  "lastActiveAt",
+                  "openTickets"
+                ]
+              },
+              "personal": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "phoneMasked": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "example": "+44 ••••• •0123"
+                  },
+                  "dateOfBirthMasked": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "example": "••/••/1988"
+                  },
+                  "addressMasked": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "example": "•• London"
+                  },
+                  "nationalities": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 2,
+                      "maxLength": 2
+                    }
+                  },
+                  "occupation": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "phoneMasked",
+                  "dateOfBirthMasked",
+                  "addressMasked",
+                  "nationalities",
+                  "occupation"
+                ],
+                "description": "Masked (rule 11). Null for business customers (T2-06)."
+              },
+              "limits": {
+                "type": "object",
+                "properties": {
+                  "reviewedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "windows": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "window": {
+                          "type": "string",
+                          "enum": [
+                            "ROLLING_30_DAYS",
+                            "ROLLING_365_DAYS"
+                          ]
+                        },
+                        "used": {
+                          "type": "object",
+                          "properties": {
+                            "amountMinor": {
+                              "type": "string",
+                              "pattern": "^-?\\d+$"
+                            },
+                            "currency": {
+                              "type": "string",
+                              "minLength": 3,
+                              "maxLength": 3
+                            }
+                          },
+                          "required": [
+                            "amountMinor",
+                            "currency"
+                          ]
+                        },
+                        "limit": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "amountMinor": {
+                              "type": "string",
+                              "pattern": "^-?\\d+$"
+                            },
+                            "currency": {
+                              "type": "string",
+                              "minLength": 3,
+                              "maxLength": 3
+                            }
+                          },
+                          "required": [
+                            "amountMinor",
+                            "currency"
+                          ],
+                          "description": "Null: set per approval."
+                        }
+                      },
+                      "required": [
+                        "window",
+                        "used",
+                        "limit"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "reviewedAt",
+                  "windows"
+                ]
+              },
+              "devices": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "APP",
+                        "WEB"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "appVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "trusted": {
+                      "type": "boolean"
+                    },
+                    "lastSeenAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "city": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "name",
+                    "appVersion",
+                    "trusted",
+                    "lastSeenAt",
+                    "city"
+                  ]
+                },
+                "description": "Empty until device tracking exists."
+              },
+              "recipients": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "country": {
+                      "type": "string",
+                      "minLength": 2,
+                      "maxLength": 2
+                    },
+                    "bankName": {
+                      "type": "string"
+                    },
+                    "accountMasked": {
+                      "type": "string"
+                    },
+                    "nameCheck": {
+                      "type": "string",
+                      "enum": [
+                        "MATCHED",
+                        "NOT_CHECKED"
+                      ]
+                    },
+                    "transferCount": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0
+                    },
+                    "lastPayoutFailedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "country",
+                    "bankName",
+                    "accountMasked",
+                    "nameCheck",
+                    "transferCount",
+                    "lastPayoutFailedAt"
+                  ]
+                },
+                "description": "Empty until recipients exist (C6)."
+              }
+            },
+            "required": [
+              "stats",
+              "personal",
+              "limits",
+              "devices",
+              "recipients"
+            ]
+          }
+        ]
+      },
       "CustomerSession": {
         "type": "object",
         "properties": {
@@ -510,6 +804,82 @@
           },
           "403": {
             "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenant/customers/{id}": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "One customer of the signed-in staff member’s tenant, masked (T04 Customer 360)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The customer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantCustomerDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown customer, or another tenant’s (never 403: existence does not leak)",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -1,6 +1,14 @@
 // story: P16-01 · rule 11
 import { describe, expect, it } from 'vitest';
-import { REDACTED, isSensitiveKey, maskEmail, redactForAudit } from './redact';
+import {
+  REDACTED,
+  isSensitiveKey,
+  maskAddress,
+  maskDateOfBirth,
+  maskEmail,
+  maskPhone,
+  redactForAudit,
+} from './redact';
 
 describe('redactForAudit (rule 11)', () => {
   it('masks personal data, account numbers and secrets at any depth, keeps the rest', () => {
@@ -72,5 +80,26 @@ describe('maskEmail (rule 11)', () => {
   it('fully masks anything that is not an email', () => {
     for (const bad of ['', 'no-at-sign', '@domain.test', 'local@'])
       expect(maskEmail(bad)).toBe('•••');
+  });
+});
+
+describe('T2-02 masked personal details (rule 11)', () => {
+  it('keeps a phone’s country code and last four digits only', () => {
+    expect(maskPhone('+447700900123')).toBe('+44 ••••• •0123');
+    expect(maskPhone('+2348031234567')).toBe('+234 ••••• •4567');
+    expect(maskPhone('+12025550143')).toBe('+1 ••••• •0143');
+    expect(maskPhone('07700900123')).toBe('•••');
+  });
+
+  it('keeps the year of a date of birth only', () => {
+    expect(maskDateOfBirth('1988-04-12')).toBe('••/••/1988');
+    expect(maskDateOfBirth('12/04/1988')).toBeNull();
+  });
+
+  it('keeps the town of an address, never a house number or postcode', () => {
+    expect(maskAddress('Peckham, London')).toBe('•• Peckham, London');
+    expect(maskAddress('SE15 4QL')).toBeNull();
+    expect(maskAddress(' ')).toBeNull();
+    expect(maskAddress(null)).toBeNull();
   });
 });

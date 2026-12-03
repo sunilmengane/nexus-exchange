@@ -1,7 +1,7 @@
 // story: T2-01 · 08 §4 (identity owns identity.*) · rule 11 · Account emails for other modules, inside
 // the caller's withTenant() transaction (RLS: the tenant's own accounts only). Other modules get
 // masked emails or account ids, never the email itself.
-import { maskEmail } from '@nexus/core';
+import { maskEmail, maskPhone } from '@nexus/core';
 import { sql, type Transaction } from '@nexus/db';
 
 /** Masked email per account id ("t•••@mail.co.uk"). */
@@ -40,4 +40,32 @@ export async function accountEmailForMessage(
   const { rows } = await sql<{ email_ci: string }>`
     select email_ci from identity.user_account where id = ${accountId}`.execute(trx);
   return rows[0]?.email_ci ?? null;
+}
+
+/** T2-02 · What staff see of an account: masked email and phone, and when it last signed in. */
+export interface AccountContact {
+  readonly emailMasked: string;
+  readonly phoneMasked: string | null;
+  readonly lastLoginAt: Date | null;
+}
+
+/** Masked contact details of one account, or null when it is not this tenant's. */
+export async function maskedAccountContact(
+  trx: Transaction<unknown>,
+  accountId: string,
+): Promise<AccountContact | null> {
+  const { rows } = await sql<{
+    email_ci: string;
+    phone_e164: string | null;
+    last_login_at: Date | null;
+  }>`
+    select email_ci, phone_e164, last_login_at from identity.user_account
+    where id = ${accountId}`.execute(trx);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    emailMasked: maskEmail(row.email_ci),
+    phoneMasked: row.phone_e164 ? maskPhone(row.phone_e164) : null,
+    lastLoginAt: row.last_login_at,
+  };
 }

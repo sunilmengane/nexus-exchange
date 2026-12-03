@@ -6,7 +6,14 @@ import { AppError } from '@nexus/core';
 import { withTenant, type Kysely } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
-import { CUSTOMER_FILTERS, countCustomers, listCustomers } from '../../modules/customers';
+import type { Money } from '@nexus/core';
+import {
+  CUSTOMER_FILTERS,
+  countCustomers,
+  getCustomerDetail,
+  listCustomers,
+} from '../../modules/customers';
+import type { SettingsService } from '../../modules/platform-settings';
 import type { TenantKeyring } from '../../security';
 import { authenticate, requirePermission, tenantContextOf, type AuthDeps } from '../auth';
 import type { AppEnv } from '../context';
@@ -17,6 +24,8 @@ export interface TenantRouteDeps {
   /** app_user pool (DATABASE_URL). */
   db: Kysely<unknown>;
   keyring: TenantKeyring;
+  /** Platform settings (tier limits on the Customer 360, T2-02). Without them no limits show. */
+  settings?: Pick<SettingsService, 'get'>;
 }
 
 const moneySchema = z.object({
@@ -42,6 +51,63 @@ const customerSchema = z
     joinedAt: z.iso.datetime(),
   })
   .openapi('TenantCustomer');
+
+const customerDetailSchema = customerSchema
+  .extend({
+    stats: z.object({
+      transferCount: z.number().int().nonnegative(),
+      averageTransfer: moneySchema.nullable(),
+      lastActiveAt: z.iso.datetime().nullable(),
+      openTickets: z.number().int().nonnegative(),
+    }),
+    personal: z
+      .object({
+        phoneMasked: z.string().nullable().openapi({ example: '+44 ••••• •0123' }),
+        dateOfBirthMasked: z.string().nullable().openapi({ example: '••/••/1988' }),
+        addressMasked: z.string().nullable().openapi({ example: '•• London' }),
+        nationalities: z.array(z.string().length(2)),
+        occupation: z.string().nullable(),
+      })
+      .nullable()
+      .openapi({ description: 'Masked (rule 11). Null for business customers (T2-06).' }),
+    limits: z.object({
+      reviewedAt: z.iso.datetime().nullable(),
+      windows: z.array(
+        z.object({
+          window: z.enum(['ROLLING_30_DAYS', 'ROLLING_365_DAYS']),
+          used: moneySchema,
+          limit: moneySchema.nullable().openapi({ description: 'Null: set per approval.' }),
+        }),
+      ),
+    }),
+    devices: z
+      .array(
+        z.object({
+          id: z.uuid(),
+          kind: z.enum(['APP', 'WEB']),
+          name: z.string(),
+          appVersion: z.string().nullable(),
+          trusted: z.boolean(),
+          lastSeenAt: z.iso.datetime(),
+          city: z.string().nullable(),
+        }),
+      )
+      .openapi({ description: 'Empty until device tracking exists.' }),
+    recipients: z
+      .array(
+        z.object({
+          name: z.string(),
+          country: z.string().length(2),
+          bankName: z.string(),
+          accountMasked: z.string(),
+          nameCheck: z.enum(['MATCHED', 'NOT_CHECKED']),
+          transferCount: z.number().int().positive(),
+          lastPayoutFailedAt: z.iso.datetime().nullable(),
+        }),
+      )
+      .openapi({ description: 'Empty until recipients exist (C6).' }),
+  })
+  .openapi('TenantCustomerDetail');
 
 const searchQuery = z.string().trim().max(60).default('').openapi({
   description:
@@ -114,6 +180,47 @@ const countsRoute = createRoute({
   },
 });
 
+const detailRoute = createRoute({
+  method: 'get',
+  path: '/v1/tenant/customers/{id}',
+  tags: ['tenant'],
+  summary: 'One customer of the signed-in staff member’s tenant, masked (T04 Customer 360)',
+  security: [{ bearer: [] }],
+  middleware: [canRead] as const,
+  request: { params: z.object({ id: z.uuid() }) },
+  responses: {
+    200: {
+      description: 'The customer',
+      content: { 'application/json': { schema: customerDetailSchema } },
+    },
+    ...errors,
+    404: {
+      description: 'Unknown customer, or another tenant’s (never 403: existence does not leak)',
+      content: { 'application/problem+json': { schema: problemSchema } },
+    },
+  },
+});
+
+/** 06 §6.1 · 25 §2.5–2.6: the monthly send limit of a KYC tier, from platform settings (rule 10). */
+async function tierMonthlyLimit(
+  settings: TenantRouteDeps['settings'],
+  tier: string | null,
+): Promise<Money | null | undefined> {
+  if (!settings) return undefined;
+  switch (tier) {
+    case 'T1':
+      return settings.get('kyc.tier1');
+    case 'T2':
+      return settings.get('kyc.tier2');
+    case 'BUSINESS':
+      return settings.get('limits.biz_monthly');
+    case 'T3':
+      return null; // Set per approval (06 §6.1).
+    default:
+      return undefined; // T0 or not yet verified: cannot send.
+  }
+}
+
 const refuseAll: MiddlewareHandler<AppEnv> = async () => {
   throw new AppError('UNAUTHENTICATED');
 };
@@ -148,5 +255,21 @@ export function registerTenantCustomerRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
       countCustomers(trx, await deps.keyring.forTenant(trx, ctx.tenantId), q),
     );
     return c.json(counts, 200);
+  });
+
+  // After /counts, so that path never reads as an id.
+  app.openapi(detailRoute, async (c) => {
+    if (!deps) throw new AppError('UNAUTHENTICATED');
+    const actor = c.get('actor');
+    if (!actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const { id } = c.req.valid('param');
+    const customer = await withTenant(deps.db, ctx, async (trx) =>
+      getCustomerDetail(trx, await deps.keyring.forTenant(trx, ctx.tenantId), id, (tier) =>
+        tierMonthlyLimit(deps.settings, tier),
+      ),
+    );
+    if (!customer) throw new AppError('NOT_FOUND');
+    return c.json(customer, 200);
   });
 }

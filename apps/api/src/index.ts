@@ -4,13 +4,18 @@
 // backs /health/deep; DATABASE_URL_PLATFORM
 // (app_platform) with JOB_TOKEN_SECRET and CRON_SECRET enables the worker at /internal/jobs/*;
 // DATABASE_URL with AUTH_HOOK_SECRET and CONNECTOR_MODE enables the Supabase Auth hooks (P22-04).
-import { createDatabase, databaseHealthCheck } from '@nexus/db';
+import { createDatabase, databaseHealthCheck, type Kysely } from '@nexus/db';
 import { createApp } from './app';
 import { databaseActorResolver, supabaseTokenVerifier } from './http/auth';
 import { accountRecipientResolver } from './http/routes/auth-hooks';
 import { supabasePasswordAuth } from './http/routes/me-login';
 import { hookSecretKey } from './http/standard-webhook';
 import { MockInProductionError, messagingPorts } from './modules/integrations';
+import {
+  createPlatformSettingsLoader,
+  createSettingsService,
+  type SettingsDb,
+} from './modules/platform-settings';
 import { envKeyProvider, tenantKeyring } from './security';
 import { assertJobSecrets, consumers } from './worker';
 
@@ -22,6 +27,14 @@ const platformDb = env.DATABASE_URL_PLATFORM
       applicationName: 'nexus-worker',
     })
   : null;
+
+// Platform settings (rule 10) are read on the app_platform pool; without it, screens that show a
+// setting (T2-02 tier limits) leave it out rather than guess a value.
+const settings = platformDb
+  ? createSettingsService({
+      load: createPlatformSettingsLoader(platformDb as unknown as Kysely<SettingsDb>),
+    })
+  : undefined;
 
 const verifyToken = env.SUPABASE_URL
   ? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL })
@@ -67,6 +80,7 @@ const app = createApp({
             resolveActor: databaseActorResolver(db),
           },
           keyring: tenantKeyring(envKeyProvider(env.FIELD_ENC_KEY)),
+          ...(settings ? { settings } : {}),
         },
       }
     : {}),
