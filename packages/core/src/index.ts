@@ -13,3 +13,4 @@ export * from './transfer/status';
 export * from './pricing/quote';
 export * from './recipient/name-match';
 export * from './recipient/nuban';
+export * from './transfer/reference';
