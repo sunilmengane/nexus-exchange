@@ -9,6 +9,7 @@ import { registerAuthHookRoutes, type AuthHookDeps } from './http/routes/auth-ho
 import { registerHealthRoutes, type HealthCheck } from './http/routes/health';
 import { registerCustomerQuoteRoutes, type QuoteRouteDeps } from './http/routes/customer-quotes';
 import {
+  registerAddRecipientRoutes,
   registerCustomerRecipientRoutes,
   type CustomerRouteDeps,
 } from './http/routes/customer-recipients';
@@ -70,6 +71,7 @@ export function createApp(deps: AppDeps = {}) {
   registerHealthRoutes(app, deps.healthChecks ?? []);
   registerTenantCustomerRoutes(app, deps.tenant);
   registerCustomerRecipientRoutes(app, deps.customer);
+  registerAddRecipientRoutes(app, deps.customer);
   registerCustomerLoginRoute(app, deps.customerLogin);
   registerCustomerQuoteRoutes(app, deps.quotes);
   registerAuthHookRoutes(app, deps.authHooks);

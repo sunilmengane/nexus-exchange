@@ -1,4 +1,4 @@
-// story: C6-01 · screen W03 · Where the Recipients page gets the customer's recipients. With
+// story: C6-01, C6-02 · screens W03, M10 · The customer's recipients through the API. With
 // NEXUS_API_URL set (always, once deployed) it is the real API, called from the server with the
 // signed-in customer's own access token: the API decides what they may see (RLS: their own
 // recipients only). Without it (local work without the API, unit tests) the sample mock is used.
@@ -26,17 +26,55 @@ const apiRecipientSchema = z.object({
 });
 const listSchema = z.object({ data: z.array(apiRecipientSchema) });
 
-async function fromApi(baseUrl: string): Promise<Recipient[]> {
+/** The signed-in customer's access token (the middleware has already checked the session). */
+async function accessToken(): Promise<string | null> {
   const supabase = await createSupabaseServer();
-  // The middleware has already checked this session with Supabase Auth on this request.
   const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
-  if (!token) redirect('/login');
-  const res = await fetch(new URL('/v1/customer/recipients', baseUrl), {
-    headers: { authorization: `Bearer ${token}` },
+  return data.session?.access_token ?? null;
+}
+
+/** A call to the API as the signed-in customer; null token means signed out. */
+export async function callApi(
+  path: string,
+  init: { method?: 'GET' | 'POST'; body?: unknown; idempotencyKey?: string } = {},
+): Promise<Response> {
+  const baseUrl = process.env.NEXUS_API_URL;
+  if (!baseUrl) {
+    return Response.json(
+      { code: 'PROVIDER_UNAVAILABLE', status: 503, title: 'API not configured' },
+      { status: 503 },
+    );
+  }
+  const token = await accessToken();
+  if (!token) return Response.json({ code: 'UNAUTHENTICATED', status: 401 }, { status: 401 });
+  return fetch(new URL(path, baseUrl), {
+    method: init.method ?? 'GET',
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(init.idempotencyKey ? { 'idempotency-key': init.idempotencyKey } : {}),
+    },
+    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     cache: 'no-store',
-    signal: AbortSignal.timeout(10_000),
+    // The name enquiry waits on the bank (11 §3: up to 8 s), so a little longer than that.
+    signal: AbortSignal.timeout(12_000),
   });
+}
+
+const banksSchema = z.object({ data: z.array(z.object({ code: z.string(), name: z.string() })) });
+export type Bank = z.infer<typeof banksSchema>['data'][number];
+
+/** M10 bank picker; empty when the API is not configured. */
+export async function listBanks(): Promise<Bank[]> {
+  if (!process.env.NEXUS_API_URL) return [];
+  const res = await callApi('/v1/customer/banks?country=NG');
+  if (res.status === 401) redirect('/login');
+  if (!res.ok) throw new Error(`API /v1/customer/banks answered ${res.status}`);
+  return banksSchema.parse(await res.json()).data;
+}
+
+async function fromApi(): Promise<Recipient[]> {
+  const res = await callApi('/v1/customer/recipients');
   if (res.status === 401) redirect('/login');
   if (!res.ok) throw new Error(`API /v1/customer/recipients answered ${res.status}`);
   // Bank recipients only: the only payout method at launch (BR-RC-08), the only one W03 shows.
@@ -51,5 +89,5 @@ async function fromApi(baseUrl: string): Promise<Recipient[]> {
 
 export function listRecipients(): Promise<Recipient[]> {
   const baseUrl = process.env.NEXUS_API_URL;
-  return baseUrl ? fromApi(baseUrl) : getCustomerApi().listRecipients();
+  return baseUrl ? fromApi() : getCustomerApi().listRecipients();
 }

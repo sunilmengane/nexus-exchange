@@ -6,3 +6,6 @@ export type { EmailMessage, EmailPort, SentMessage, SmsMessage, SmsPort } from '
 export { fxRatePort } from './fx-rates';
 export { mockFxRates } from './mocks/mock-fx-rates';
 export type { FxRate, FxRatePort, FxRates } from './ports/fx-rates';
+export { mockNameEnquiry } from './mocks/mock-name-enquiry';
+export { nameEnquiryPort } from './name-enquiry';
+export type { NameEnquiryPort, NameEnquiryRequest, NameEnquiryResult } from './ports/name-enquiry';

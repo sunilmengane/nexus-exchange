@@ -10,4 +10,7 @@ export * from './settings';
 export * from './staff/views';
 export * from './state-machines';
 export * from './transfer/status';
+export * from './recipient/name-match';
+export * from './recipient/nuban';
+export * from './transfer/reference';
 export * from './pricing/quote';

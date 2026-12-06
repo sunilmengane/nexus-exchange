@@ -49,7 +49,8 @@ select throws_ok(
   'a recipient cannot belong to another tenant''s customer'
 );
 select throws_ok(
-  $$ update recipient.recipient set status = 'DELETED' where id = 'd0000000-0000-4000-8000-00000000000a' $$,
+  $$ update recipient.recipient set status = 'DELETED', version = version + 1
+     where id = 'd0000000-0000-4000-8000-00000000000a' $$,
   '23514', null,
   'a deleted recipient always has its deleted_at'
 );
