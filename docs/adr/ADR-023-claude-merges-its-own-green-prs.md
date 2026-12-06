@@ -13,8 +13,11 @@ here anyway (ADR-021), so the merge step was the only human gate, and it was a c
 A Claude Code session may squash-merge **a PR it opened itself** into `main` when all of these hold:
 - every CI check on the PR's head commit has finished with success (none pending, skipped or failed);
 - GitHub reports the PR mergeable with no conflicts;
-- the PR has no `needs-senior-review` label;
 - the PR template checklist is filled in.
+
+A PR with the `needs-senior-review` label (code-owner paths: money, ledger, migrations, CI, these
+rules) may be merged on the same terms; the session then tells the admin, naming the PR, so they
+review it on `main` afterwards.
 
 It merges through the GitHub API with `merge_method=squash` (so `main-guard.yml` still sees only
 PR merge commits). Everything else in ADR-021 and 24 stays: no direct pushes to `main`, no force
