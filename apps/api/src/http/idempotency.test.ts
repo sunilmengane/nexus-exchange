@@ -54,7 +54,8 @@ function memoryStore() {
   return { store, rows };
 }
 
-/** A money-moving test route that counts how often it really runs. */
+/** A money-moving test route that counts how often it really runs (its own path: the real
+ *  /v1/customer/transfers refuses every request when the app has no dependencies). */
 function appWith(
   store: IdempotencyStore,
   opts: { required?: boolean; ctx?: TenantContext | null } = {},
@@ -66,8 +67,8 @@ function appWith(
     required: opts.required ?? true,
     context: () => (opts.ctx === undefined ? CTX : opts.ctx),
   });
-  app.use('/v1/customer/transfers', mw);
-  app.post('/v1/customer/transfers', async (c) => {
+  app.use('/v1/test/transfers', mw);
+  app.post('/v1/test/transfers', async (c) => {
     runs += 1;
     const body = (await c.req.json()) as { amountMinor: string; fail?: string };
     if (body.fail === 'limit') throw new AppError('LIMIT_EXCEEDED');
@@ -79,7 +80,7 @@ function appWith(
 }
 
 const post = (app: ReturnType<typeof createApp>, body: unknown, key?: string) =>
-  app.request('/v1/customer/transfers', {
+  app.request('/v1/test/transfers', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -125,8 +126,8 @@ describe('Idempotency-Key middleware (P19-03, BR-TR-04)', () => {
     const { store, rows } = memoryStore();
     rows.set(`${CTX.tenantId}/key-busy-00001`, {
       key: 'key-busy-00001',
-      route: 'POST /v1/customer/transfers',
-      requestHash: requestHash('POST', 'POST /v1/customer/transfers', '{"amountMinor":"30000"}'),
+      route: 'POST /v1/test/transfers',
+      requestHash: requestHash('POST', 'POST /v1/test/transfers', '{"amountMinor":"30000"}'),
       actorId: CTX.actorId,
     });
     const { app, runs } = appWith(store);

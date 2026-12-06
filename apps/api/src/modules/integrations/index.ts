@@ -16,3 +16,24 @@ export {
   type NormalisedProviderEvent,
   type WebhookSource,
 } from './provider-events';
+export { cardPort, type CardPortConfig } from './card';
+export {
+  MOCK_CARD_PROVIDER,
+  mockCard,
+  mockCardChallengeOutcome,
+  mockCardChargeback,
+  mockCardTokenise,
+  signMockCardWebhook,
+} from './mocks/mock-card';
+export {
+  CardWebhookSignatureError,
+  type CardDetails,
+  type CardFunding,
+  type CardPaymentRequest,
+  type CardPaymentResult,
+  type CardPaymentStatus,
+  type CardPort,
+  type CardRefundRequest,
+  type CardRefundResult,
+  type CardWebhookEvent,
+} from './ports/card';
