@@ -3,6 +3,30 @@
 export { MockInProductionError, messagingPorts, type MessagingPorts } from './messaging';
 export { DEFAULT_MOCK_OUTBOX_DIR } from './mocks/mock-messaging';
 export type { EmailMessage, EmailPort, SentMessage, SmsMessage, SmsPort } from './ports/messaging';
+export { fxRatePort } from './fx-rates';
+export { mockFxRates } from './mocks/mock-fx-rates';
+export type { FxRate, FxRatePort, FxRates } from './ports/fx-rates';
 export { mockNameEnquiry } from './mocks/mock-name-enquiry';
 export { nameEnquiryPort } from './name-enquiry';
 export type { NameEnquiryPort, NameEnquiryRequest, NameEnquiryResult } from './ports/name-enquiry';
+export { cardPort, type CardPortConfig } from './card';
+export {
+  MOCK_CARD_PROVIDER,
+  mockCard,
+  mockCardChallengeOutcome,
+  mockCardChargeback,
+  mockCardTokenise,
+  signMockCardWebhook,
+} from './mocks/mock-card';
+export {
+  CardWebhookSignatureError,
+  type CardDetails,
+  type CardFunding,
+  type CardPaymentRequest,
+  type CardPaymentResult,
+  type CardPaymentStatus,
+  type CardPort,
+  type CardRefundRequest,
+  type CardRefundResult,
+  type CardWebhookEvent,
+} from './ports/card';

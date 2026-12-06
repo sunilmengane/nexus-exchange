@@ -94,6 +94,8 @@ jobs:
           echo "SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
           echo "DATABASE_URL=postgresql://app_user.pooler-dev:local_app_user_only@127.0.0.1:56429/postgres" >> "$GITHUB_ENV"
           echo "DATABASE_URL_DIRECT=postgresql://postgres:postgres@127.0.0.1:56422/postgres" >> "$GITHUB_ENV"
+          # Platform settings (limits.min/max for live quotes, P5-02) are read on the app_platform pool.
+          echo "DATABASE_URL_PLATFORM=postgresql://app_platform.pooler-dev:local_app_platform_only@127.0.0.1:56429/postgres" >> "$GITHUB_ENV"
           echo "::add-mask::$(openssl rand -base64 32 | tee /tmp/field-key)"
           echo "FIELD_ENC_KEY=$(cat /tmp/field-key)" >> "$GITHUB_ENV" && rm /tmp/field-key
           # Customer sign-in (C2-03): alias logins keyed for this run only (OQ-38).
