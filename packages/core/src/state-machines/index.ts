@@ -4,3 +4,4 @@ export * from './approval';
 export * from './ledger-hold';
 export * from './recipient';
 export * from './transfer';
+export * from './payment-intent';
