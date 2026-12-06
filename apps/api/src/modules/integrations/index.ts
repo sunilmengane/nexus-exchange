@@ -26,6 +26,12 @@ export {
   type OpenBankingPort,
   type OpenBankingWebhookEvent,
 } from './ports/open-banking';
+  PROVIDER_EVENT_RECEIVED,
+  ingestProviderEvents,
+  type IngestResult,
+  type NormalisedProviderEvent,
+  type WebhookSource,
+} from './provider-events';
 export { cardPort, type CardPortConfig } from './card';
 export {
   MOCK_CARD_PROVIDER,
