@@ -9,3 +9,10 @@ export type { FxRate, FxRatePort, FxRates } from './ports/fx-rates';
 export { mockNameEnquiry } from './mocks/mock-name-enquiry';
 export { nameEnquiryPort } from './name-enquiry';
 export type { NameEnquiryPort, NameEnquiryRequest, NameEnquiryResult } from './ports/name-enquiry';
+export {
+  PROVIDER_EVENT_RECEIVED,
+  ingestProviderEvents,
+  type IngestResult,
+  type NormalisedProviderEvent,
+  type WebhookSource,
+} from './provider-events';
