@@ -1,0 +1,115 @@
+# SET-35 · 32 · 15 §5, §8 · 24 G-SB-02 · Migrations reach staging only through CI: when `ci` has
+# passed on a push to main, `supabase db push` runs against nexus-staging (GitHub Environment
+# `staging`). A manual run from main with reset=true rebuilds staging's schemas from migrations
+# (15 §8). It never runs seed.sql, which holds local-only role passwords and a published staff login
+# (OQ-70). Until SET-13 (Environment `staging` + secrets) and SET-15 (project nexus-staging) are done,
+# every run ends at the first step with a notice, so main stays green.
+# Vercel still deploys staging from Git on its own, not after this job (issue #115).
+name: deploy-staging
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      reset:
+        description: 'Drop and re-create staging app schemas from migrations (no seed; Auth users and Storage objects stay). Staging only.'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+# One run at a time. GitHub keeps one pending run per group: a reset queued behind a running deploy
+# can be replaced by a newer deploy, so check the run summary and re-run a reset that was cancelled.
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+env:
+  SUPABASE_CLI_VERSION: 3.0.0
+jobs:
+  migrate-staging:
+    # A main push whose ci passed, or a manual run started from main. Never another branch.
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+       && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      STAGING_PROJECT_REF: ${{ secrets.STAGING_PROJECT_REF }}
+      PRODUCTION_PROJECT_REF: ${{ vars.PRODUCTION_PROJECT_REF }}
+      RESET: ${{ github.event_name == 'workflow_dispatch' && inputs.reset }}
+      COMMIT: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - name: Staging configured? (SET-13, SET-15)
+        id: config
+        env:
+          HAS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' }}
+          HAS_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD != '' }}
+        run: |
+          if [ "$HAS_TOKEN" != "true" ] || [ "$HAS_PASSWORD" != "true" ] || [ -z "$STAGING_PROJECT_REF" ]; then
+            {
+              echo "### Staging not configured: nothing deployed"
+              echo "Create the GitHub Environment \`staging\` with the secrets SUPABASE_ACCESS_TOKEN,"
+              echo "STAGING_DB_PASSWORD and STAGING_PROJECT_REF, and the repository variable"
+              echo "PRODUCTION_PROJECT_REF (SET-13, SET-15 in docs/specs/32)."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Never production: the production ref must be known (repository variable) and differ.
+          if [ -z "$PRODUCTION_PROJECT_REF" ]; then
+            echo "::error::Set the repository variable PRODUCTION_PROJECT_REF so staging can be told apart from production."
+            exit 1
+          fi
+          if [ "$STAGING_PROJECT_REF" = "$PRODUCTION_PROJECT_REF" ]; then
+            echo "::error::STAGING_PROJECT_REF equals PRODUCTION_PROJECT_REF; refusing."
+            exit 1
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.config.outputs.ready == 'true'
+        with: { ref: '${{ env.COMMIT }}' }
+      - uses: supabase/setup-cli@v3
+        if: steps.config.outputs.ready == 'true'
+        with: { version: '${{ env.SUPABASE_CLI_VERSION }}' }
+
+      - name: Link nexus-staging and record its migrations (before)
+        if: steps.config.outputs.ready == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+        run: |
+          supabase link --project-ref "$STAGING_PROJECT_REF"
+          # The CLI keeps the linked ref here; check it is the one we meant before touching anything.
+          linked="$(cat supabase/.temp/project-ref)"
+          if [ "$linked" != "$STAGING_PROJECT_REF" ] || [ "$linked" = "$PRODUCTION_PROJECT_REF" ]; then
+            echo "::error::Linked project is not the staging ref; refusing."
+            exit 1
+          fi
+          { echo "### Staging migrations before ($COMMIT)"; echo '```'; supabase migration list --linked; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply new migrations (push)
+        if: steps.config.outputs.ready == 'true' && env.RESET != 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+        run: supabase db push --linked --yes
+
+      - name: Rebuild staging from migrations (manual reset, no seed)
+        if: steps.config.outputs.ready == 'true' && env.RESET == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+        run: supabase db reset --linked --no-seed --yes
+
+      - name: Record staging migrations (after)
+        if: steps.config.outputs.ready == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+        run: |
+          { echo "### Staging migrations after"; echo '```'; supabase migration list --linked; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      # TODO(#115): wait for the Vercel staging deploy (app after migrations), then smoke + full E2E.

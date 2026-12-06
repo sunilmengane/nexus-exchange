@@ -55,7 +55,7 @@
 | SET-32 | `ci.yml` | PR | install → lint → format → typecheck → unit → `supabase start` + migrations from scratch → `supabase test db` → integration → isolation → api-contract drift + spectral → e2e-smoke on the Vercel preview |
 | SET-33 | `security.yml` | PR + weekly | gitleaks, CodeQL, dependency review, `pnpm audit --prod` |
 | SET-34 | `e2e-money.yml` | PR touching money paths or migrations | full `@money` Playwright suite against preview |
-| SET-35 | `deploy-staging.yml` | push to `main` | `supabase db push` to staging (GitHub Environment `staging`) → wait for Vercel staging deploy → smoke + full E2E |
+| SET-35 | `deploy-staging.yml` | `ci` passed on a push to `main`; manual run from `main` with `reset` | `supabase db push` to staging (GitHub Environment `staging`) → wait for Vercel staging deploy → smoke + full E2E. **Built (6 Dec 2026): the migration half.** Without the `staging` secrets (SET-13, SET-15) it ends with a notice. It refuses unless the repository variable `PRODUCTION_PROJECT_REF` is set and differs from the staging ref. A manual `reset` re-creates the app schemas from migrations only, never `seed.sql` (OQ-70). The Vercel ordering, smoke and E2E are issue #115 |
 | SET-36 | `release.yml` | tag `v*` | approval (Environment `production`) → `supabase db push` to prod → promote/deploy prod → smoke → notify |
 | SET-37 | `nightly.yml` | schedule | `supabase db diff` drift check on staging and prod, off-platform encrypted `pg_dump` + Storage sync (15 §8), connector contract tests on sandboxes |
 
