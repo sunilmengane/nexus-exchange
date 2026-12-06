@@ -159,6 +159,7 @@ Customer   web/mobile            api (Vercel)                 Postgres/pgmq     
 | ADR-018 | Support assistant on the Anthropic API (server-side only, tool use, PII masking) | No assistant; third-party chatbot | New — scope decision **OQ-37** |
 | ADR-021 | GitHub Free private repo: compensating controls for rulesets, CODEOWNERS, push protection and CodeQL ([adr](../adr/ADR-021-github-free-compensating-controls.md)) | GitHub Pro / Team org | New — production approvals open as **OQ-58** |
 | ADR-022 | Ledger writes only through owner-rights database functions (`ledger.post_journal`, `ensure_account`, platform variants); app roles read-only under RLS ([adr](../adr/ADR-022-ledger-posting-through-database-functions.md)) | Ledger module on the `app_platform` pool; sentinel platform tenant | New (P3-01) |
+| ADR-023 | Claude squash-merges its own PRs once every CI check is green and no `needs-senior-review` label is set ([adr](../adr/ADR-023-claude-merges-its-own-green-prs.md)) | Repo admin merges every PR | New (amends ADR-021 G-GH-03) |
 
 ## 8. Fixed egress IPs (providers that allow-list)
 Vercel functions do not have fixed outbound IPs by default. Options (decision OQ-36):

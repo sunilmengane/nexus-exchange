@@ -43,7 +43,7 @@ Single test: `pnpm test <file> -t "<name>"` (one Vitest run at the root covers `
 
 ## Never do (guardrails, see 24)
 - Never use production credentials, never run commands against staging or production databases or Vercel production (`supabase db push`, `supabase link`, `vercel --prod`, `vercel promote`, `vercel env pull` for production). CI does deployments.
-- Never push to `main`, force-push, create `v*` tags, merge PRs, or change branch protection.
+- Never push to `main`, force-push, create `v*` tags, or change branch protection. Merge only your own PR, squash, once every CI check is green and no `needs-senior-review` label is set (ADR-023); never merge anyone else's.
 - Never put the Supabase **service role key** or any secret in client code, `NEXT_PUBLIC_*`, mobile, logs or tests. Only `packages/db/admin` may create a service client.
 - Never edit a merged migration; never change schema in the Supabase dashboard.
 - Never use real personal data in code, fixtures, seeds, prompts or screenshots.
@@ -70,7 +70,7 @@ Single test: `pnpm test <file> -t "<name>"` (one Vitest run at the root covers `
 - **One story (or sub-task) per branch and PR**: branch `feat/<storyId>-short-name` (also `fix/`, `chore/`, `hotfix/`; story ids from `28`, e.g. `C7-03`, `P19-01a`; never `NX-`, the transfer reference prefix) cut from fresh `main`, PR title starts with the story id. Target < 400 changed lines.
 - For each slice: spec → route + zod schema (OpenAPI) → migration (+ RLS + pgTAP) → domain + unit tests → service + integration tests → UI → E2E → docs.
 - Reference ids in code and tests: story (`C7-03`), rule (`BR-FX-01`), edge case (`EC-QT-04`), screen (`M11`). Edge-case test names start with the EC id. Page components start with `// story: C7-03 · screen: M11`.
-- **GitHub Free (ADR-021):** GitHub enforces no branch protection, required checks or CODEOWNERS here. Never merge, push to `main`, push `v*` tags or bypass hooks; report any red check or `needs-senior-review` label instead of working around it. Run `git config core.hooksPath .githooks` once per clone.
+- **GitHub Free (ADR-021):** GitHub enforces no branch protection, required checks or CODEOWNERS here. Never push to `main`, push `v*` tags or bypass hooks; merge only as ADR-023 allows, and report any red check or `needs-senior-review` label instead of working around it. Run `git config core.hooksPath .githooks` once per clone.
 - Fill in the PR template checklist; run Claude review on the diff; a human approves; CODEOWNERS paths need their owner.
 - Ask before: changing the stack, adding a dependency (native code especially), changing ledger templates, relaxing any rule above, adding scope not in the specs.
 
