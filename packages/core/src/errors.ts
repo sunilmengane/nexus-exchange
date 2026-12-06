@@ -53,6 +53,10 @@ export const ERRORS = define({
   BANK_DISABLED: { status: 422, title: 'Bank not available' },
   INSUFFICIENT_FUNDS: { status: 422, title: 'Insufficient funds' },
   PAYMENT_METHOD_UNAVAILABLE: { status: 422, title: 'Payment method not available' },
+  /** C8-05 · BR-PI-10: nothing was taken; the decline code is logged, never returned. */
+  CARD_DECLINED: { status: 402, title: 'Card declined' },
+  /** C8-05 · BR-PI-10: three declines in 24 h on this card; `retryAfter` says until when. */
+  CARD_TEMPORARILY_BLOCKED: { status: 429, title: 'Card temporarily blocked' },
   PRICING_OUT_OF_BOUNDS: { status: 422, title: 'Outside the allowed range' },
   DOCUMENT_REJECTED: { status: 422, title: 'Document rejected' },
   PROVIDER_UNAVAILABLE: { status: 503, title: 'A partner service is unavailable' },

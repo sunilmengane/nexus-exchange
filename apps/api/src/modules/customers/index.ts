@@ -15,3 +15,4 @@ export {
   type TierLimit,
 } from './get-customer';
 export { customerType } from './customer-type';
+export { customerLegalName } from './customer-name';
