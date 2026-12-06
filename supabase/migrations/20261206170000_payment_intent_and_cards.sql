@@ -213,3 +213,15 @@ grant select on payment.payment_intent_status_history to app_user, app_platform;
 grant select, insert on payment.card_decline to app_user, app_platform;
 grant select on payment.card_token, payment.payment_intent, payment.payment_intent_status_history,
   payment.card_decline to app_readonly;
+
+-- (4) Webhooks carry our reference (the intent id) but no tenant. Their processing runs as SYSTEM
+--     inside withTenant() for the intent's tenant, which it learns here: only the tenant id, nothing
+--     else about the intent.
+create function payment.payment_intent_tenant(p_intent_id uuid) returns uuid
+language sql
+stable
+security definer
+set search_path = ''
+as $$ select tenant_id from payment.payment_intent where id = p_intent_id $$;
+revoke all on function payment.payment_intent_tenant(uuid) from public, anon, authenticated;
+grant execute on function payment.payment_intent_tenant(uuid) to app_user, app_platform;

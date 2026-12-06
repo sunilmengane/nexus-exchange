@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(15);
+select plan(16);
 
 create temporary table enc as select 'enc:v1:AAAAAAAAAAAAAAAA:BBBBBBBBBBBBBBBBBBBBBB:Q0lQSEVS'::text as v;
 grant select on enc to app_user;
@@ -122,6 +122,12 @@ select results_eq(
   'a customer sees only their own payment intents'
 );
 select is((select count(*)::int from payment.card_token), 0, 'and not another customer''s saved card');
+
+select is(
+  payment.payment_intent_tenant('f0000000-0000-4000-8000-00000000000b'),
+  'b0000000-0000-4000-8000-00000000000b'::uuid,
+  'a webhook can learn an intent''s tenant, and only that'
+);
 
 select * from finish();
 rollback;
