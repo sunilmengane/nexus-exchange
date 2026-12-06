@@ -7,6 +7,7 @@ import { requestContext, type AppEnv } from './http/context';
 import { logUnexpected, problem, problemSchema, toAppError } from './http/problem';
 import { registerAuthHookRoutes, type AuthHookDeps } from './http/routes/auth-hooks';
 import { registerHealthRoutes, type HealthCheck } from './http/routes/health';
+import { registerCustomerQuoteRoutes, type QuoteRouteDeps } from './http/routes/customer-quotes';
 import {
   registerAddRecipientRoutes,
   registerCustomerRecipientRoutes,
@@ -24,6 +25,8 @@ export interface AppDeps {
   /** /v1/tenant/* (T2-01): auth, the app_user pool and the field-encryption keyring. Without it the
    *  routes still exist (and are in the contract) but refuse every request with 401. */
   tenant?: TenantRouteDeps;
+  /** POST /v1/customer/quotes/indicative (P5-02); without it the route refuses every request with 401. */
+  quotes?: QuoteRouteDeps;
   /** /v1/customer/* (C6-01): auth, the app_user pool and the keyring. Without it the routes still
    *  exist (and are in the contract) but refuse every request with 401. */
   customer?: CustomerRouteDeps;
@@ -70,6 +73,7 @@ export function createApp(deps: AppDeps = {}) {
   registerCustomerRecipientRoutes(app, deps.customer);
   registerAddRecipientRoutes(app, deps.customer);
   registerCustomerLoginRoute(app, deps.customerLogin);
+  registerCustomerQuoteRoutes(app, deps.quotes);
   registerAuthHookRoutes(app, deps.authHooks);
   // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).
   if (deps.worker) registerJobRoutes(app, deps.worker);

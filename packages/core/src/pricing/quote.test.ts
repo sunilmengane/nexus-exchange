@@ -6,6 +6,7 @@ import {
   fees,
   fxRevenue,
   pickFeeBand,
+  rateDisplay,
   priceQuote,
   sendForReceive,
   usableRates,
@@ -204,5 +205,13 @@ describe('priceQuote', () => {
 
   it('refuses an amount no fee band covers', () => {
     expect(() => priceQuote({ ...input, feeBand: () => null })).toThrow(AppError);
+  });
+});
+
+describe('rateDisplay (BR-MN-04)', () => {
+  it('cuts NGN rates to 2 decimals and major pairs to 4, never rounding up', () => {
+    expect(rateDisplay('1976', 'NGN')).toBe('1976.00');
+    expect(rateDisplay('1976.054999', 'NGN')).toBe('1976.05');
+    expect(rateDisplay('1.168799', 'EUR')).toBe('1.1687');
   });
 });
