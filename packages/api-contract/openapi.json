@@ -1580,17 +1580,7 @@
             }
           },
           "403": {
-            "description": "Not a customer, or FEATURE_NOT_ENABLED for this brand",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "MODULE_DISABLED",
+            "description": "Not a customer",
             "content": {
               "application/problem+json": {
                 "schema": {

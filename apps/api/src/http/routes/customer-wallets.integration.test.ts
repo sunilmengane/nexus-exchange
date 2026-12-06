@@ -253,13 +253,13 @@ describe('GET /v1/customer/wallets (C9-01)', () => {
     expect(rows[0]?.n).toBe(1);
   });
 
-  it('rule 10: modules.wallet Off answers 503 MODULE_DISABLED, tenant Off 403', async () => {
-    walletSwitch = { enabled: false, disabledBy: 'PLATFORM' };
-    const off = await get(tunde);
-    expect(off.status).toBe(503);
-    expect(((await off.json()) as { code: string }).code).toBe('MODULE_DISABLED');
+  it('EC-WL-07: with wallets switched off, balances stay visible', async () => {
     walletSwitch = { enabled: false, disabledBy: 'TENANT' };
-    expect((await get(tunde)).status).toBe(403);
+    const res = await get(tunde);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { data: Wallet[] }).data[0]).toMatchObject({
+      balance: { amountMinor: '482055' },
+    });
     walletSwitch = { enabled: true };
   });
 });

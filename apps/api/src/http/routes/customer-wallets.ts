@@ -1,9 +1,10 @@
 // story: C9-01, P7-01 · screens M08, M21, W01, W05 · 11 §3 (GET /customer/wallets) · BR-WL-01, BR-WL-03
 // · rules 1, 4, 10 · The signed-in customer's wallet balances. Customers only; the query runs in
 // withTenant() for their tenant and customer (from their account, never the request), so RLS shows
-// them only their own wallets. Guarded by the modules.wallet switch (platform Off answers 503
-// MODULE_DISABLED, tenant Off 403 FEATURE_NOT_ENABLED). Without auth configuration (unit tests,
-// contract generation) every request is refused with 401.
+// them only their own wallets. Balances stay readable with modules.wallet Off (EC-WL-07: no new
+// top-ups, but money already held can still be seen, spent and withdrawn; BR-ST-05: switches guard
+// only routes that start new work). Without auth configuration (unit tests, contract generation)
+// every request is refused with 401.
 import { AppError } from '@nexus/core';
 import { withTenant, type Kysely } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
@@ -13,14 +14,13 @@ import { listWallets } from '../../modules/wallet';
 import { authenticate, requireCustomer, tenantContextOf, type AuthDeps } from '../auth';
 import type { AppEnv } from '../context';
 import { problemSchema } from '../problem';
-import { requireSwitch } from '../switches';
 
 export interface WalletRouteDeps {
   auth: AuthDeps;
   /** app_user pool (DATABASE_URL). */
   db: Kysely<unknown>;
-  /** modules.wallet (rule 10). Without it the wallet routes answer 503 MODULE_DISABLED: a switch
-   *  that cannot be read is treated as Off. */
+  /** modules.wallet (rule 10) for routes that start new work (top-ups, C9-02). Without it those
+   *  answer 503 MODULE_DISABLED: a switch that cannot be read is treated as Off. */
   switches?: SwitchResolver;
 }
 
@@ -60,20 +60,12 @@ const listRoute = createRoute({
       description: 'One entry per wallet currency, GBP first; a currency not yet used reads zero',
       content: { 'application/json': { schema: z.object({ data: z.array(walletSchema) }) } },
     },
-    ...problems({
-      401: 'Not signed in',
-      403: 'Not a customer, or FEATURE_NOT_ENABLED for this brand',
-      503: 'MODULE_DISABLED',
-    }),
+    ...problems({ 401: 'Not signed in', 403: 'Not a customer' }),
   },
 });
 
 const refuseAll: MiddlewareHandler<AppEnv> = async () => {
   throw new AppError('UNAUTHENTICATED');
-};
-
-const disabled: MiddlewareHandler<AppEnv> = async () => {
-  throw new AppError('MODULE_DISABLED');
 };
 
 const amount = (minor: bigint, currency: 'GBP' | 'EUR') => ({
@@ -85,9 +77,6 @@ export function registerCustomerWalletRoutes(app: OpenAPIHono<AppEnv>, deps?: Wa
   const guard = deps ? authenticate(deps.auth) : refuseAll;
   app.use('/v1/customer/wallets', guard);
   app.use('/v1/customer/wallets/*', guard);
-  const walletSwitch = deps?.switches ? requireSwitch(deps.switches, 'modules.wallet') : disabled;
-  app.use('/v1/customer/wallets', requireCustomer(), walletSwitch);
-  app.use('/v1/customer/wallets/*', requireCustomer(), walletSwitch);
 
   app.openapi(listRoute, async (c) => {
     if (!deps) throw new AppError('UNAUTHENTICATED');
