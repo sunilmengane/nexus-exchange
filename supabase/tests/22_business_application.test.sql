@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(18);
+select plan(19);
 
 create temporary table enc as select 'enc:v1:AAAAAAAAAAAAAAAA:BBBBBBBBBBBBBBBBBBBBBB:Q0lQSEVS'::text as v;
 grant select on enc to app_user;
@@ -44,6 +44,11 @@ select is(
   (select biz_role from customer.business_role('e0000000-0000-4000-8000-00000000000a', 'c0000000-0000-4000-8000-000000000000')),
   'OWNER',
   'business_role: the owner may act for their business'
+);
+select results_eq(
+  $$ select legal_name from customer.my_businesses('e0000000-0000-4000-8000-00000000000a') $$,
+  array['Test Foods Ltd'],
+  'my_businesses lists the businesses an account acts for'
 );
 select is_empty(
   $$ select * from customer.business_role('e0000000-0000-4000-8000-00000000000a', 'c0000000-0000-4000-8000-00000000000a') $$,

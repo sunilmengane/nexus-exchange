@@ -29,6 +29,10 @@ alter table customer.business
   -- Option keys of the B01 selects (i18n), never free text.
   add column monthly_volume_band text check (monthly_volume_band ~ '^[A-Z0-9_]{1,40}$'),
   add column purpose text check (purpose ~ '^[A-Z0-9_]{1,40}$');
+-- One business account per registered company per tenant (a second application is refused).
+create unique index business_registration_unique
+  on customer.business (tenant_id, registration_country, registration_number)
+  where registration_number is not null;
 
 -- (2) The application.
 create table customer.business_application (
@@ -320,3 +324,19 @@ create function customer.next_business_ref() returns text
   as $$ select 'BUS-' || pg_catalog.nextval('customer.business_ref_seq')::text $$;
 revoke execute on function customer.next_business_ref() from public, anon, authenticated;
 grant execute on function customer.next_business_ref() to app_user, app_platform;
+
+-- (7) The businesses an account acts for, with their application state (website sidebar, B04).
+create function customer.my_businesses(account uuid)
+  returns table (business_id uuid, legal_name text, biz_role text, application_status text)
+  language sql stable security definer set search_path = ''
+  as $$
+  select c.id, b.legal_name, cu.biz_role, a.status
+  from customer.customer_user cu
+  join customer.customer c on c.id = cu.customer_id and c.tenant_id = cu.tenant_id and c.type = 'BUSINESS'
+  join customer.business b on b.customer_id = c.id
+  left join customer.business_application a on a.business_customer_id = c.id
+  where cu.user_id = account and cu.status <> 'REMOVED'
+  order by b.legal_name
+$$;
+revoke execute on function customer.my_businesses(uuid) from public, anon, authenticated;
+grant execute on function customer.my_businesses(uuid) to app_user;

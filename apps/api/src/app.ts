@@ -17,6 +17,7 @@ import {
   registerCustomerTransferRoutes,
   type TransferRouteDeps,
 } from './http/routes/customer-transfers';
+import { registerCustomerBusinessRoutes } from './http/routes/customer-business';
 import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
 import { registerJobRoutes, type WorkerDeps } from './worker/routes';
@@ -78,6 +79,7 @@ export function createApp(deps: AppDeps = {}) {
   registerTenantCustomerRoutes(app, deps.tenant);
   registerCustomerRecipientRoutes(app, deps.customer);
   registerAddRecipientRoutes(app, deps.customer);
+  registerCustomerBusinessRoutes(app, deps.customer);
   registerCustomerLoginRoute(app, deps.customerLogin);
   registerCustomerQuoteRoutes(app, deps.quotes);
   registerCustomerTransferRoutes(app, deps.transfers);
