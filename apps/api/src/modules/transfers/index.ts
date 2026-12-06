@@ -11,3 +11,10 @@ export {
   type PayInMethod,
   type TransferDeps,
 } from './create-transfer';
+export {
+  startTransferPayment,
+  type PayByBank,
+  type PayTransferDeps,
+  type PaymentStartedView,
+} from './pay-transfer';
+export { customerTransfer } from './transfer-view';

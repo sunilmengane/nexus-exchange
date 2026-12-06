@@ -1,4 +1,5 @@
-// story: C7-07, P4-01 · screen W02 · 11 §3.2 (POST /v1/customer/transfers, /{id}/cancel), §5 ·
+// story: C7-07, C7-08, P4-01 · screens W02, W03 · 11 §3.2 (POST /v1/customer/transfers, GET /{id},
+// /{id}/payment, /{id}/cancel), §5 ·
 // BR-TR-01, BR-TR-02, BR-TR-04, BR-QT-02 · rules 3, 4, 5, 8, 11, 12
 // The customer confirms Send money: the quote is locked and the transfer created, waiting for
 // payment; or they cancel before paying. Customers only; Idempotency-Key required on create (BR-TR-04,
@@ -10,7 +11,15 @@ import type { MiddlewareHandler } from 'hono';
 import type { IdempotencyStore } from '../../modules/jobs';
 import type { FxRatePort } from '../../modules/integrations';
 import type { SettingsService } from '../../modules/platform-settings';
-import { PAY_IN_METHODS, PURPOSES, cancelTransfer, createTransfer } from '../../modules/transfers';
+import {
+  PAY_IN_METHODS,
+  PURPOSES,
+  cancelTransfer,
+  createTransfer,
+  customerTransfer,
+  startTransferPayment,
+  type PayTransferDeps,
+} from '../../modules/transfers';
 import type { TenantKeyring, TenantKeys } from '../../security';
 import { authenticate, requireCustomer, tenantContextOf, type AuthDeps } from '../auth';
 import type { AppEnv } from '../context';
@@ -26,6 +35,8 @@ export interface TransferRouteDeps {
   rates: FxRatePort;
   settings: Pick<SettingsService, 'get'>;
   idempotency: IdempotencyStore;
+  /** Pay by bank (C7-08); without it paying answers 503 PAYMENT_METHOD_UNAVAILABLE. */
+  payment?: Omit<PayTransferDeps, 'now'>;
 }
 
 const moneySchema = z.object({ amountMinor: z.string().regex(/^\d+$/), currency: z.string() });
@@ -183,5 +194,93 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
       run(deps, ctx),
     );
     return c.json(cancelled, 200);
+  });
+
+  const getRoute = createRoute({
+    method: 'get',
+    path: '/v1/customer/transfers/{id}',
+    tags: ['customer'],
+    summary: 'One of my transfers, as I see it (W03 tracking)',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer()] as const,
+    request: { params: z.object({ id: z.uuid() }) },
+    responses: {
+      200: {
+        description: 'The transfer',
+        content: { 'application/json': { schema: transferSchema } },
+      },
+      ...problems({ 401: 'Not signed in', 403: 'Not a customer', 404: 'Not found' }),
+    },
+  });
+
+  app.openapi(getRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    return c.json(await customerTransfer(ctx, c.req.valid('param').id, run(deps, ctx)), 200);
+  });
+
+  const payRoute = createRoute({
+    method: 'post',
+    path: '/v1/customer/transfers/{id}/payment',
+    tags: ['customer'],
+    summary: 'Start paying: pay by bank sends me to my bank (C7-08, W02)',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer(), idem] as const,
+    request: {
+      params: z.object({ id: z.uuid() }),
+      headers: z.object({ 'idempotency-key': z.string().min(8).max(128) }),
+      body: {
+        content: {
+          'application/json': {
+            schema: z
+              .object({ method: z.literal('OPEN_BANKING'), bankId: z.string().min(1).max(100) })
+              .openapi('StartPaymentRequest'),
+          },
+        },
+        required: true,
+      },
+    },
+    responses: {
+      200: {
+        description: 'Send the customer to redirectUrl; the outcome arrives by webhook (BR-PI-05)',
+        content: {
+          'application/json': {
+            schema: z
+              .object({
+                paymentIntentId: z.uuid(),
+                method: z.literal('OPEN_BANKING'),
+                redirectUrl: z.url(),
+              })
+              .openapi('PaymentStarted'),
+          },
+        },
+      },
+      ...problems({
+        400: 'Invalid request or missing Idempotency-Key',
+        401: 'Not signed in',
+        403: 'Not a customer',
+        404: 'Not found',
+        409: 'QUOTE_EXPIRED (refresh the quote, BR-QT-06), INVALID_STATE_TRANSITION, CONFLICT_VERSION or IDEMPOTENCY_KEY_REUSED',
+        422: 'PAYMENT_METHOD_UNAVAILABLE',
+      }),
+    },
+  });
+
+  app.openapi(payRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    if (!deps.payment) throw new AppError('PAYMENT_METHOD_UNAVAILABLE');
+    const ctx = tenantContextOf(actor);
+    const { requestId, ip, userAgent } = c.get('ctx');
+    const started = await startTransferPayment(
+      deps.payment,
+      ctx,
+      { requestId, ip, userAgent },
+      c.req.valid('param').id,
+      c.req.valid('json'),
+      run(deps, ctx),
+    );
+    return c.json(started, 200);
   });
 }

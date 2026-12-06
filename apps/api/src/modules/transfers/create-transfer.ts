@@ -49,7 +49,7 @@ const PAY_IN_SETTING = {
 } as const;
 
 /** The 07 §1.2 moves a customer may start from each state (11 §5 Transfer.actions). */
-const CUSTOMER_ACTIONS: Partial<Record<TransferStatus, readonly ('PAY' | 'CANCEL')[]>> = {
+export const CUSTOMER_ACTIONS: Partial<Record<TransferStatus, readonly ('PAY' | 'CANCEL')[]>> = {
   AWAITING_PAYMENT: ['PAY', 'CANCEL'],
 };
 

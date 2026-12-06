@@ -15,6 +15,7 @@ import {
   fxRatePort,
   messagingPorts,
   nameEnquiryPort,
+  openBankingPort,
 } from './modules/integrations';
 import { createIdempotencyStore, type IdempotencyDb } from './modules/jobs';
 import {
@@ -107,9 +108,37 @@ function quotesOrNothing(
             rates,
             settings,
             idempotency: createIdempotencyStore(database as unknown as Kysely<IdempotencyDb>),
+            ...payByBankOrNothing(),
           },
         }
       : {}),
+  };
+}
+
+/** C8-01: pay by bank (mock only so far). Without it paying answers PAYMENT_METHOD_UNAVAILABLE. */
+const openBanking = (() => {
+  try {
+    return openBankingPort(env.CONNECTOR_MODE, {
+      mockWebhookSecret: env.MOCK_OPEN_BANKING_WEBHOOK_SECRET,
+      mockAuthUrl: env.MOCK_OPEN_BANKING_AUTH_URL,
+    });
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    return null;
+  }
+})();
+
+/** Where a bank sends the customer back: the customer website's transfer page (BR-PI-05). */
+const customerWebUrl = env.CUSTOMER_WEB_URL ?? 'http://localhost:3000';
+
+function payByBankOrNothing() {
+  if (!openBanking) return {};
+  return {
+    payment: {
+      openBanking,
+      returnUrl: (transferId: string) =>
+        new URL(`/transfers/${encodeURIComponent(transferId)}`, customerWebUrl).toString(),
+    },
   };
 }
 
@@ -126,6 +155,8 @@ function nameEnquiryOrNothing() {
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
   healthChecks: db ? [databaseHealthCheck(db)] : [],
+  // P6-02: provider webhooks in, stored on the platform pool.
+  ...(platformDb && openBanking ? { webhooks: { platformDb, sources: [openBanking] } } : {}),
   ...(db && env.SUPABASE_URL && keyring
     ? {
         tenant: {
