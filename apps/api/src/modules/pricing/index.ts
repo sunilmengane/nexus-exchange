@@ -2,7 +2,10 @@
 export {
   INDICATIVE_QUOTE_SECONDS,
   createIndicativeQuote,
+  prepareQuoteLock,
   type IndicativeQuoteInput,
   type QuoteDeps,
+  type QuoteLock,
+  type QuoteSnapshot,
   type QuoteView,
 } from './indicative-quote';
