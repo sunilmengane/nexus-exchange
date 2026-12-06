@@ -8,6 +8,7 @@ import { logUnexpected, problem, problemSchema, toAppError } from './http/proble
 import { registerAuthHookRoutes, type AuthHookDeps } from './http/routes/auth-hooks';
 import { registerHealthRoutes, type HealthCheck } from './http/routes/health';
 import {
+  registerAddRecipientRoutes,
   registerCustomerRecipientRoutes,
   type CustomerRouteDeps,
 } from './http/routes/customer-recipients';
@@ -67,6 +68,7 @@ export function createApp(deps: AppDeps = {}) {
   registerHealthRoutes(app, deps.healthChecks ?? []);
   registerTenantCustomerRoutes(app, deps.tenant);
   registerCustomerRecipientRoutes(app, deps.customer);
+  registerAddRecipientRoutes(app, deps.customer);
   registerCustomerLoginRoute(app, deps.customerLogin);
   registerAuthHookRoutes(app, deps.authHooks);
   // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).

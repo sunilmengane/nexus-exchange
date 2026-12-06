@@ -10,7 +10,8 @@ import { databaseActorResolver, supabaseTokenVerifier } from './http/auth';
 import { accountRecipientResolver } from './http/routes/auth-hooks';
 import { supabasePasswordAuth } from './http/routes/me-login';
 import { hookSecretKey } from './http/standard-webhook';
-import { MockInProductionError, messagingPorts } from './modules/integrations';
+import { MockInProductionError, messagingPorts, nameEnquiryPort } from './modules/integrations';
+import { createIdempotencyStore, type IdempotencyDb } from './modules/jobs';
 import {
   createPlatformSettingsLoader,
   createSettingsService,
@@ -71,6 +72,16 @@ function authHooksOrNothing(database: NonNullable<typeof db>) {
   }
 }
 
+/** C6-02: the name enquiry port (mock only so far); without it adding a recipient answers 503. */
+function nameEnquiryOrNothing() {
+  try {
+    return { nameEnquiry: nameEnquiryPort(env.CONNECTOR_MODE) };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    return {};
+  }
+}
+
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
   healthChecks: db ? [databaseHealthCheck(db)] : [],
@@ -93,6 +104,8 @@ const app = createApp({
             resolveActor: databaseActorResolver(db),
           },
           keyring,
+          ...nameEnquiryOrNothing(),
+          idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
         },
       }
     : {}),

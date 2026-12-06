@@ -222,9 +222,9 @@ async function seed(admin: Kysely<unknown>) {
 
     // C6-01: Tunde's saved recipients (FAKE names and account numbers, encrypted like real ones).
     const RECIPIENTS = [
-      [1, 'Mama', 'Adebayo', '058', 'GTBank', '0123456789', 'FAMILY', true],
-      [2, 'Kunle', 'Adebayo', '044', 'Access Bank', '0987654321', 'FAMILY', false],
-      [3, 'Ngozi', 'Eze', '057', 'Zenith Bank', '1122334455', 'FRIEND', false],
+      [1, 'Mama', 'Adebayo', '058', 'GTBank', '0123456785', 'FAMILY', true],
+      [2, 'Kunle', 'Adebayo', '044', 'Access Bank', '0987654326', 'FAMILY', false],
+      [3, 'Ngozi', 'Eze', '057', 'Zenith Bank', '1122334457', 'FRIEND', false],
     ] as const;
     for (const [
       n,
