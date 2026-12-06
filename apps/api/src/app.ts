@@ -12,6 +12,7 @@ import {
   registerCustomerRecipientRoutes,
   type CustomerRouteDeps,
 } from './http/routes/customer-recipients';
+import { registerCustomerWalletRoutes, type WalletRouteDeps } from './http/routes/customer-wallets';
 import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
 import { registerJobRoutes, type WorkerDeps } from './worker/routes';
@@ -27,6 +28,8 @@ export interface AppDeps {
   /** /v1/customer/* (C6-01): auth, the app_user pool and the keyring. Without it the routes still
    *  exist (and are in the contract) but refuse every request with 401. */
   customer?: CustomerRouteDeps;
+  /** /v1/customer/wallets (C9-01); without it the routes refuse every request with 401. */
+  wallet?: WalletRouteDeps;
   /** POST /v1/me/login (C2-03); without it the route refuses every request with 401. */
   customerLogin?: CustomerLoginDeps;
   /** Supabase Auth Send Email / Send SMS hooks (P22-04); without them both answer 401. */
@@ -69,6 +72,7 @@ export function createApp(deps: AppDeps = {}) {
   registerTenantCustomerRoutes(app, deps.tenant);
   registerCustomerRecipientRoutes(app, deps.customer);
   registerAddRecipientRoutes(app, deps.customer);
+  registerCustomerWalletRoutes(app, deps.wallet);
   registerCustomerLoginRoute(app, deps.customerLogin);
   registerAuthHookRoutes(app, deps.authHooks);
   // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).
