@@ -77,7 +77,7 @@ function authHooksOrNothing(database: NonNullable<typeof db>) {
   }
 }
 
-/** P5-02: live prices need the FX rate port; only the mock exists yet (rule 9, EC-ST-14). */
+/** P5-02, C7-07: live prices and transfers need the FX rate port; only the mock exists yet (rule 9, EC-ST-14). */
 function quotesOrNothing(
   database: NonNullable<typeof db>,
   auth: { verifyToken: NonNullable<typeof verifyToken> },
@@ -91,13 +91,25 @@ function quotesOrNothing(
     console.error(JSON.stringify({ level: 'error', msg: 'FX rates not configured' }));
     return {};
   }
+  const quoteAuth = {
+    verifyToken: auth.verifyToken,
+    resolveActor: databaseActorResolver(database),
+  };
   return {
-    quotes: {
-      db: database,
-      auth: { verifyToken: auth.verifyToken, resolveActor: databaseActorResolver(database) },
-      rates,
-      settings,
-    },
+    quotes: { db: database, auth: quoteAuth, rates, settings },
+    // C7-07: creating a transfer locks a quote, so it needs the same rates and settings.
+    ...(keyring
+      ? {
+          transfers: {
+            db: database,
+            auth: quoteAuth,
+            keyring,
+            rates,
+            settings,
+            idempotency: createIdempotencyStore(database as unknown as Kysely<IdempotencyDb>),
+          },
+        }
+      : {}),
   };
 }
 

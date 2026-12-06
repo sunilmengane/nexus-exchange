@@ -7,6 +7,7 @@ import { Card, EmptyState, PageHeader } from '@nexus/ui';
 import type { Metadata } from 'next';
 import { SendMoneyForm } from '../../../components/send/send-money-form';
 import { getCustomerApi } from '../../../lib/api/customer-api';
+import { listRecipients } from '../../../lib/api/recipients-source';
 
 export const metadata: Metadata = { title: t('customer.nav.send') };
 export const dynamic = 'force-dynamic';
@@ -21,7 +22,7 @@ export default async function SendPage({
   const api = getCustomerApi();
   const [params, recipients, limits, wallets, corridors, tenant] = await Promise.all([
     searchParams,
-    api.listRecipients(),
+    listRecipients(),
     api.getLimits(),
     api.listWallets(),
     api.listCorridors(),
