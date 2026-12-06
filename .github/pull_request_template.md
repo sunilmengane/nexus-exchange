@@ -17,6 +17,6 @@ Checklist:
 
 Before merge (GitHub Free, ADR-021: nothing below is enforced by GitHub):
 - [ ] all CI checks green
-- [ ] `needs-senior-review` label: senior review done, or label absent
+- [ ] `needs-senior-review` label: senior review done, label absent, or Claude's own PR merged under ADR-023 and flagged for review on `main`
 
 Claude review addressed: [ ] yes

@@ -71,7 +71,7 @@ Single test: `pnpm test <file> -t "<name>"` (one Vitest run at the root covers `
 - For each slice: spec → route + zod schema (OpenAPI) → migration (+ RLS + pgTAP) → domain + unit tests → service + integration tests → UI → E2E → docs.
 - Reference ids in code and tests: story (`C7-03`), rule (`BR-FX-01`), edge case (`EC-QT-04`), screen (`M11`). Edge-case test names start with the EC id. Page components start with `// story: C7-03 · screen: M11`.
 - **GitHub Free (ADR-021):** GitHub enforces no branch protection, required checks or CODEOWNERS here. Never push to `main`, push `v*` tags or bypass hooks; merge only as ADR-023 allows, and report any red check instead of working around it. Run `git config core.hooksPath .githooks` once per clone.
-- Fill in the PR template checklist; run Claude review on the diff; a human approves; CODEOWNERS paths need their owner.
+- Fill in the PR template checklist; run Claude review on the diff; Sunil reviews, before the merge or on `main` after it (ADR-023), and CODEOWNERS paths need his review.
 - Ask before: changing the stack, adding a dependency (native code especially), changing ledger templates, relaxing any rule above, adding scope not in the specs.
 
 ## Definition of done
