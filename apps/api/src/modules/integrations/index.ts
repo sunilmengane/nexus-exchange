@@ -26,6 +26,7 @@ export {
   type OpenBankingPort,
   type OpenBankingWebhookEvent,
 } from './ports/open-banking';
+export {
   PROVIDER_EVENT_RECEIVED,
   ingestProviderEvents,
   type IngestResult,
