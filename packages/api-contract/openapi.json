@@ -676,6 +676,264 @@
           "customerStatus"
         ]
       },
+      "CustomerKybStatus": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "checking",
+              "waitingForPeople",
+              "inReview",
+              "actionNeeded",
+              "approved",
+              "notApproved"
+            ]
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "success",
+              "info",
+              "warning",
+              "neutral"
+            ]
+          },
+          "editable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "label",
+          "tone",
+          "editable"
+        ],
+        "description": "The application as the business sees it (rule 12): never a reason."
+      },
+      "RegistrySearchHit": {
+        "type": "object",
+        "properties": {
+          "registrationNumber": {
+            "type": "string"
+          },
+          "legalName": {
+            "type": "string"
+          },
+          "companyStatus": {
+            "type": "string"
+          },
+          "incorporatedOn": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "registrationNumber",
+          "legalName",
+          "companyStatus",
+          "incorporatedOn"
+        ]
+      },
+      "BusinessApplication": {
+        "type": "object",
+        "properties": {
+          "businessId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "applicationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "customerRef": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "customerStatus": {
+            "$ref": "#/components/schemas/CustomerKybStatus"
+          },
+          "company": {
+            "type": "object",
+            "properties": {
+              "legalName": {
+                "type": "string"
+              },
+              "registrationNumber": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "companyType": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "incorporatedOn": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "registeredAddress": {},
+              "sicCodes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "legalName",
+              "registrationNumber",
+              "companyType",
+              "incorporatedOn",
+              "sicCodes"
+            ]
+          },
+          "answers": {
+            "type": "object",
+            "properties": {
+              "tradingName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "website": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "monthlyVolumeBand": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "purpose": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "tradingName",
+              "website",
+              "monthlyVolumeBand",
+              "purpose"
+            ]
+          },
+          "applicantIsDirector": {
+            "type": "boolean"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BusinessPerson"
+            }
+          },
+          "peopleProgress": {
+            "type": "object",
+            "properties": {
+              "required": {
+                "type": "integer"
+              },
+              "verified": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "required",
+              "verified"
+            ]
+          },
+          "submittedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decisionDueAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "businessId",
+          "applicationId",
+          "customerRef",
+          "version",
+          "customerStatus",
+          "company",
+          "answers",
+          "applicantIsDirector",
+          "people",
+          "peopleProgress",
+          "submittedAt",
+          "decisionDueAt"
+        ]
+      },
+      "BusinessPerson": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "isDirector": {
+            "type": "boolean"
+          },
+          "ownershipPct": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isApplicant": {
+            "type": "boolean"
+          },
+          "fromRegistry": {
+            "type": "boolean"
+          },
+          "mustVerify": {
+            "type": "boolean"
+          },
+          "verification": {
+            "type": "string",
+            "enum": [
+              "NOT_STARTED",
+              "INVITED",
+              "IN_PROGRESS",
+              "VERIFIED",
+              "FAILED"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "isDirector",
+          "ownershipPct",
+          "isApplicant",
+          "fromRegistry",
+          "mustVerify",
+          "verification"
+        ]
+      },
       "CustomerSession": {
         "type": "object",
         "properties": {
@@ -1831,6 +2089,530 @@
           },
           "503": {
             "description": "PROVIDER_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/businesses": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Businesses the signed-in person acts for (website sidebar, B04)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "By name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "businessId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "legalName": {
+                            "type": "string"
+                          },
+                          "bizRole": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "applicationStatus": {
+                            "$ref": "#/components/schemas/CustomerKybStatus"
+                          }
+                        },
+                        "required": [
+                          "businessId",
+                          "legalName",
+                          "bizRole",
+                          "applicationStatus"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/business/registry-search": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Find a company in the registry by name or number (B01, C4-01)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "country": {
+                    "type": "string",
+                    "enum": [
+                      "GB"
+                    ]
+                  },
+                  "query": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 160
+                  }
+                },
+                "required": [
+                  "country",
+                  "query"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "At most 10 companies",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RegistrySearchHit"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PROVIDER_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/business": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Start a business account application for a registered company (B01, C4-10)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "country": {
+                    "type": "string",
+                    "enum": [
+                      "GB"
+                    ]
+                  },
+                  "registrationNumber": {
+                    "type": "string",
+                    "pattern": "^[A-Z0-9]{6,10}$/i"
+                  },
+                  "applicantOfficerRef": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "description": "The registry officer the applicant is; null for an authorised person, who uploads a letter of authority (BR-KYB-07)."
+                  }
+                },
+                "required": [
+                  "country",
+                  "registrationNumber",
+                  "applicantOfficerRef"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The business (REGISTERED) and its draft application",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "businessId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "applicationId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "businessId",
+                    "applicationId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (applicantOfficerRef is not a director: NOT_A_DIRECTOR)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such company",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "BUSINESS_ALREADY_REGISTERED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "BUSINESS_NOT_ELIGIBLE (fields: COMPANY_TYPE_NOT_SUPPORTED, COMPANY_NOT_ACTIVE)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PROVIDER_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/business/{businessId}/application": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "The business’s KYB application (B01–B04)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "businessId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Company (registry, read-only), answers, people and status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessApplication"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer, or a role that cannot see the application",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such business for this person",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/business/{businessId}/details": {
+      "put": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "The business’s answers on B01 (C4-02)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "businessId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tradingName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "website": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 3,
+                    "maxLength": 200
+                  },
+                  "monthlyVolumeBand": {
+                    "type": "string",
+                    "enum": [
+                      "UP_TO_10K",
+                      "FROM_10K_TO_40K",
+                      "FROM_40K_TO_60K",
+                      "FROM_60K_TO_100K",
+                      "OVER_100K"
+                    ]
+                  },
+                  "purpose": {
+                    "type": "string",
+                    "enum": [
+                      "PAYING_SUPPLIERS",
+                      "PAYING_STAFF",
+                      "PAYING_CONTRACTORS",
+                      "INTRA_GROUP",
+                      "OTHER"
+                    ]
+                  }
+                },
+                "required": [
+                  "tradingName",
+                  "website",
+                  "monthlyVolumeBand",
+                  "purpose"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Saved"
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner or an admin answers",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such business for this person",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION: the application can no longer be changed",
             "content": {
               "application/problem+json": {
                 "schema": {
