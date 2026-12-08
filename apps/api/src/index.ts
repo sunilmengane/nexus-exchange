@@ -19,10 +19,13 @@ import {
 } from './modules/integrations';
 import { createIdempotencyStore, type IdempotencyDb } from './modules/jobs';
 import {
+  ALL_ENTITLED,
   createPlatformSettingsLoader,
   createSettingsService,
+  createSwitchResolver,
   type SettingsDb,
 } from './modules/platform-settings';
+import { createTenantFeatureReader, type TenantFeatureDb } from './modules/tenancy';
 import { envKeyProvider, tenantKeyring } from './security';
 import { assertJobSecrets, consumers } from './worker';
 
@@ -42,6 +45,17 @@ const settings = platformDb
       load: createPlatformSettingsLoader(platformDb as unknown as Kysely<SettingsDb>),
     })
   : undefined;
+
+// Switches and feature flags (rule 10): platform AND plan AND tenant. Without settings, guarded
+// routes answer 503 MODULE_DISABLED.
+const switches =
+  settings && db
+    ? createSwitchResolver({
+        settings,
+        entitlements: ALL_ENTITLED,
+        tenantSwitches: createTenantFeatureReader(db as unknown as Kysely<TenantFeatureDb>),
+      })
+    : undefined;
 
 // One keyring (and key cache) for every route that decrypts tenant data.
 const keyring = env.FIELD_ENC_KEY ? tenantKeyring(envKeyProvider(env.FIELD_ENC_KEY)) : null;
@@ -159,6 +173,15 @@ const app = createApp({
           ...nameEnquiryOrNothing(),
           ...registryOrNothing(),
           idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
+        },
+        // C9-01: wallet balances, behind modules.wallet.
+        wallet: {
+          db,
+          auth: {
+            verifyToken: verifyToken ?? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL }),
+            resolveActor: databaseActorResolver(db),
+          },
+          ...(switches ? { switches } : {}),
         },
       }
     : {}),

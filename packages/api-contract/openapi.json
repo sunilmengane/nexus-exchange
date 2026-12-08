@@ -676,6 +676,86 @@
           "customerStatus"
         ]
       },
+      "CustomerWallet": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "null until the currency is first used"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "GBP",
+              "EUR"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "FROZEN",
+              "CLOSED"
+            ]
+          },
+          "available": {
+            "$ref": "#/components/schemas/WalletMoney"
+          },
+          "reserved": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WalletMoney"
+              },
+              {
+                "description": "Held for transfers being paid (BR-WL-12)"
+              }
+            ]
+          },
+          "balance": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WalletMoney"
+              },
+              {
+                "description": "available + reserved"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "currency",
+          "status",
+          "available",
+          "reserved",
+          "balance"
+        ]
+      },
+      "WalletMoney": {
+        "type": "object",
+        "properties": {
+          "amountMinor": {
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "GBP",
+              "EUR"
+            ]
+          }
+        },
+        "required": [
+          "amountMinor",
+          "currency"
+        ],
+        "description": "What can be spent or sent now (BR-WL-03)"
+      },
       "CustomerKybStatus": {
         "type": [
           "object",
@@ -2089,6 +2169,62 @@
           },
           "503": {
             "description": "PROVIDER_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/wallets": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "The signed-in customer’s wallet balances (M21, W05)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One entry per wallet currency, GBP first; a currency not yet used reads zero",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerWallet"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
             "content": {
               "application/problem+json": {
                 "schema": {
