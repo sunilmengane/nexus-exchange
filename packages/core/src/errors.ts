@@ -58,6 +58,12 @@ export const ERRORS = define({
   /** C8-05 · BR-PI-10: three declines in 24 h on this card; `retryAfter` says until when. */
   CARD_TEMPORARILY_BLOCKED: { status: 429, title: 'Card temporarily blocked' },
   PRICING_OUT_OF_BOUNDS: { status: 422, title: 'Outside the allowed range' },
+  /** C4-01, C4-10 · BR-KYB-06: `reasons` lists the customer-safe IneligibleReason codes. */
+  BUSINESS_NOT_ELIGIBLE: { status: 422, title: 'This business cannot open an account yet' },
+  /** C4-10: the company already has an account (or an application) with this brand. */
+  BUSINESS_ALREADY_REGISTERED: { status: 409, title: 'This company already has an account' },
+  /** C4-05: the application still has missing items (`missing` lists them). */
+  APPLICATION_INCOMPLETE: { status: 422, title: 'The application is not complete' },
   DOCUMENT_REJECTED: { status: 422, title: 'Document rejected' },
   PROVIDER_UNAVAILABLE: { status: 503, title: 'A partner service is unavailable' },
   INTERNAL_ERROR: { status: 500, title: 'Something went wrong' },

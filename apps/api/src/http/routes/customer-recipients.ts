@@ -7,7 +7,7 @@ import { AppError, customerRecipientView } from '@nexus/core';
 import { withTenant, type Kysely } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
-import type { NameEnquiryPort } from '../../modules/integrations';
+import type { CompanyRegistryPort, NameEnquiryPort } from '../../modules/integrations';
 import type { IdempotencyStore } from '../../modules/jobs';
 import {
   RELATIONSHIPS,
@@ -30,6 +30,8 @@ export interface CustomerRouteDeps {
   /** C6-02: the bank account name check (mock until the payout provider adapters land). Without it
    *  adding a recipient answers 503 PROVIDER_UNAVAILABLE. */
   nameEnquiry?: NameEnquiryPort;
+  /** C4-01: the company registry (mock until P9-03); without it the business routes answer 503. */
+  registry?: CompanyRegistryPort;
   /** Idempotency-Key records (rule 5); without it POST /v1/customer/recipients answers 503. */
   idempotency?: IdempotencyStore;
 }

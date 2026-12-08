@@ -9,6 +9,23 @@ export type { FxRate, FxRatePort, FxRates } from './ports/fx-rates';
 export { mockNameEnquiry } from './mocks/mock-name-enquiry';
 export { nameEnquiryPort } from './name-enquiry';
 export type { NameEnquiryPort, NameEnquiryRequest, NameEnquiryResult } from './ports/name-enquiry';
+export {
+  MOCK_BANKS,
+  MOCK_OPEN_BANKING_PROVIDER,
+  mockOpenBanking,
+  mockOpenBankingOutcome,
+  signMockOpenBankingWebhook,
+} from './mocks/mock-open-banking';
+export { openBankingPort } from './open-banking';
+export {
+  OpenBankingWebhookSignatureError,
+  type OpenBankingBank,
+  type OpenBankingPaymentRequest,
+  type OpenBankingPaymentStarted,
+  type OpenBankingPaymentStatus,
+  type OpenBankingPort,
+  type OpenBankingWebhookEvent,
+} from './ports/open-banking';
 export { cardPort, type CardPortConfig } from './card';
 export {
   MOCK_CARD_PROVIDER,
@@ -30,3 +47,12 @@ export {
   type CardRefundResult,
   type CardWebhookEvent,
 } from './ports/card';
+export { companyRegistryPort } from './company-registry';
+export { mockCompanyRegistry } from './mocks/mock-company-registry';
+export type {
+  CompanyRegistryPort,
+  RegistryCompany,
+  RegistryOfficer,
+  RegistryOwner,
+  RegistrySearchHit,
+} from './ports/company-registry';
