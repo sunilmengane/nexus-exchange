@@ -6,6 +6,7 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { requestContext, type AppEnv } from './http/context';
 import { logUnexpected, problem, problemSchema, toAppError } from './http/problem';
 import { registerAuthHookRoutes, type AuthHookDeps } from './http/routes/auth-hooks';
+import { registerWebhookRoutes, type WebhookRouteDeps } from './http/routes/webhooks';
 import { registerHealthRoutes, type HealthCheck } from './http/routes/health';
 import { registerCustomerQuoteRoutes, type QuoteRouteDeps } from './http/routes/customer-quotes';
 import {
@@ -41,6 +42,8 @@ export interface AppDeps {
   customerLogin?: CustomerLoginDeps;
   /** Supabase Auth Send Email / Send SMS hooks (P22-04); without them both answer 401. */
   authHooks?: AuthHookDeps;
+  /** POST /v1/webhooks/{provider} (P6-02); without it every provider is unknown (404). */
+  webhooks?: WebhookRouteDeps;
   /** /internal/jobs/* (P22-03); left out when the platform pool or job secrets are not configured. */
   worker?: WorkerDeps;
 }
@@ -84,6 +87,7 @@ export function createApp(deps: AppDeps = {}) {
   registerCustomerQuoteRoutes(app, deps.quotes);
   registerCustomerTransferRoutes(app, deps.transfers);
   registerAuthHookRoutes(app, deps.authHooks);
+  registerWebhookRoutes(app, deps.webhooks);
   // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).
   if (deps.worker) registerJobRoutes(app, deps.worker);
 
