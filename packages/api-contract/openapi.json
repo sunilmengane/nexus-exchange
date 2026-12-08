@@ -807,6 +807,10 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "lockedAt": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -873,6 +877,208 @@
         },
         "required": [
           "to"
+        ]
+      },
+      "CreatedTransfer": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CustomerTransfer"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "quote": {
+                "$ref": "#/components/schemas/Quote"
+              },
+              "lockExpiresAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "quote",
+              "lockExpiresAt"
+            ]
+          }
+        ]
+      },
+      "CustomerTransfer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ref": {
+            "type": "string",
+            "example": "NX-261203-7KQ2MZ"
+          },
+          "customerStatus": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "tone": {
+                "type": "string",
+                "enum": [
+                  "success",
+                  "info",
+                  "danger",
+                  "warning",
+                  "neutral"
+                ]
+              },
+              "needsCustomer": {
+                "type": "boolean"
+              },
+              "terminal": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "label",
+              "tone",
+              "needsCustomer",
+              "terminal"
+            ],
+            "description": "Customer view of the state (rule 12); raw states stay server-side."
+          },
+          "recipient": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "country": {
+                "type": "string"
+              },
+              "bankName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "accountLast4": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "country",
+              "bankName",
+              "accountLast4"
+            ]
+          },
+          "send": {
+            "type": "object",
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              "currency": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ]
+          },
+          "receive": {
+            "type": "object",
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              "currency": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "PAY",
+                "CANCEL"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "customerStatus",
+          "recipient",
+          "send",
+          "receive",
+          "createdAt",
+          "actions"
+        ]
+      },
+      "CreateTransferRequest": {
+        "type": "object",
+        "properties": {
+          "indicativeQuoteId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recipientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "FAMILY_SUPPORT",
+              "EDUCATION",
+              "MEDICAL",
+              "PROPERTY",
+              "BUSINESS_INVOICE",
+              "SAVINGS",
+              "GIFT",
+              "OTHER"
+            ]
+          },
+          "purposeDetail": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140
+          },
+          "reference": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 18
+          },
+          "payInMethod": {
+            "type": "string",
+            "enum": [
+              "OPEN_BANKING",
+              "CARD",
+              "WALLET"
+            ]
+          }
+        },
+        "required": [
+          "indicativeQuoteId",
+          "recipientId",
+          "purpose",
+          "payInMethod"
         ]
       }
     },
@@ -1778,6 +1984,199 @@
           },
           "503": {
             "description": "RATES_UNAVAILABLE: no fresh, plausible rate for the pair (BR-FX-07, BR-FX-09)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/transfers": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Confirm Send money: lock the quote and create the transfer (C7-07, W02)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTransferRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created, waiting for payment; the quote is locked until lockExpiresAt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedTransfer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or missing Idempotency-Key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer, CUSTOMER_NOT_ACTIVE, CUSTOMER_FROZEN or KYC_TIER_INSUFFICIENT",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Quote or recipient not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "QUOTE_EXPIRED, QUOTE_ALREADY_USED or IDEMPOTENCY_KEY_REUSED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_FAILED, RECIPIENT_NOT_VERIFIED, LIMIT_EXCEEDED (limitWindow, remainingMinor), PAYMENT_METHOD_UNAVAILABLE, AMOUNT_BELOW_MIN, AMOUNT_ABOVE_MAX or CORRIDOR_DISABLED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "RATES_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/transfers/{id}/cancel": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Cancel a transfer before paying (07 §1.2)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerTransfer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION (payment already started) or CONFLICT_VERSION",
             "content": {
               "application/problem+json": {
                 "schema": {

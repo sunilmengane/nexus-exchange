@@ -3,7 +3,11 @@ export {
   RECIPIENT_FIELD,
   RELATIONSHIPS,
   listRecipients,
+  pinnedRecipient,
+  recipientForTransfer,
   type CustomerRecipient,
+  type PinnedRecipient,
+  type RecipientForTransfer,
   type Relationship,
 } from './list-recipients';
 export {
