@@ -13,6 +13,7 @@ import { hookSecretKey } from './http/standard-webhook';
 import {
   MockInProductionError,
   fxRatePort,
+  companyRegistryPort,
   messagingPorts,
   nameEnquiryPort,
 } from './modules/integrations';
@@ -113,6 +114,16 @@ function quotesOrNothing(
   };
 }
 
+/** C4-01: the company registry port (mock only so far); without it the business routes answer 503. */
+function registryOrNothing() {
+  try {
+    return { registry: companyRegistryPort(env.CONNECTOR_MODE) };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    return {};
+  }
+}
+
 /** C6-02: the name enquiry port (mock only so far); without it adding a recipient answers 503. */
 function nameEnquiryOrNothing() {
   try {
@@ -146,6 +157,7 @@ const app = createApp({
           },
           keyring,
           ...nameEnquiryOrNothing(),
+          ...registryOrNothing(),
           idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
         },
       }
