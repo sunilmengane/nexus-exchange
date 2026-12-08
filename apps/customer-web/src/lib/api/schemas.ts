@@ -35,8 +35,13 @@ export const limitsSchema = z.object({
   remaining: moneySchema,
 });
 
+/** GET /v1/customer/wallets (C9-01): available = balance − reserved (BR-WL-03). */
 export const walletSchema = z.object({
   currency: z.string().refine(isCurrencyCode),
+  /** What can be spent or sent now. */
+  available: moneySchema,
+  /** Held for transfers being paid from the wallet (BR-WL-12). */
+  reserved: moneySchema,
   balance: moneySchema,
 });
 

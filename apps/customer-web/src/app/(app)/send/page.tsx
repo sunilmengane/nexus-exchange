@@ -8,6 +8,7 @@ import type { Metadata } from 'next';
 import { SendMoneyForm } from '../../../components/send/send-money-form';
 import { getCustomerApi } from '../../../lib/api/customer-api';
 import { listRecipients } from '../../../lib/api/recipients-source';
+import { listWallets } from '../../../lib/api/wallets-source';
 
 export const metadata: Metadata = { title: t('customer.nav.send') };
 export const dynamic = 'force-dynamic';
@@ -24,7 +25,7 @@ export default async function SendPage({
     searchParams,
     listRecipients(),
     api.getLimits(),
-    api.listWallets(),
+    listWallets(),
     api.listCorridors(),
     api.getTenantConfig(),
   ]);
@@ -49,7 +50,7 @@ export default async function SendPage({
           recipients={sendable}
           corridor={corridor}
           remaining={limits.remaining}
-          walletBalance={wallet?.balance ?? null}
+          walletBalance={wallet?.available ?? null}
           disclosure={tenant.principalDisclosure}
           prefill={{ amountText, recipientId }}
         />

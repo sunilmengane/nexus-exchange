@@ -22,6 +22,7 @@ import { TransferTable } from '../../../components/transfers/transfer-table';
 import { getCustomerApi } from '../../../lib/api/customer-api';
 import { indicativeQuote } from '../../../lib/api/quotes-source';
 import type { CustomerTransfer } from '../../../lib/api/schemas';
+import { listWallets } from '../../../lib/api/wallets-source';
 import { formatLongDate, greetingKey } from '../../../lib/format';
 
 export const metadata: Metadata = { title: t('customer.nav.home') };
@@ -33,7 +34,7 @@ export default async function HomePage() {
   const [profile, limits, wallets, recent, rate] = await Promise.all([
     api.getProfile(),
     api.getLimits(),
-    api.listWallets(),
+    listWallets(),
     api.listTransfers({ limit: 4 }),
     // P5-02: today's rate is a live quote; when rates are unavailable the card says so.
     indicativeQuote({ minor: 10000n, currency: 'GBP' }, 'NGN').catch(() => null),

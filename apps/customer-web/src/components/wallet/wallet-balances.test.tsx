@@ -1,0 +1,40 @@
+// story: C9-01, C9-08 · screen: W05 · BR-WL-03, BR-WL-10
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Wallet } from '../../lib/api/schemas';
+import { WalletBalances } from './wallet-balances';
+
+afterEach(cleanup);
+
+const gbp = (minor: bigint) => ({ minor, currency: 'GBP' as const });
+const eur = (minor: bigint) => ({ minor, currency: 'EUR' as const });
+
+const wallets: Wallet[] = [
+  { currency: 'GBP', available: gbp(451_815n), reserved: gbp(30_240n), balance: gbp(482_055n) },
+  { currency: 'EUR', available: eur(125_000n), reserved: eur(0n), balance: eur(125_000n) },
+];
+
+describe('WalletBalances (W05)', () => {
+  it('BR-WL-03: each card shows what is available now, GBP first', () => {
+    render(<WalletBalances wallets={wallets} />);
+    const cards = screen.getAllByRole('region');
+    expect(cards.map((c) => c.getAttribute('aria-labelledby'))).toEqual([
+      'wallet-GBP',
+      'wallet-EUR',
+    ]);
+    expect(cards[0]?.textContent).toContain('£4,518.15');
+    expect(cards[1]?.textContent).toContain('€1,250.00');
+  });
+
+  it('shows money held for a transfer being paid, and nothing when none is held', () => {
+    render(<WalletBalances wallets={wallets} />);
+    expect(screen.getByText("£302.40 held for a transfer you're paying")).toBeTruthy();
+    expect(screen.queryByText(/€0.00 held/)).toBeNull();
+  });
+
+  it('BR-WL-10: says the money is safeguarded and not covered by the FSCS', () => {
+    render(<WalletBalances wallets={wallets} />);
+    expect(screen.getByText('How your money is protected')).toBeTruthy();
+    expect(screen.getByText(/isn't covered by the FSCS/)).toBeTruthy();
+  });
+});

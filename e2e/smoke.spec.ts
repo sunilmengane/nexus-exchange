@@ -68,6 +68,14 @@ test.describe('customer web (signed in)', () => {
     await expect(page.getByRole('row').filter({ hasText: 'Chinedu Nwankwo' })).toHaveCount(1);
   });
 
+  test('C9-01: the wallet shows real balances and the safeguarding notice', async ({ page }) => {
+    await page.goto(`${WEB}/wallet`);
+    await expect(page.getByRole('heading', { name: 'Wallet', level: 1 })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'British pound · GB' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Euro · EU' })).toBeVisible();
+    await expect(page.getByText(/isn't covered by the FSCS/)).toBeVisible();
+  });
+
   test('send money opens', async ({ page }) => {
     await page.goto(`${WEB}/send`);
     await expect(page.getByRole('heading', { name: 'Send money' })).toBeVisible();

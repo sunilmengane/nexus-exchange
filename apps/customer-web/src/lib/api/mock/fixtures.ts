@@ -22,9 +22,20 @@ export const limits = {
   remaining: { amountMinor: '470000', currency: 'GBP' },
 } as const;
 
+const money = (amountMinor: string, currency: 'GBP' | 'EUR') => ({ amountMinor, currency });
 export const wallets = [
-  { currency: 'GBP', balance: { amountMinor: '482055', currency: 'GBP' } },
-  { currency: 'EUR', balance: { amountMinor: '125000', currency: 'EUR' } },
+  {
+    currency: 'GBP',
+    available: money('482055', 'GBP'),
+    reserved: money('0', 'GBP'),
+    balance: money('482055', 'GBP'),
+  },
+  {
+    currency: 'EUR',
+    available: money('125000', 'EUR'),
+    reserved: money('0', 'EUR'),
+    balance: money('125000', 'EUR'),
+  },
 ] as const;
 
 /** Sample recipient ids, by first name, for fixtures and tests. */
