@@ -1,5 +1,6 @@
 // story: C7-07 · 11 §3.2 POST /customer/transfers · rules 4, 5 (Idempotency-Key required), 8 (lock)
-import { ApiError, getCustomerApi } from '../../../lib/api/customer-api';
+import { ApiError } from '../../../lib/api/customer-api';
+import { TransferProblem, createTransfer } from '../../../lib/api/transfers-source';
 import { createTransferRequestSchema } from '../../../lib/api/schemas';
 import { createdTransferToWire, problem } from '../../../lib/api/wire';
 
@@ -24,13 +25,14 @@ export async function POST(request: Request) {
   if (!parsed.success) return problem(422, 'VALIDATION', 'The transfer details are not valid');
 
   try {
-    const transfer = await getCustomerApi().createTransfer(parsed.data, key);
+    const transfer = await createTransfer(parsed.data, key);
     return Response.json(createdTransferToWire(transfer), {
       status: 201,
       headers: { 'cache-control': 'no-store' },
     });
   } catch (error) {
     if (error instanceof ApiError) return problem(error.status, error.code, error.message);
+    if (error instanceof TransferProblem) return problem(error.status, error.code, error.message);
     throw error;
   }
 }
