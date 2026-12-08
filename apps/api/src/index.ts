@@ -12,6 +12,7 @@ import { supabasePasswordAuth } from './http/routes/me-login';
 import { hookSecretKey } from './http/standard-webhook';
 import {
   MockInProductionError,
+  cardPort,
   fxRatePort,
   messagingPorts,
   nameEnquiryPort,
@@ -123,6 +124,36 @@ function nameEnquiryOrNothing() {
   }
 }
 
+/** C8-02: the card acquirer port (mock only until the acquirer signs, OQ-39). */
+function cardsOrNothing(
+  database: NonNullable<typeof db>,
+  auth: { verifyToken: NonNullable<typeof verifyToken> },
+) {
+  if (!settings || !env.CONNECTOR_MODE) return {};
+  try {
+    const card = cardPort(env.CONNECTOR_MODE, {
+      mockWebhookSecret: env.MOCK_CARD_WEBHOOK_SECRET,
+      mockChallengeUrl: env.MOCK_CARD_CHALLENGE_URL,
+    });
+    return {
+      cards: {
+        db: database,
+        auth: { verifyToken: auth.verifyToken, resolveActor: databaseActorResolver(database) },
+        card,
+        settings,
+      },
+      // Mock only (EC-ST-14: cardPort refuses the mock in production).
+      ...(env.CONNECTOR_MODE === 'mock' && env.MOCK_CARD_WEBHOOK_SECRET
+        ? { mockCard: { db: database, card, webhookSecret: env.MOCK_CARD_WEBHOOK_SECRET } }
+        : {}),
+    };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    console.error(JSON.stringify({ level: 'error', msg: 'card acquirer not configured' }));
+    return {};
+  }
+}
+
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
   healthChecks: db ? [databaseHealthCheck(db)] : [],
@@ -151,6 +182,7 @@ const app = createApp({
       }
     : {}),
   ...(db && verifyToken ? quotesOrNothing(db, { verifyToken }) : {}),
+  ...(db && verifyToken ? cardsOrNothing(db, { verifyToken }) : {}),
   // C2-03: customer sign-in through the API (alias logins, OQ-38).
   ...(db &&
   verifyToken &&
