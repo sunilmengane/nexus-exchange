@@ -51,6 +51,33 @@ insert into identity.staff_role_assignment (user_id, role_id)
 select '21000000-0000-4000-8000-000000000001', id from identity.role where code = 'TENANT_ADMIN' and tenant_id is null
 on conflict do nothing;
 
+-- P5-02: the GBP → NGN bank corridor for local development, priced with the worked example of
+-- 06 §2 (deck): Client margin 50 bps, tenant margin 40 bps (floor 0, cap 100), fee £3.00 of which
+-- £2.00 cost recovery; rate safety with the 06 §2.5 defaults. Fake local configuration only.
+insert into pricing.corridor (id, code, source_country, source_currency, dest_country, dest_currency,
+    payout_method, status, min_minor, max_minor, delivery_rules)
+values ('20000000-0000-4000-8000-000000000001', 'GB-GBP_NG-NGN_BANK', 'GB', 'GBP', 'NG', 'NGN', 'BANK',
+        'ACTIVE', 200, 2500000, '{"text": "Usually arrives in minutes", "latestMinutes": 30}')
+on conflict (id) do nothing;
+insert into tenancy.tenant_corridor (tenant_id, corridor_id, enabled)
+values ('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', true)
+on conflict do nothing;
+insert into pricing.base_pricing (id, corridor_id, tenant_id, version, status, effective_from,
+    client_margin_bps, tenant_margin_floor_bps, tenant_margin_cap_bps, fee_schedule, lock_minutes)
+values ('20000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', null, 1, 'ACTIVE',
+        '2026-01-01', 50, 0, 100,
+        '[{"bandFromMinor": "1", "bandToMinor": null, "payInMethod": null, "customerType": null,
+           "fixedMinor": "300", "pctBps": 0, "minMinor": "300", "maxMinor": "300", "costRecoveryMinor": "200"}]',
+        '{"default": 15}')
+on conflict (id) do nothing;
+insert into pricing.tenant_pricing (id, tenant_id, corridor_id, version, tenant_margin_bps, effective_from)
+values ('20000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000001',
+        '20000000-0000-4000-8000-000000000001', 1, 40, '2026-01-01')
+on conflict (id) do nothing;
+insert into pricing.rate_source_config (pair, primary_provider, display_feed, stale_after_s,
+    sanity_band_bps, breaker_bps, breaker_window_s, exposure_cap_minor)
+values ('GBP/NGN', 'mock', 'mock', 60, 300, 200, 300, 25000000)
+on conflict (pair) do nothing;
 -- C6-02 · recipient.bank_directory for local development: Nigerian banks and their CBN codes (public
 -- reference data). Staging and production fill this from the payout provider's bank list (P11).
 insert into recipient.bank_directory (country, bank_code, name, aliases) values

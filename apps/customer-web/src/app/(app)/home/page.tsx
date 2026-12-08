@@ -20,6 +20,7 @@ import NextLink from 'next/link';
 import { QuoteCalculator } from '../../../components/quote-calculator';
 import { TransferTable } from '../../../components/transfers/transfer-table';
 import { getCustomerApi } from '../../../lib/api/customer-api';
+import { indicativeQuote } from '../../../lib/api/quotes-source';
 import type { CustomerTransfer } from '../../../lib/api/schemas';
 import { formatLongDate, greetingKey } from '../../../lib/format';
 
@@ -34,7 +35,8 @@ export default async function HomePage() {
     api.getLimits(),
     api.listWallets(),
     api.listTransfers({ limit: 4 }),
-    api.createIndicativeQuote({ send: { minor: 10000n, currency: 'GBP' }, to: 'NGN' }),
+    // P5-02: today's rate is a live quote; when rates are unavailable the card says so.
+    indicativeQuote({ minor: 10000n, currency: 'GBP' }, 'NGN').catch(() => null),
   ]);
   const needsYou = recent.data.filter((tr) => tr.customerStatus.needsCustomer).slice(0, 2);
   const gbp = wallets.find((w) => w.currency === 'GBP');
@@ -136,12 +138,16 @@ export default async function HomePage() {
           <div className="mt-3 rounded-lg bg-white/15 p-3">
             <p className="text-[13px] opacity-90">{t('home.rate.title')}</p>
             <p className="text-lg font-bold">
-              <RateDisplay
-                rate={rate.rateDisplay}
-                decimals={rate.rateDisplay.split('.')[1]?.length ?? 0}
-              >
-                {(r) => t('quote.rateLine', { from: 'GBP', rate: r, to: 'NGN' })}
-              </RateDisplay>
+              {rate ? (
+                <RateDisplay
+                  rate={rate.rateDisplay}
+                  decimals={rate.rateDisplay.split('.')[1]?.length ?? 0}
+                >
+                  {(r) => t('quote.rateLine', { from: 'GBP', rate: r, to: 'NGN' })}
+                </RateDisplay>
+              ) : (
+                t('home.rate.unavailable')
+              )}
             </p>
           </div>
         </section>
