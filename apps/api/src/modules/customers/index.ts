@@ -32,3 +32,23 @@ export {
   type StartedApplication,
 } from './business-onboarding';
 export { actingFor, myBusinesses, type BizRole, type MyBusiness } from './acting-for';
+export {
+  INVITE_RESEND_AFTER_MS,
+  addPerson,
+  assertEditable as assertApplicationEditable,
+  invitePerson,
+  inviteTokenHash,
+  removePerson,
+  updatePerson,
+  type InviteDeps,
+  type NewPerson,
+  type PersonChange,
+} from './business-people';
+export {
+  businessChecklist,
+  businessTodos,
+  submitApplication,
+  type BusinessTodo,
+  type ChecklistItem,
+  type SubmitDeps,
+} from './business-submit';
