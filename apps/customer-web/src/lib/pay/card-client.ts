@@ -1,0 +1,81 @@
+'use client';
+// story: C8-02, C8-05 · Browser calls for Pay by card: the mock hosted fields' tokenisation, the
+// transfer's pay step and removing a saved card. Problems keep the server's code (and retryAfter for
+// CARD_TEMPORARILY_BLOCKED); the decline reason never reaches the browser (BR-PI-10).
+import { z } from 'zod';
+
+export class PayError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number,
+    readonly retryAfter: string | null = null,
+  ) {
+    super(code);
+    this.name = 'PayError';
+  }
+}
+
+async function problemOf(res: Response): Promise<PayError> {
+  const body = (await res.json().catch(() => ({}))) as { code?: unknown; retryAfter?: unknown };
+  return new PayError(
+    typeof body.code === 'string' ? body.code : 'UNKNOWN',
+    res.status,
+    typeof body.retryAfter === 'string' ? body.retryAfter : null,
+  );
+}
+
+export interface TypedCard {
+  readonly pan: string;
+  readonly expMonth: number;
+  readonly expYear: number;
+  readonly cvc: string;
+  readonly cardholderName: string;
+}
+
+/** The mock acquirer's hosted fields (dev). A live acquirer's own script replaces this call. */
+export async function tokeniseCard(card: TypedCard): Promise<string> {
+  const res = await fetch('/api/cards/mock/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(card),
+  });
+  if (!res.ok) throw await problemOf(res);
+  return z.object({ token: z.string() }).parse(await res.json()).token;
+}
+
+const outcomeSchema = z.object({
+  status: z.enum(['CAPTURED', 'REQUIRES_ACTION', 'PROCESSING']),
+  redirectUrl: z.string().url().optional(),
+});
+export type PayOutcome = z.infer<typeof outcomeSchema>;
+
+export type CardChoice = { token: string; save: boolean } | { cardId: string };
+
+export async function payByCard(
+  transferId: string,
+  card: CardChoice,
+  returnUrl: string,
+  idempotencyKey: string,
+): Promise<PayOutcome> {
+  const res = await fetch(`/api/transfers/${encodeURIComponent(transferId)}/payment`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'idempotency-key': idempotencyKey },
+    body: JSON.stringify({ method: 'CARD', card, returnUrl }),
+  });
+  if (!res.ok) throw await problemOf(res);
+  return outcomeSchema.parse(await res.json());
+}
+
+export async function removeCard(id: string): Promise<void> {
+  const res = await fetch(`/api/cards/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok && res.status !== 404) throw await problemOf(res);
+}
+
+/** "MM/YY" or "MM / YYYY" to month and four-digit year; null when not a real month. */
+export function parseExpiry(text: string): { month: number; year: number } | null {
+  const m = /^\s*(\d{1,2})\s*\/\s*(\d{2}|\d{4})\s*$/.exec(text);
+  if (!m?.[1] || !m[2]) return null;
+  const month = Number(m[1]);
+  const year = m[2].length === 2 ? 2000 + Number(m[2]) : Number(m[2]);
+  return month >= 1 && month <= 12 ? { month, year } : null;
+}

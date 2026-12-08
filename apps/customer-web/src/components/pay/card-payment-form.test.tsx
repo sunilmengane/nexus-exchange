@@ -1,0 +1,130 @@
+// story: C8-02, C8-05, C8-06 · screens W06, M24, M25 · BR-PI-07, BR-PI-08, BR-PI-10 · EC-PI-07, EC-PI-13 · rule 5
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CardPaymentForm } from './card-payment-form';
+
+const push = vi.fn();
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+
+const TRANSFER = '6b1f6f2e-1c1d-4c55-9a43-0f6a2b1f1c01';
+let fetchMock: ReturnType<typeof vi.fn>;
+let payAnswer: Response;
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+function renderForm(savedCards: Parameters<typeof CardPaymentForm>[0]['savedCards'] = []) {
+  return render(
+    <CardPaymentForm
+      transferId={TRANSFER}
+      totalMinor="30240"
+      recipientName="Ngozi Adeyemi"
+      savedCards={savedCards}
+      defaultName="Tunde Adebayo"
+      payByBankHref={`/send/pay/bank?transfer=${TRANSFER}`}
+      doneHref={`/transfers/${TRANSFER}`}
+    />,
+  );
+}
+
+async function typeCard(pan: string) {
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText('Card number'), pan);
+  await user.type(screen.getByLabelText('Expiry'), '12/30');
+  await user.type(screen.getByLabelText('Security code'), '123');
+  return user;
+}
+
+beforeEach(() => {
+  payAnswer = json({ status: 'CAPTURED' });
+  fetchMock = vi.fn(async (url: string) => {
+    if (url === '/api/cards/mock/token') return json({ token: 'tok_mock_x' });
+    if (url.endsWith('/payment')) return payAnswer;
+    if (url.startsWith('/api/cards/')) return new Response(null, { status: 204 });
+    return json({ code: 'NOT_FOUND' }, 404);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  push.mockReset();
+});
+
+describe('Pay by card (W06, M24)', () => {
+  it('BR-PI-07: shows the transfer total, no card fee, and Pay by bank', () => {
+    renderForm();
+    expect(screen.getByRole('button', { name: /Pay £302\.40/ })).toBeTruthy();
+    expect(screen.getByText('None')).toBeTruthy();
+    expect(screen.getByText('We never add a fee for paying by debit card.')).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Pay by bank instead' }).getAttribute('href'),
+    ).toContain(TRANSFER);
+  });
+
+  it('checks the fields before anything is sent', async () => {
+    renderForm();
+    await userEvent.setup().click(screen.getByRole('button', { name: /Pay £302\.40/ }));
+    expect(screen.getByText('Check the card number')).toBeTruthy();
+    expect(screen.getByText('Enter the expiry as MM/YY')).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('tokenises, pays with an Idempotency-Key, never sends the card number to the pay step', async () => {
+    renderForm();
+    const user = await typeCard('4242 4242 4242 4242');
+    await user.click(screen.getByRole('button', { name: /Pay £302\.40/ }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/transfers/${TRANSFER}`));
+    const pay = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/payment'));
+    const init = pay?.[1] as RequestInit;
+    expect(new Headers(init.headers).get('idempotency-key')).toBeTruthy();
+    expect(String(init.body)).not.toContain('4242424242424242');
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      method: 'CARD',
+      card: { token: 'tok_mock_x', save: false },
+    });
+  });
+
+  it('EC-PI-13: a credit card is refused with the debit-only message', async () => {
+    payAnswer = json({ code: 'PAYMENT_METHOD_UNAVAILABLE' }, 422);
+    renderForm();
+    const user = await typeCard('5555 5555 5555 4444');
+    await user.click(screen.getByRole('button', { name: /Pay £302\.40/ }));
+    expect(await screen.findByText(/We only accept debit cards/)).toBeTruthy();
+  });
+
+  it('pays with a saved card by its id', async () => {
+    renderForm([
+      { id: 'c1', brand: 'VISA', last4: '2291', expMonth: 4, expYear: 2031, funding: 'DEBIT' },
+    ]);
+    await userEvent.setup().click(screen.getByRole('button', { name: /Pay £302\.40/ }));
+    await waitFor(() => expect(push).toHaveBeenCalled());
+    const pay = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/payment'));
+    expect(JSON.parse(String((pay?.[1] as RequestInit).body)).card).toEqual({ cardId: 'c1' });
+  });
+});
+
+describe('Card declined (M25)', () => {
+  it('EC-PI-07: nothing taken, plain reasons, no decline code, Pay by bank and another card', async () => {
+    payAnswer = json({ code: 'CARD_DECLINED' }, 402);
+    renderForm([
+      { id: 'c1', brand: 'VISA', last4: '2291', expMonth: 4, expYear: 2031, funding: 'DEBIT' },
+    ]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /Pay £302\.40/ }));
+    expect(await screen.findByText('Your bank declined the card')).toBeTruthy();
+    expect(screen.getByText('Visa debit •••• 2291')).toBeTruthy();
+    expect(screen.getByText('Nothing has been taken. Your rate is still locked.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Pay by bank instead/ })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: /Try another card/ }));
+    expect(screen.getByLabelText('Card number')).toBeTruthy();
+  });
+
+  it('BR-PI-10: a paused card says so', async () => {
+    payAnswer = json({ code: 'CARD_TEMPORARILY_BLOCKED', retryAfter: '2026-12-09T17:00:00Z' }, 429);
+    renderForm([
+      { id: 'c1', brand: 'VISA', last4: '2291', expMonth: 4, expYear: 2031, funding: 'DEBIT' },
+    ]);
+    await userEvent.setup().click(screen.getByRole('button', { name: /Pay £302\.40/ }));
+    expect(await screen.findByText('This card is paused for now')).toBeTruthy();
+  });
+});
