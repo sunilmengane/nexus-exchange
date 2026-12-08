@@ -165,6 +165,15 @@ export const createdTransferSchema = customerTransferSchema.extend({
   lockExpiresAt: isoInstant,
 });
 
+// C7-08: pay by bank.
+export const bankSchema = z.object({ id: z.string(), name: z.string(), country: z.string() });
+export const banksSchema = z.object({ banks: z.array(bankSchema) });
+export const paymentStartedSchema = z.object({
+  paymentIntentId: z.string(),
+  method: z.literal('OPEN_BANKING'),
+  redirectUrl: z.string().url(),
+});
+
 export type Profile = z.infer<typeof profileSchema>;
 export type Limits = z.infer<typeof limitsSchema>;
 export type Wallet = z.infer<typeof walletSchema>;
@@ -182,3 +191,5 @@ export interface Page<T> {
   data: T[];
   nextCursor: string | null;
 }
+export type Bank = z.infer<typeof bankSchema>;
+export type PaymentStarted = z.infer<typeof paymentStartedSchema>;

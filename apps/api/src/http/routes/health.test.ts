@@ -97,6 +97,9 @@ describe('OpenAPI contract (P19-02)', () => {
       '/v1/customer/quotes/indicative',
       '/v1/customer/transfers',
       '/v1/customer/transfers/{id}/cancel',
+      '/v1/customer/transfers/{id}',
+      '/v1/customer/transfers/{id}/payment',
+      '/v1/customer/payments/banks',
     ]);
     expect(doc.components?.securitySchemes).toHaveProperty('bearer');
     expect(doc.components?.schemas).toHaveProperty('Problem');

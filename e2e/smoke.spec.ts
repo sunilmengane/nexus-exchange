@@ -89,6 +89,25 @@ test.describe('customer web (signed in)', () => {
     await page.getByRole('button', { name: 'Cancel transfer' }).click();
     await expect(page.getByRole('button', { name: 'Start a new transfer' })).toBeVisible();
   });
+
+  test('C7-08: paying by bank goes to the bank and back to the transfer page', async ({ page }) => {
+    await page.goto(`${WEB}/send?amount=25`);
+    await page.getByText('Mama Adebayo', { exact: true }).click();
+    await page.getByLabel('Reason for sending').selectOption('FAMILY_SUPPORT');
+    await page.getByText('Pay by bank', { exact: true }).click();
+    await page.getByRole('button', { name: /Confirm and pay · £28\.00/ }).click();
+    await page.getByRole('button', { name: 'Continue to your bank · £28.00' }).click();
+    await page.getByLabel('Your bank').selectOption('mock-bank-pay');
+    await page.getByRole('button', { name: 'Go to my bank · £28.00' }).click();
+    // The mock bank (local and preview only) stands in for the customer's own bank.
+    await expect(page.getByRole('heading', { name: 'Approve this payment' })).toBeVisible();
+    await expect(page.getByText('Payment of £28.00 to Nexus Exchange')).toBeVisible();
+    await page.getByLabel('Account holder name').fill('Tunde Adebayo');
+    await page.getByRole('button', { name: 'Approve payment' }).click();
+    await expect(page).toHaveURL(/\/transfers\/[0-9a-f-]{36}$/);
+    await expect(page.getByRole('heading', { name: 'Track transfer' })).toBeVisible();
+    await expect(page.getByText(/Payment processing|Payment received/)).toBeVisible();
+  });
 });
 
 test.describe('tenant console (signed in)', () => {

@@ -7,6 +7,7 @@ import type { Money } from '@nexus/core';
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
+import { mockOpenBanking } from '../../modules/integrations';
 import { createIdempotencyStore, type IdempotencyDb } from '../../modules/jobs';
 import {
   encryptField,
@@ -144,6 +145,13 @@ beforeAll(async () => {
       settings,
       keyring: tenantKeyring(provider),
       idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
+      payment: {
+        openBanking: mockOpenBanking({
+          webhookSecret: 'it-mock-open-banking-secret',
+          authUrl: 'http://localhost:3000/mock/open-banking',
+        }),
+        returnUrl: (id) => `http://localhost:3000/transfers/${id}`,
+      },
     },
   });
 });
@@ -155,6 +163,8 @@ afterAll(async () => {
     'jobs.outbox_event',
     'transfer.transfer_status_history',
     'transfer.transfer',
+    'payment.payment_intent_status_history',
+    'payment.payment_intent',
     'pricing.quote',
     'pricing.tenant_pricing',
     'pricing.base_pricing',
@@ -335,5 +345,124 @@ describe('POST /v1/customer/transfers (C7-07)', () => {
       key(),
     );
     expect(now.status).toBe(201);
+  });
+});
+
+describe('POST /v1/customer/transfers/{id}/payment (C7-08, pay by bank)', () => {
+  const get = (who: string, path: string) =>
+    app.request(path, { headers: { authorization: `Bearer x.${who}.y` } });
+
+  it('sends the customer to their bank and moves the transfer to payment processing', async () => {
+    const made = await post(
+      PEOPLE.tunde[0],
+      '/v1/customer/transfers',
+      order(await indicative('2000')),
+      key(),
+    );
+    const transfer = (await made.json()) as { id: string };
+    const banks = await get(PEOPLE.tunde[0], '/v1/customer/payments/banks?country=GB');
+    expect(((await banks.json()) as { banks: { id: string }[] }).banks[0]?.id).toBe(
+      'mock-bank-pay',
+    );
+
+    const k = key();
+    const path = `/v1/customer/transfers/${transfer.id}/payment`;
+    const res = await post(
+      PEOPLE.tunde[0],
+      path,
+      { method: 'OPEN_BANKING', bankId: 'mock-bank-pay' },
+      k,
+    );
+    expect(res.status).toBe(200);
+    const started = (await res.json()) as { paymentIntentId: string; redirectUrl: string };
+    const url = new URL(started.redirectUrl);
+    expect(url.searchParams.get('reference')).toBe(started.paymentIntentId);
+    expect(url.searchParams.get('amount')).toBe('2300');
+    expect(url.searchParams.get('return')).toBe(`http://localhost:3000/transfers/${transfer.id}`);
+
+    const { rows } = await sql<Record<string, unknown>>`
+      select t.status, t.last_event, t.payment_intent_id::text as intent, p.status as payment,
+             p.method, p.amount_minor::text as amount, p.provider,
+             (select count(*)::int from jobs.outbox_event o where o.aggregate_id = p.id::text) as intent_events,
+             (select action from audit.audit_event a where a.target_id::text = t.id::text
+                order by a.at desc, a.id desc limit 1) as audit
+      from transfer.transfer t join payment.payment_intent p on p.purpose_id = t.id
+      where t.id = ${transfer.id}`.execute(admin);
+    expect(rows[0]).toEqual({
+      status: 'PAYMENT_PROCESSING',
+      last_event: 'payInInitiated',
+      intent: started.paymentIntentId,
+      payment: 'REQUIRES_ACTION',
+      method: 'OPEN_BANKING',
+      amount: '2300',
+      provider: 'mock-open-banking',
+      intent_events: 1,
+      audit: 'transfer.pay',
+    });
+
+    // M15: the customer sees "Payment processing", with nothing left to press.
+    const view = await get(PEOPLE.tunde[0], `/v1/customer/transfers/${transfer.id}`);
+    expect(await view.json()).toMatchObject({
+      customerStatus: { label: 'paymentProcessing' },
+      actions: [],
+    });
+
+    // A second tap (new key) or a lost redirect: the same bank page, no second payment.
+    const again = await post(
+      PEOPLE.tunde[0],
+      path,
+      { method: 'OPEN_BANKING', bankId: 'mock-bank-pay' },
+      key(),
+    );
+    expect(((await again.json()) as { paymentIntentId: string }).paymentIntentId).toBe(
+      started.paymentIntentId,
+    );
+    const count = await sql<{ n: number }>`
+      select count(*)::int as n from payment.payment_intent where purpose_id = ${transfer.id}`.execute(
+      admin,
+    );
+    expect(count.rows[0]?.n).toBe(1);
+  });
+
+  it('BR-QT-06: a lock that ran out before paying asks for a new quote', async () => {
+    const made = await post(
+      PEOPLE.tunde[0],
+      '/v1/customer/transfers',
+      order(await indicative('2100')),
+      key(),
+    );
+    const transfer = (await made.json()) as { id: string; quote: { id: string } };
+    // The quote guard keeps snapshots unchanged; the test turns triggers off for this one edit.
+    await sql`set session_replication_role = replica`.execute(admin);
+    await sql`update pricing.quote set expires_at = created_at + interval '1 millisecond'
+              where id = ${transfer.quote.id}`.execute(admin);
+    await sql`set session_replication_role = origin`.execute(admin);
+    const res = await post(
+      PEOPLE.tunde[0],
+      `/v1/customer/transfers/${transfer.id}/payment`,
+      { method: 'OPEN_BANKING', bankId: 'mock-bank-pay' },
+      key(),
+    );
+    expect([res.status, await codeOf(res)]).toEqual([409, 'QUOTE_EXPIRED']);
+  });
+
+  it('rule 4: another customer cannot see or pay my transfer', async () => {
+    const made = await post(
+      PEOPLE.tunde[0],
+      '/v1/customer/transfers',
+      order(await indicative('2200')),
+      key(),
+    );
+    const transfer = (await made.json()) as { id: string };
+    const other = Object.keys(PEOPLE).find((p) => p !== 'tunde') as keyof typeof PEOPLE;
+    const view = await get(PEOPLE[other][0], `/v1/customer/transfers/${transfer.id}`);
+    expect([view.status, await view.text()]).toEqual([404, expect.any(String)]);
+    const pay = await post(
+      PEOPLE[other][0],
+      `/v1/customer/transfers/${transfer.id}/payment`,
+      { method: 'OPEN_BANKING', bankId: 'mock-bank-pay' },
+      key(),
+    );
+    expect([pay.status, await pay.text()]).toEqual([404, expect.any(String)]);
   });
 });

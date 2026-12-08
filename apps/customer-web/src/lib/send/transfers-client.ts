@@ -2,8 +2,12 @@
 // story: C7-07 · Browser client for the app's transfer routes. Problems (RFC 7807, 11 §4) become
 // TransferRequestError with the server's code; successes are parsed through the wire schemas.
 import {
+  banksSchema,
   createdTransferSchema,
   customerTransferSchema,
+  paymentStartedSchema,
+  type Bank,
+  type PaymentStarted,
   type CreatedTransfer,
   type CreateTransferRequest,
   type CustomerTransfer,
@@ -50,6 +54,28 @@ export async function postCancel(id: string): Promise<CustomerTransfer> {
   });
   if (!response.ok) throw await readProblem(response);
   return customerTransferSchema.parse(await response.json());
+}
+
+/** C7-08 · The banks for the bank picker. */
+export async function fetchBanks(country = 'GB'): Promise<Bank[]> {
+  const response = await fetch(`/api/payments/banks?country=${encodeURIComponent(country)}`);
+  if (!response.ok) throw await readProblem(response);
+  return banksSchema.parse(await response.json()).banks;
+}
+
+/** C7-08 · Start paying by bank; the caller sends the browser to redirectUrl. */
+export async function postPayByBank(
+  id: string,
+  bankId: string,
+  idempotencyKey: string,
+): Promise<PaymentStarted> {
+  const response = await fetch(`/api/transfers/${encodeURIComponent(id)}/payment`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'idempotency-key': idempotencyKey },
+    body: JSON.stringify({ method: 'OPEN_BANKING', bankId }),
+  });
+  if (!response.ok) throw await readProblem(response);
+  return paymentStartedSchema.parse(await response.json());
 }
 
 /**

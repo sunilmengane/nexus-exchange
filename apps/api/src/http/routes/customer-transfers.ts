@@ -283,4 +283,44 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
     );
     return c.json(started, 200);
   });
+
+  const banksRoute = createRoute({
+    method: 'get',
+    path: '/v1/customer/payments/banks',
+    tags: ['customer'],
+    summary: 'Banks I can pay from by bank (W02 bank picker, C8-01)',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer()] as const,
+    request: { query: z.object({ country: z.string().regex(/^[A-Z]{2}$/) }) },
+    responses: {
+      200: {
+        description: 'The banks the pay-by-bank provider offers for this country',
+        content: {
+          'application/json': {
+            schema: z
+              .object({
+                banks: z.array(z.object({ id: z.string(), name: z.string(), country: z.string() })),
+              })
+              .openapi('PayByBankBanks'),
+          },
+        },
+      },
+      ...problems({
+        401: 'Not signed in',
+        403: 'Not a customer',
+        422: 'PAYMENT_METHOD_UNAVAILABLE',
+      }),
+    },
+  });
+
+  app.use('/v1/customer/payments/*', guard);
+  app.openapi(banksRoute, async (c) => {
+    if (!deps || !c.get('actor')) throw new AppError('UNAUTHENTICATED');
+    if (!deps.payment) throw new AppError('PAYMENT_METHOD_UNAVAILABLE');
+    const banks = await deps.payment.openBanking.listBanks(c.req.valid('query').country);
+    return c.json(
+      { banks: banks.map((b) => ({ id: b.id, name: b.name, country: b.country })) },
+      200,
+    );
+  });
 }

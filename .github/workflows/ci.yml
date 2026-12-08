@@ -82,6 +82,8 @@ jobs:
           echo "::add-mask::$(openssl rand -base64 32 | tee /tmp/hook-key)"
           echo "AUTH_HOOK_SECRET=v1,whsec_$(cat /tmp/hook-key)" >> "$GITHUB_ENV" && rm /tmp/hook-key
           echo "CONNECTOR_MODE=mock" >> "$GITHUB_ENV"
+          # C7-08: the mock bank page signs its webhooks with this (random, per run).
+          echo "MOCK_OPEN_BANKING_WEBHOOK_SECRET=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
       - name: Start Postgres, the pooler and Auth (migrations + seed, incl. the sample staff member)
         run: supabase start -x realtime,storage-api,imgproxy,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector
       - name: Local Supabase URL and publishable key for the console (local demo values only)

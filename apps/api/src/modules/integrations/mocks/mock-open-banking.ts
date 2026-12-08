@@ -156,6 +156,9 @@ export function mockOpenBanking(opts: MockOpenBankingOptions): OpenBankingPort {
       url.searchParams.set('reference', req.reference);
       url.searchParams.set('bank', req.bankId);
       url.searchParams.set('return', req.returnUrl);
+      // The mock bank page shows what is being paid and reports it back in its settled event.
+      url.searchParams.set('amount', req.amount.minor.toString());
+      url.searchParams.set('currency', req.amount.currency);
       return {
         providerPaymentId: mockOpenBankingPaymentId(req.reference),
         authUrl: url.toString(),
