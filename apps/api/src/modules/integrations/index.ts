@@ -30,3 +30,12 @@ export {
   type CardRefundResult,
   type CardWebhookEvent,
 } from './ports/card';
+export { companyRegistryPort } from './company-registry';
+export { mockCompanyRegistry } from './mocks/mock-company-registry';
+export type {
+  CompanyRegistryPort,
+  RegistryCompany,
+  RegistryOfficer,
+  RegistryOwner,
+  RegistrySearchHit,
+} from './ports/company-registry';
