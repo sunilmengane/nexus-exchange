@@ -113,6 +113,7 @@ export async function startTransferPayment(
     return {
       paymentIntentId: prepared.intent.id,
       method: 'OPEN_BANKING',
+      status: 'REQUIRES_ACTION',
       redirectUrl: prepared.done,
     };
   }
