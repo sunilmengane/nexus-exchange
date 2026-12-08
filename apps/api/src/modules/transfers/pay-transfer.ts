@@ -37,6 +37,8 @@ export interface PayByBank {
 export interface PaymentStartedView {
   readonly paymentIntentId: string;
   readonly method: 'OPEN_BANKING';
+  /** The customer must approve at their bank (07 §2); the same shape as card's REQUIRES_ACTION. */
+  readonly status: 'REQUIRES_ACTION';
   /** Send the customer here to approve the payment in their bank. */
   readonly redirectUrl: string;
 }
@@ -160,6 +162,7 @@ export async function startTransferPayment(
     return {
       paymentIntentId: waiting.id,
       method: 'OPEN_BANKING' as const,
+      status: 'REQUIRES_ACTION' as const,
       redirectUrl: waiting.redirectUrl ?? started.authUrl,
     };
   });

@@ -250,6 +250,7 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
               .object({
                 paymentIntentId: z.uuid(),
                 method: z.literal('OPEN_BANKING'),
+                status: z.literal('REQUIRES_ACTION'),
                 redirectUrl: z.url(),
               })
               .openapi('PaymentStarted'),

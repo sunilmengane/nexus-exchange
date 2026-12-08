@@ -171,6 +171,7 @@ export const banksSchema = z.object({ banks: z.array(bankSchema) });
 export const paymentStartedSchema = z.object({
   paymentIntentId: z.string(),
   method: z.literal('OPEN_BANKING'),
+  status: z.literal('REQUIRES_ACTION'),
   redirectUrl: z.string().url(),
 });
 

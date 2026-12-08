@@ -1352,6 +1352,12 @@
               "OPEN_BANKING"
             ]
           },
+          "status": {
+            "type": "string",
+            "enum": [
+              "REQUIRES_ACTION"
+            ]
+          },
           "redirectUrl": {
             "type": "string",
             "format": "uri"
@@ -1360,6 +1366,7 @@
         "required": [
           "paymentIntentId",
           "method",
+          "status",
           "redirectUrl"
         ]
       },
