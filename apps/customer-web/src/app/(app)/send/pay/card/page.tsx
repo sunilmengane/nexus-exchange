@@ -31,7 +31,8 @@ export default async function PayByCardPage({
     listSavedCards(),
     getCustomerApi().getProfile(),
   ]);
-  const payByBankHref = transferId ? `/send/pay/bank?transfer=${transferId}` : '/send';
+  // Pay by bank is offered on the transfer page (M15) and in the locked panel on /send (W02).
+  const payByBankHref = transferId ? `/transfers/${transferId}` : '/send';
 
   return (
     <>

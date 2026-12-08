@@ -20,7 +20,7 @@ function renderForm(savedCards: Parameters<typeof CardPaymentForm>[0]['savedCard
       recipientName="Ngozi Adeyemi"
       savedCards={savedCards}
       defaultName="Tunde Adebayo"
-      payByBankHref={`/send/pay/bank?transfer=${TRANSFER}`}
+      payByBankHref={`/transfers/${TRANSFER}`}
       doneHref={`/transfers/${TRANSFER}`}
     />,
   );
