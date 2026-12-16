@@ -11,6 +11,8 @@ create table compliance.transfer_check (
   tenant_id uuid not null,
   transfer_id uuid not null unique,
   outcome text not null check (outcome in ('CLEAR', 'POTENTIAL_MATCH')),
+  -- False when a match was found but not everyone could be screened: never releasable (BR-TR-20).
+  complete boolean not null default true,
   -- NULL for the automatic result; the staff member once a hold is released.
   decided_by uuid,
   decision_reason text check (length(decision_reason) between 1 and 500),
@@ -18,6 +20,7 @@ create table compliance.transfer_check (
   created_at timestamptz not null default now(),
   check ((decided_by is null) = (decision_reason is null)),
   check (decided_by is null or outcome = 'POTENTIAL_MATCH'),
+  check (complete or (outcome = 'POTENTIAL_MATCH' and decided_by is null)),
   foreign key (transfer_id, tenant_id) references transfer.transfer (id, tenant_id)
 );
 create index transfer_check_tenant on compliance.transfer_check (tenant_id, created_at desc);

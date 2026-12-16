@@ -82,8 +82,9 @@ export async function screenTransfer(
   const subjects = await start(deps, ctx, transferId);
   if (!subjects) return;
 
-  const { outcome, complete } = await screenSubjects(deps.screening, subjects);
-  if (!complete) alert('screening.incomplete_hold', tenantId, transferId);
+  const result = await screenSubjects(deps.screening, subjects);
+  const { outcome } = result;
+  if (!result.complete) alert('screening.incomplete_hold', tenantId, transferId);
 
   await deps.transaction(async (trx) => {
     const t = await transferForScreening(trx, tenantId, transferId);
@@ -93,7 +94,7 @@ export async function screenTransfer(
     // Another run cleared it and this one found a match: Ops must look. Hold it if still possible.
     if (lateMatch) alert('screening.match_after_clear', tenantId, transferId);
     if (t.status !== 'SCREENING') return;
-    if (!recorded) await recordCheck(trx, tenantId, transferId, outcome);
+    if (!recorded) await recordCheck(trx, tenantId, transferId, result);
     const moved =
       outcome === 'CLEAR' && recorded !== 'POTENTIAL_MATCH'
         ? await advanceTransfer(trx, ctx, transferId, 'screeningClear', 'READY_FOR_FX')

@@ -3,7 +3,7 @@
 // The tenant filters matter: workers run as app_platform, which sees every tenant.
 import { AppError } from '@nexus/core';
 import { sql, type ActorType, type TenantContext, type Transaction } from '@nexus/db';
-import type { CheckOutcome } from './screen-subjects';
+import type { CheckOutcome, SubjectsResult } from './screen-subjects';
 
 export async function checkOutcome(
   trx: Transaction<unknown>,
@@ -20,10 +20,10 @@ export async function recordCheck(
   trx: Transaction<unknown>,
   tenantId: string,
   transferId: string,
-  outcome: CheckOutcome,
+  result: SubjectsResult,
 ): Promise<void> {
-  await sql`insert into compliance.transfer_check (tenant_id, transfer_id, outcome)
-    values (${tenantId}, ${transferId}, ${outcome})`.execute(trx);
+  await sql`insert into compliance.transfer_check (tenant_id, transfer_id, outcome, complete)
+    values (${tenantId}, ${transferId}, ${result.outcome}, ${result.complete})`.execute(trx);
 }
 
 /** A hold is decided by a person who works for the tenant or the platform, nobody else. */
@@ -31,7 +31,8 @@ const DECIDERS: readonly ActorType[] = ['TENANT_STAFF', 'PLATFORM_STAFF'];
 
 /**
  * Records who released a held transfer and why, locking the row. Throws unless there is an
- * undecided potential match on file. WHO of the staff may do this is the caller's check.
+ * undecided potential match on file
+ * and everyone was screened (BR-TR-20). WHO of the staff may do this is the caller's check.
  */
 export async function decideHold(
   trx: Transaction<unknown>,
@@ -48,7 +49,7 @@ export async function decideHold(
     update compliance.transfer_check
     set decided_by = ${ctx.actorId}::uuid, decision_reason = ${why}, decided_at = now()
     where transfer_id = ${transferId}::uuid and tenant_id = ${ctx.tenantId}::uuid
-      and outcome = 'POTENTIAL_MATCH' and decided_by is null
+      and outcome = 'POTENTIAL_MATCH' and complete and decided_by is null
     returning id`.execute(trx);
   if (rows.length === 0) throw new AppError('INVALID_STATE_TRANSITION');
   return why;

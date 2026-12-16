@@ -4,7 +4,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(12);
+select plan(13);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -48,6 +48,10 @@ select throws_ok(
 select throws_ok(
   $$ update compliance.transfer_check set outcome = 'CLEAR' $$,
   '42501', null, 'the outcome never changes'
+);
+select throws_ok(
+  $$ update compliance.transfer_check set complete = true $$,
+  '42501', null, 'nor whether everyone was screened'
 );
 select throws_ok(
   $$ delete from compliance.transfer_check $$,

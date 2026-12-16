@@ -448,6 +448,12 @@ describe('compliance.screen-transfer (P8-01)', () => {
     expect(logged.mock.calls.map((c) => JSON.parse(String(c[0])) as unknown)).toContainEqual(
       expect.objectContaining({ alert: 'screening.incomplete_hold', transferId: id }),
     );
+    // BR-TR-20: the recipient was never screened, so nobody can release it.
+    await expect(
+      withTenant(db, staff, (trx) => releaseHold(trx, staff, id, 'Sender is a different person')),
+    ).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
+    expect(await status(id)).toBe('ON_HOLD');
+    expect((await checks(id))[0]?.decided_by).toBeNull();
   });
 
   it('a match that arrives after another run recorded CLEAR raises an alert', async () => {
