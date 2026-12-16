@@ -82,3 +82,6 @@ export type { MalwareScanPort, ScanVerdict } from './ports/malware-scan';
 export { screeningPort } from './screening';
 export { mockScreening } from './mocks/screening';
 export type { ScreeningPort, ScreeningRequest, ScreeningResult } from './ports/screening';
+export { fxTradePort } from './fx-trade';
+export { mockFxTrade } from './mocks/mock-fx-trade';
+export type { FxTradePort, FxTradeRequest, FxTradeResult } from './ports/fx-trade';

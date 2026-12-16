@@ -19,7 +19,8 @@ set local session_replication_role = origin;
 
 select set_eq(
   $$ select event_type from jobs.event_route where queue = 'q_transfer_steps'
-     and event_type like 'transfer.%' $$,
+     and event_type in ('transfer.funds_settled', 'transfer.wallet_debited',
+       'transfer.requote_accepted') $$,
   array['transfer.funds_settled', 'transfer.wallet_debited', 'transfer.requote_accepted'],
   'every way into FUNDS_RECEIVED is routed to screening'
 );

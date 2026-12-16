@@ -16,6 +16,22 @@ export async function checkOutcome(
   return rows[0]?.outcome ?? null;
 }
 
+/**
+ * True when the transfer may go on to FX: screened clear, or a complete potential match that a
+ * person released. No result on file is never cleared (BR-TR-20).
+ */
+export async function screeningCleared(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  transferId: string,
+): Promise<boolean> {
+  const { rows } = await sql`
+    select 1 from compliance.transfer_check
+    where transfer_id = ${transferId}::uuid and tenant_id = ${tenantId}::uuid and complete
+      and (outcome = 'CLEAR' or decided_by is not null)`.execute(trx);
+  return rows.length > 0;
+}
+
 export async function recordCheck(
   trx: Transaction<unknown>,
   tenantId: string,

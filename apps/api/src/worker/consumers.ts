@@ -2,8 +2,13 @@
 // consumer is added with the story that needs it, together with its jobs.event_route rows
 // (migration).
 import { withPlatform } from '@nexus/db/platform';
-import { screeningPort, type ScreeningPort } from '../modules/integrations';
-import { onPaymentEvent, screenTransfer } from '../modules/transfers';
+import {
+  fxTradePort,
+  screeningPort,
+  type FxTradePort,
+  type ScreeningPort,
+} from '../modules/integrations';
+import { bookTransferFx, onPaymentEvent, screenTransfer } from '../modules/transfers';
 import { envKeyProvider, tenantKeyring, type TenantKeyring } from '../security';
 import type { Consumer, HandleConsumer, RunConsumer } from './drain';
 
@@ -38,6 +43,27 @@ export function screeningConsumer(deps: {
   };
 }
 
+/** A cleared transfer's currency is bought and it moves to FX_BOOKED (10 §3 P-03). */
+export function fxBookingConsumer(deps: { trades: () => FxTradePort }): RunConsumer {
+  return {
+    name: 'fx.book',
+    queue: 'q_transfer_steps',
+    // Every way into READY_FOR_FX (07 §1.2).
+    eventTypes: ['transfer.screening_clear', 'transfer.release', 'transfer.unfreeze'],
+    run: (event, db) =>
+      bookTransferFx(
+        {
+          trades: deps.trades(),
+          transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
+        },
+        event,
+      ),
+  };
+}
+
+// The mock trade book lives as long as the worker instance.
+let workerTrades: FxTradePort | undefined;
+
 // One keyring (and key cache) for the worker. A missing key fails the message, never the check.
 let workerKeyring: TenantKeyring | undefined;
 const keyringFromEnv = () =>
@@ -48,5 +74,8 @@ export const consumers: readonly Consumer[] = [
   screeningConsumer({
     screening: () => screeningPort(process.env.CONNECTOR_MODE),
     keyring: keyringFromEnv,
+  }),
+  fxBookingConsumer({
+    trades: () => (workerTrades ??= fxTradePort(process.env.CONNECTOR_MODE)),
   }),
 ];
