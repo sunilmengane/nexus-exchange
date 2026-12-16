@@ -2,6 +2,7 @@
 // The signed-in customer's name, sending allowance and wallet balances. With NEXUS_API_URL set it is
 // the real API, called from the server with their own access token; without it (local work without
 // the API, unit tests) the sample mock.
+import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { getCustomerApi } from './customer-api';
 import { callApi } from './recipients-source';
@@ -16,6 +17,9 @@ import {
 
 async function read<T extends z.ZodType>(path: string, schema: T): Promise<z.output<T>> {
   const res = await callApi(path);
+  // The API no longer accepts this session: sign in again (?ended stops the middleware sending the
+  // still-signed-in browser straight back).
+  if (res.status === 401) redirect('/login?ended=1');
   if (!res.ok) throw new Error(`${path} answered ${res.status}`);
   return schema.parse(await res.json());
 }

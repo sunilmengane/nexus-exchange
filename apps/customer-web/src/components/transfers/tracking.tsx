@@ -27,6 +27,9 @@ const STATE_LABEL: Record<StageView['state'], MessageKey> = {
   upcoming: 'track.state.upcoming',
 };
 
+/** Labels where "In progress" would mislead: the stage in hand shows the status itself. */
+const SHOWS_STATUS: readonly string[] = ['waitingForPayment', 'paymentProcessing', 'underReview'];
+
 export function Tracking({ transfer, now }: { transfer: TransferDetail; now: Date }) {
   const { recipient, customerStatus } = transfer;
   const stages = stagesOf(transfer);
@@ -132,7 +135,7 @@ export function Tracking({ transfer, now }: { transfer: TransferDetail; now: Dat
                       s.state !== 'current' && 'sr-only',
                     )}
                   >
-                    {s.state === 'current' && customerStatus.label === 'underReview'
+                    {s.state === 'current' && SHOWS_STATUS.includes(customerStatus.label)
                       ? statusText(transfer)
                       : t(STATE_LABEL[s.state])}
                   </p>

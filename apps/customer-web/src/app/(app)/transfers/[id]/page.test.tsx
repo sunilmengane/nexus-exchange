@@ -109,6 +109,28 @@ describe('tracking page', () => {
     expect(screen.getByText('Total paid')).toBeTruthy();
   });
 
+  it.each([
+    ['waitingForPayment', 'Waiting for your payment'],
+    ['paymentProcessing', 'Payment processing'],
+  ])('an unpaid transfer (%s) never reads as payment in progress', async (label, text) => {
+    await show(transfer(label, [label]));
+    expect(stages()[1]?.getAttribute('aria-current')).toBe('step');
+    expect(stages()[1]?.textContent).toContain(text);
+    expect(stages()[1]?.textContent).not.toContain('In progress');
+  });
+
+  it('does not refresh while the page is hidden', async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    await show(transfer('checking', ['waitingForPayment', 'checking']));
+    act(() => void vi.advanceTimersByTime(9_000));
+    expect(refresh).not.toHaveBeenCalled();
+    hidden.mockReturnValue(false);
+    act(() => void vi.advanceTimersByTime(3_000));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    hidden.mockRestore();
+  });
+
   it('rule 12: a review says "Under review" on the checks step and nothing more', async () => {
     await show(
       transfer('underReview', ['waitingForPayment', 'paymentReceived', 'underReview'], {

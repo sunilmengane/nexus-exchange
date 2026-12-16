@@ -1,10 +1,11 @@
 // story: C8-05 · screen: M25 (docs/mockups/screens/M25-card-declined.png) · BR-PI-10
 // Card declined: says nothing was taken and the rate is still locked, gives likely reasons in plain
-// words (never the decline code), offers Pay by bank first and another debit card second. When the
+// words (never the decline code), offers another debit card (Pay by bank
+// returns here once bank payments exist). When the
 // card has reached the three-declines limit it says so, with the time it can be used again.
 import { formatWhen, t } from '@nexus/i18n';
 import { Alert, Card } from '@nexus/ui';
-import { ChevronRight, CreditCard, Landmark, MessageSquare, ShieldCheck } from 'lucide-react';
+import { ChevronRight, CreditCard, MessageSquare, ShieldCheck } from 'lucide-react';
 import NextLink from 'next/link';
 import type { ReactNode } from 'react';
 
@@ -13,13 +14,11 @@ function Choice({
   title,
   detail,
   onClick,
-  href,
 }: {
   icon: ReactNode;
   title: string;
   detail: string;
-  onClick?: () => void;
-  href?: string;
+  onClick: () => void;
 }) {
   const body = (
     <>
@@ -35,11 +34,7 @@ function Choice({
   );
   const cls =
     'border-border bg-card hover:border-muted-foreground/40 flex w-full items-center gap-3 rounded-2xl border p-4';
-  return href ? (
-    <NextLink href={href} className={cls}>
-      {body}
-    </NextLink>
-  ) : (
+  return (
     <button type="button" onClick={onClick} className={cls}>
       {body}
     </button>
@@ -49,13 +44,11 @@ function Choice({
 export function CardDeclined({
   card,
   blockedUntil,
-  payByBankHref,
   onTryAnother,
 }: {
   card: { brand: string; last4: string } | null;
   /** ISO time when a blocked card can be used again (BR-PI-10), or null. */
   blockedUntil: string | null;
-  payByBankHref: string;
   onTryAnother: () => void;
 }) {
   return (
@@ -94,12 +87,6 @@ export function CardDeclined({
         </Card>
       )}
 
-      <Choice
-        icon={<Landmark />}
-        title={t('card.declined.payByBank')}
-        detail={t('card.declined.payByBankDetail')}
-        href={payByBankHref}
-      />
       <Choice
         icon={<CreditCard />}
         title={t('card.declined.tryAnother')}

@@ -1,16 +1,30 @@
 // story: P19-05, C11-01 · Signed-in area: shell around every customer page, with the customer's own
 // name (GET /v1/me/profile).
 import { t } from '@nexus/i18n';
+import { unstable_rethrow } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { CustomerShell } from '../../components/customer-shell';
 import { getProfile } from '../../lib/api/account-source';
 
+/** null when the profile cannot be read: an error here would take down every signed-in page. */
+async function profileOrNull() {
+  try {
+    return await getProfile();
+  } catch (error) {
+    unstable_rethrow(error); // the redirect to sign-in
+    return null;
+  }
+}
+
 export default async function SignedInLayout({ children }: { children: ReactNode }) {
-  const profile = await getProfile();
-  const role =
-    profile.customerType === 'BUSINESS' ? t('customer.role.business') : t('customer.role.personal');
-  // Before their name is collected the account chip shows the account type.
-  const name = profile.displayName ?? role;
+  const profile = await profileOrNull();
+  const role = !profile
+    ? ''
+    : profile.customerType === 'BUSINESS'
+      ? t('customer.role.business')
+      : t('customer.role.personal');
+  // Before their name is collected (or if it cannot be read) the chip shows a neutral label.
+  const name = profile?.displayName ?? (role || t('customer.account.unnamed'));
   const words = name.split(/\s+/);
   const initials = `${words[0]?.[0] ?? ''}${words.length > 1 ? (words.at(-1)?.[0] ?? '') : ''}`;
   return (

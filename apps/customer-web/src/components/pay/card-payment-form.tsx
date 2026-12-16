@@ -43,7 +43,6 @@ interface Props {
   recipientName: string;
   savedCards: SavedCard[];
   defaultName: string;
-  payByBankHref: string;
   doneHref: string;
 }
 
@@ -205,7 +204,6 @@ export function CardPaymentForm(props: Props) {
       <CardDeclined
         card={phase.card}
         blockedUntil={phase.blockedUntil}
-        payByBankHref={props.payByBankHref}
         onTryAnother={() => {
           attempt.current = null;
           setPan('');
@@ -390,9 +388,6 @@ export function CardPaymentForm(props: Props) {
             : t('card.pay', {
                 amount: formatMoney({ minor: toMinor(props.totalMinor), currency: 'GBP' }),
               })}
-        </Button>
-        <Button asChild variant="outline" size="lg" className="mt-2 w-full">
-          <NextLink href={props.payByBankHref}>{t('card.payByBank')}</NextLink>
         </Button>
         <p className="text-muted-foreground mt-3 text-[13px]">{t('card.footnote')}</p>
       </Card>

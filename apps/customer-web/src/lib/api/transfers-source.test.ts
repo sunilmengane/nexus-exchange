@@ -79,6 +79,13 @@ describe('transfers source', () => {
 });
 
 describe('account source', () => {
+  it('a refused session goes to sign-in instead of failing the page', async () => {
+    answer({ code: 'UNAUTHENTICATED' }, 401);
+    await expect(getProfile()).rejects.toMatchObject({
+      digest: expect.stringContaining('/login?ended=1'),
+    });
+  });
+
   it('reads the profile, limits and wallets from the API', async () => {
     answer({ id: ID, customerType: 'PERSONAL', firstName: 'Ada', displayName: 'Ada Person' });
     expect((await getProfile()).displayName).toBe('Ada Person');
@@ -93,9 +100,15 @@ describe('account source', () => {
     });
     expect((await getLimits()).remaining).toEqual({ minor: 495000n, currency: 'GBP' });
 
-    answer({ data: [{ currency: 'GBP', balance: money('0'), status: 'ACTIVE' }] });
+    answer({
+      data: [{ currency: 'GBP', balance: money('500'), available: money('200'), status: 'ACTIVE' }],
+    });
     expect(await listWallets()).toEqual([
-      { currency: 'GBP', balance: { minor: 0n, currency: 'GBP' } },
+      {
+        currency: 'GBP',
+        balance: { minor: 500n, currency: 'GBP' },
+        available: { minor: 200n, currency: 'GBP' },
+      },
     ]);
     expect(fetchMock.mock.calls.at(-1)?.[0].toString()).toBe('http://api.test/v1/customer/wallets');
   });

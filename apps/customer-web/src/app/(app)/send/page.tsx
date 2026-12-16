@@ -50,7 +50,7 @@ export default async function SendPage({
           recipients={sendable}
           corridor={corridor}
           remaining={limits.remaining}
-          walletBalance={wallet?.balance ?? null}
+          walletBalance={wallet?.available ?? null}
           disclosure={tenant.principalDisclosure}
           prefill={{ amountText, recipientId }}
         />

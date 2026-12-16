@@ -40,6 +40,8 @@ export const limitsSchema = z.object({
 export const walletSchema = z.object({
   currency: z.string().refine(isCurrencyCode),
   balance: moneySchema,
+  /** What can be sent now: the balance less money reserved for transfers (BR-WL-03). */
+  available: moneySchema,
 });
 
 export const RELATIONSHIPS = ['FAMILY', 'FRIEND', 'BUSINESS', 'SELF', 'OTHER'] as const;
