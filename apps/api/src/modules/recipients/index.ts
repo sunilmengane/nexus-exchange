@@ -19,3 +19,4 @@ export {
   type Bank,
   type NewRecipient,
 } from './add-recipient';
+export { recipientScreeningSubject } from './screening-subject';

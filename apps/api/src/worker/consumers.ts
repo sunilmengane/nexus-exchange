@@ -1,11 +1,14 @@
 // story: P22-03-T2, C8-02 · The consumer registry: every queue consumer the worker runs. Each
 // consumer is added with the story that needs it, together with its jobs.event_route rows
 // (migration).
-import { onPaymentEvent } from '../modules/transfers';
-import type { Consumer } from './drain';
+import { withPlatform } from '@nexus/db/platform';
+import { screeningPort, type ScreeningPort } from '../modules/integrations';
+import { onPaymentEvent, screenTransfer } from '../modules/transfers';
+import { envKeyProvider, tenantKeyring, type TenantKeyring } from '../security';
+import type { Consumer, HandleConsumer, RunConsumer } from './drain';
 
 /** A card payment funds (or releases) its transfer. */
-export function paymentConsumer(connectorMode: () => string | undefined): Consumer {
+export function paymentConsumer(connectorMode: () => string | undefined): HandleConsumer {
   return {
     name: 'transfer.on-payment',
     queue: 'q_transfer_steps',
@@ -14,4 +17,36 @@ export function paymentConsumer(connectorMode: () => string | undefined): Consum
   };
 }
 
-export const consumers: readonly Consumer[] = [paymentConsumer(() => process.env.CONNECTOR_MODE)];
+/** A funded transfer is screened, then cleared for FX or held (07 §1.2). */
+export function screeningConsumer(deps: {
+  screening: () => ScreeningPort;
+  keyring: () => TenantKeyring;
+}): RunConsumer {
+  return {
+    name: 'compliance.screen-transfer',
+    queue: 'q_transfer_steps',
+    eventTypes: ['transfer.funds_settled', 'transfer.wallet_debited', 'transfer.requote_accepted'],
+    run: (event, db) =>
+      screenTransfer(
+        {
+          screening: deps.screening(),
+          keys: (trx, tenantId) => deps.keyring().forTenant(trx, tenantId),
+          transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
+        },
+        event,
+      ),
+  };
+}
+
+// One keyring (and key cache) for the worker. A missing key fails the message, never the check.
+let workerKeyring: TenantKeyring | undefined;
+const keyringFromEnv = () =>
+  (workerKeyring ??= tenantKeyring(envKeyProvider(process.env.FIELD_ENC_KEY ?? '')));
+
+export const consumers: readonly Consumer[] = [
+  paymentConsumer(() => process.env.CONNECTOR_MODE),
+  screeningConsumer({
+    screening: () => screeningPort(process.env.CONNECTOR_MODE),
+    keyring: keyringFromEnv,
+  }),
+];
