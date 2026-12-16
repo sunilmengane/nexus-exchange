@@ -36,7 +36,7 @@ async function accessToken(): Promise<string | null> {
 /** A call to the API as the signed-in customer; null token means signed out. */
 export async function callApi(
   path: string,
-  init: { method?: 'GET' | 'POST'; body?: unknown; idempotencyKey?: string } = {},
+  init: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown; idempotencyKey?: string } = {},
 ): Promise<Response> {
   const baseUrl = process.env.NEXUS_API_URL;
   if (!baseUrl) {

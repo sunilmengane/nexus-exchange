@@ -12,6 +12,7 @@ import { supabasePasswordAuth } from './http/routes/me-login';
 import { hookSecretKey } from './http/standard-webhook';
 import {
   MockInProductionError,
+  cardPort,
   fxRatePort,
   companyRegistryPort,
   documentPorts,
@@ -22,10 +23,13 @@ import {
 import type { InviteDeps } from './modules/customers';
 import { createIdempotencyStore, type IdempotencyDb } from './modules/jobs';
 import {
+  ALL_ENTITLED,
   createPlatformSettingsLoader,
   createSettingsService,
+  createSwitchResolver,
   type SettingsDb,
 } from './modules/platform-settings';
+import { createTenantFeatureReader, type TenantFeatureDb } from './modules/tenancy';
 import { envKeyProvider, tenantKeyring } from './security';
 import { assertJobSecrets, consumers } from './worker';
 
@@ -45,6 +49,17 @@ const settings = platformDb
       load: createPlatformSettingsLoader(platformDb as unknown as Kysely<SettingsDb>),
     })
   : undefined;
+
+// Switches and feature flags (rule 10): platform AND plan AND tenant. Without settings, guarded
+// routes answer 503 MODULE_DISABLED.
+const switches =
+  settings && db
+    ? createSwitchResolver({
+        settings,
+        entitlements: ALL_ENTITLED,
+        tenantSwitches: createTenantFeatureReader(db as unknown as Kysely<TenantFeatureDb>),
+      })
+    : undefined;
 
 // One keyring (and key cache) for every route that decrypts tenant data.
 const keyring = env.FIELD_ENC_KEY ? tenantKeyring(envKeyProvider(env.FIELD_ENC_KEY)) : null;
@@ -164,6 +179,36 @@ function nameEnquiryOrNothing() {
   }
 }
 
+/** C8-02: the card acquirer port (mock only until the acquirer signs, OQ-39). */
+function cardsOrNothing(
+  database: NonNullable<typeof db>,
+  auth: { verifyToken: NonNullable<typeof verifyToken> },
+) {
+  if (!settings || !env.CONNECTOR_MODE) return {};
+  try {
+    const card = cardPort(env.CONNECTOR_MODE, {
+      mockWebhookSecret: env.MOCK_CARD_WEBHOOK_SECRET,
+      mockChallengeUrl: env.MOCK_CARD_CHALLENGE_URL,
+    });
+    return {
+      cards: {
+        db: database,
+        auth: { verifyToken: auth.verifyToken, resolveActor: databaseActorResolver(database) },
+        card,
+        settings,
+      },
+      // Mock only (EC-ST-14: cardPort refuses the mock in production).
+      ...(env.CONNECTOR_MODE === 'mock' && env.MOCK_CARD_WEBHOOK_SECRET
+        ? { mockCard: { db: database, card, webhookSecret: env.MOCK_CARD_WEBHOOK_SECRET } }
+        : {}),
+    };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    console.error(JSON.stringify({ level: 'error', msg: 'card acquirer not configured' }));
+    return {};
+  }
+}
+
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
   healthChecks: db ? [databaseHealthCheck(db)] : [],
@@ -192,9 +237,19 @@ const app = createApp({
           ...(settings ? { settings } : {}),
           idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
         },
+        // C9-01: wallet balances, behind modules.wallet.
+        wallet: {
+          db,
+          auth: {
+            verifyToken: verifyToken ?? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL }),
+            resolveActor: databaseActorResolver(db),
+          },
+          ...(switches ? { switches } : {}),
+        },
       }
     : {}),
   ...(db && verifyToken ? quotesOrNothing(db, { verifyToken }) : {}),
+  ...(db && verifyToken ? cardsOrNothing(db, { verifyToken }) : {}),
   // C2-03: customer sign-in through the API (alias logins, OQ-38).
   ...(db &&
   verifyToken &&
