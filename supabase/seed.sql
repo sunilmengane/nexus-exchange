@@ -100,3 +100,11 @@ insert into recipient.bank_directory (country, bank_code, name, aliases) values
   ('NG', '035', 'Wema Bank', '{Wema,ALAT}'),
   ('NG', '057', 'Zenith Bank', '{Zenith}')
 on conflict (country, bank_code) do nothing;
+
+-- P22-03: the worker poke (jobs.poke_drain) on the local stack. The database runs in Docker, so it
+-- reaches the API on the host. The token secret is FAKE and local only, the same value as
+-- JOB_TOKEN_SECRET in .env.example. Hosted environments set both by the runbook (ADR-017).
+select vault.create_secret('http://host.docker.internal:3002/internal/jobs/drain', 'jobs_drain_url')
+where not exists (select 1 from vault.secrets where name = 'jobs_drain_url');
+select vault.create_secret('local-only-fake-job-token-secret-0000', 'jobs_token_secret')
+where not exists (select 1 from vault.secrets where name = 'jobs_token_secret');
