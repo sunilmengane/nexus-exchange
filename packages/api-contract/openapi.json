@@ -1484,7 +1484,25 @@
                   "type": "object",
                   "properties": {
                     "label": {
-                      "type": "string"
+                      "type": "string",
+                      "enum": [
+                        "draft",
+                        "awaitingApproval",
+                        "waitingForPayment",
+                        "paymentProcessing",
+                        "actionNeeded",
+                        "confirmNewRate",
+                        "paymentReceived",
+                        "checking",
+                        "underReview",
+                        "processing",
+                        "sendingToBank",
+                        "delivered",
+                        "refundInProgress",
+                        "refunded",
+                        "cancelled",
+                        "expired"
+                      ]
                     },
                     "at": {
                       "type": "string",

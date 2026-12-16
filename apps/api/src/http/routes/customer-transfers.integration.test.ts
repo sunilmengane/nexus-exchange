@@ -725,6 +725,20 @@ describe('GET /v1/customer/transfers (C11-01)', () => {
     expect(text).not.toMatch(/ON_HOLD|SCREENING|screeningHit|SECRET|sanctions|"status"|actor/i);
   });
 
+  it('rule 12: a held or frozen transfer refuses cancel without saying why', async () => {
+    const refusal = async () => {
+      const res = await post(ada, `/v1/customer/transfers/${held}/cancel`);
+      expect(res.status).toBe(409);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(JSON.stringify(body)).not.toMatch(/ON_HOLD|FROZEN|hold|review/i);
+      return [body.code, body.detail];
+    };
+    const expected = ['INVALID_STATE_TRANSITION', 'this transfer cannot be cancelled now'];
+    expect(await refusal()).toEqual(expected);
+    await move(held, ['freeze', 'FROZEN']);
+    expect(await refusal()).toEqual(expected);
+  });
+
   it('rule 12: a released hold leaves the same timeline as a clear screening', async () => {
     const released = await create();
     await move(
@@ -757,6 +771,19 @@ describe('GET /v1/customer/transfers (C11-01)', () => {
       'checking',
       'cancelled',
     ]);
+  });
+
+  it('rule 12: a rejected transfer lists under DONE exactly as a cancelled one does', async () => {
+    const cancelled = await create();
+    expect((await post(ada, `/v1/customer/transfers/${cancelled}/cancel`)).status).toBe(200);
+    const rejected = await create();
+    await move(rejected, ...toScreening, ['screeningHit', 'ON_HOLD'], ['reject', 'REJECTED']);
+
+    const finished = (await list('?filter=DONE')).data;
+    const of = (id: string) => finished.find((t) => t.id === id);
+    expect(of(rejected)?.customerStatus).toEqual(of(cancelled)?.customerStatus);
+    expect(of(rejected)?.actions).toEqual(of(cancelled)?.actions);
+    expect(ids(await list('?filter=IN_PROGRESS'))).not.toContain(rejected);
   });
 
   it('offers only what the server allows: no cancel once a payment is live', async () => {

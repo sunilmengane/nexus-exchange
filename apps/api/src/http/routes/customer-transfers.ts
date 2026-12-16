@@ -3,7 +3,7 @@
 // The customer confirms Send money: the quote is locked and the transfer created, waiting for
 // payment; they pay by debit card (POST /{id}/payment, C8-02) or cancel before paying. Customers only; Idempotency-Key required on create (BR-TR-04,
 // rule 5). They list and open their own transfers (C11-01). Without its dependencies (unit tests, contract generation) every request is refused with 401.
-import { AppError } from '@nexus/core';
+import { AppError, CUSTOMER_STATUS_LABELS } from '@nexus/core';
 import { withTenant, type Kysely, type TenantContext, type Transaction } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
@@ -79,7 +79,7 @@ const pageSchema = z
 const detailSchema = transferSchema
   .extend({
     timeline: z
-      .array(z.object({ label: z.string(), at: z.iso.datetime() }))
+      .array(z.object({ label: z.enum(CUSTOMER_STATUS_LABELS), at: z.iso.datetime() }))
       .openapi({ description: 'Customer status labels, oldest first (rule 12).' }),
   })
   .openapi('CustomerTransferDetail');
