@@ -285,7 +285,10 @@ export async function cancelTransfer(
     const t = rows[0];
     if (!t) throw new AppError('NOT_FOUND');
     if (t.status !== 'AWAITING_PAYMENT') {
-      throw new AppError('INVALID_STATE_TRANSITION', { detail: `cannot cancel from ${t.status}` });
+      // Fixed text: naming the state would tell the customer about a hold (rule 12).
+      throw new AppError('INVALID_STATE_TRANSITION', {
+        detail: 'this transfer cannot be cancelled now',
+      });
     }
     // Money taken or on its way: the payment consumer moves the transfer on, never cancel it.
     if (await hasLivePayment(trx, ctx.tenantId, t.id)) {

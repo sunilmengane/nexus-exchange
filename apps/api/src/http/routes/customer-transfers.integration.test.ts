@@ -26,6 +26,8 @@ function env(name: string): string {
 }
 
 const TENANT = 'a9000000-0000-4000-8000-00000000000a';
+// A second tenant, for the isolation cases.
+const OTHER_TENANT = 'a9000000-0000-4000-8000-00000000000b';
 const CORRIDOR = '29000000-0000-4000-8000-000000000001';
 // [auth user, account, actor type, customer | null, customer status]
 const PEOPLE = {
@@ -43,9 +45,24 @@ const PEOPLE = {
     'c9000000-0000-4000-8000-000000000002',
     'FROZEN',
   ],
+  ada: [
+    'e9000000-0000-4000-8000-000000000003',
+    'f9000000-0000-4000-8000-000000000003',
+    'CUSTOMER',
+    'c9000000-0000-4000-8000-000000000003',
+    'ACTIVE',
+  ],
+  zed: [
+    'e9000000-0000-4000-8000-000000000004',
+    'f9000000-0000-4000-8000-000000000004',
+    'CUSTOMER',
+    'c9000000-0000-4000-8000-000000000004',
+    'ACTIVE',
+  ],
 } as const;
 const MAMA = 'd9000000-0000-4000-8000-000000000001';
 const BLOCKED = 'd9000000-0000-4000-8000-000000000002';
+const AUNTY = 'd9000000-0000-4000-8000-000000000003';
 
 const provider = envKeyProvider(randomBytes(32).toString('base64'));
 let admin: Kysely<unknown>;
@@ -77,12 +94,18 @@ const SETTINGS: Record<string, unknown> = {
   'payin.walletpay': true,
 };
 
-async function addRecipient(id: string, status: string, first: string, account: string) {
+async function addRecipient(
+  id: string,
+  status: string,
+  first: string,
+  account: string,
+  owner: string = PEOPLE.tunde[3],
+) {
   const { rows } = await sql<{ wrapped_key: string }>`
     select wrapped_key from platform.tenant_data_key where tenant_id = ${TENANT}`.execute(admin);
   const keys = tenantKeys(TENANT, await provider.unwrap(rows[0]?.wrapped_key ?? ''));
   await sql`insert into recipient.recipient (id, tenant_id, customer_id, status, relationship)
-            values (${id}, ${TENANT}, ${PEOPLE.tunde[3]}, ${status}, 'FAMILY')`.execute(admin);
+            values (${id}, ${TENANT}, ${owner}, ${status}, 'FAMILY')`.execute(admin);
   await sql`insert into recipient.recipient_version (tenant_id, recipient_id, version, recipient_type,
               first_name, last_name, country, currency, payout_method, bank_code, bank_name,
               account_number, account_last4)
@@ -99,21 +122,26 @@ beforeAll(async () => {
   await sql`insert into tenancy.tenant (id, slug, legal_name, brand_name, country)
             values (${TENANT}, 'it-trf-a', 'IT', 'IT', 'GB')`.execute(admin);
   await admin.transaction().execute((trx) => ensureTenantDataKey(trx, provider, TENANT));
+  await sql`insert into tenancy.tenant (id, slug, legal_name, brand_name, country)
+            values (${OTHER_TENANT}, 'it-trf-b', 'IT', 'IT', 'GB')`.execute(admin);
+  await admin.transaction().execute((trx) => ensureTenantDataKey(trx, provider, OTHER_TENANT));
   let ref = 99001;
-  for (const [authUser, account, actorType, customer, status] of Object.values(PEOPLE)) {
+  for (const [who, [authUser, account, actorType, customer, status]] of Object.entries(PEOPLE)) {
+    const tenant = who === 'zed' ? OTHER_TENANT : TENANT;
     const email = `${account}@test.invalid`;
     await sql`insert into auth.users (id, email) values (${authUser}, ${email})`.execute(admin);
     await sql`insert into identity.user_account (id, auth_user_id, actor_type, tenant_id, email_ci)
-              values (${account}, ${authUser}, ${actorType}, ${TENANT}, ${email})`.execute(admin);
+              values (${account}, ${authUser}, ${actorType}, ${tenant}, ${email})`.execute(admin);
     await sql`insert into customer.customer (id, tenant_id, type, status, customer_ref, kyc_tier)
-              values (${customer}, ${TENANT}, 'INDIVIDUAL', ${status}, ${`CUS-${ref++}`}, 'T2')`.execute(
+              values (${customer}, ${tenant}, 'INDIVIDUAL', ${status}, ${`CUS-${ref++}`}, 'T2')`.execute(
       admin,
     );
     await sql`insert into customer.customer_user (customer_id, user_id, tenant_id)
-              values (${customer}, ${account}, ${TENANT})`.execute(admin);
+              values (${customer}, ${account}, ${tenant})`.execute(admin);
   }
   await addRecipient(MAMA, 'VERIFIED', 'Mama', '0123456785');
   await addRecipient(BLOCKED, 'BLOCKED', 'Blocked', '0987654326');
+  await addRecipient(AUNTY, 'VERIFIED', 'Aunty', '0112233445', PEOPLE.ada[3]);
   await sql`insert into pricing.corridor (id, code, source_country, source_currency, dest_country,
               dest_currency, payout_method, status, min_minor, max_minor, delivery_rules)
             values (${CORRIDOR}, 'US-USD_NG-NGN_BANK', 'US', 'USD', 'NG', 'NGN', 'BANK', 'ACTIVE', 200,
@@ -189,13 +217,20 @@ afterAll(async () => {
       .execute(admin)
       .catch(() => {});
   }
+  for (const table of ['customer.customer_user', 'customer.customer']) {
+    await sql`delete from ${sql.table(table)} where tenant_id = ${OTHER_TENANT}`.execute(admin);
+  }
+  await sql`delete from identity.user_account where tenant_id = ${OTHER_TENANT}`.execute(admin);
+  await sql`delete from platform.tenant_data_key where tenant_id = ${OTHER_TENANT}`.execute(admin);
   await sql`delete from pricing.base_pricing where corridor_id = ${CORRIDOR}`.execute(admin);
   await sql`delete from pricing.corridor where id = ${CORRIDOR}`.execute(admin);
   await sql`delete from pricing.rate_source_config where pair = 'USD/NGN'`.execute(admin);
   await sql`delete from identity.user_account where tenant_id = ${TENANT}`.execute(admin);
   await sql`delete from auth.users where id::text like 'e9000000-%'`.execute(admin);
   await sql`delete from platform.tenant_data_key where tenant_id = ${TENANT}`.execute(admin);
-  await sql`delete from tenancy.tenant where id = ${TENANT}`.execute(admin).catch(() => {});
+  for (const tenant of [TENANT, OTHER_TENANT]) {
+    await sql`delete from tenancy.tenant where id = ${tenant}`.execute(admin).catch(() => {});
+  }
   await Promise.all([admin?.destroy(), db?.destroy()]);
 });
 
@@ -210,8 +245,8 @@ const post = (who: string, path: string, body?: unknown, key?: string) =>
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 
-async function indicative(amountMinor: string): Promise<string> {
-  const res = await post(PEOPLE.tunde[0], '/v1/customer/quotes/indicative', {
+async function indicative(amountMinor: string, who: string = PEOPLE.tunde[0]): Promise<string> {
+  const res = await post(who, '/v1/customer/quotes/indicative', {
     send: { amountMinor, currency: 'USD' },
     to: 'NGN',
   });
@@ -538,5 +573,259 @@ describe('POST /v1/customer/transfers/{id}/payment (C8-02)', () => {
     const res = await pay(id);
     expect([res.status, await codeOf(res)]).toEqual([409, 'QUOTE_EXPIRED']);
     expect(await intents(id)).toEqual([]);
+  });
+});
+
+describe('GET /v1/customer/transfers (C11-01)', () => {
+  const ada = PEOPLE.ada[0];
+  interface Listed {
+    id: string;
+    ref: string;
+    customerStatus: { label: string };
+    actions: string[];
+  }
+  interface Detail extends Listed {
+    timeline: { label: string; at: string }[];
+  }
+  interface Listing {
+    data: Listed[];
+    nextCursor: string | null;
+  }
+
+  const get = (who: string, path: string) =>
+    app.request(path, { headers: { authorization: `Bearer x.${who}.y` } });
+  const list = async (query = '', who: string = ada) => {
+    const res = await get(who, `/v1/customer/transfers${query}`);
+    expect(res.status).toBe(200);
+    return (await res.json()) as Listing;
+  };
+  const ids = (page: Listing) => page.data.map((t) => t.id);
+  const detail = async (id: string) => {
+    const res = await get(ada, `/v1/customer/transfers/${id}`);
+    expect(res.status).toBe(200);
+    return (await res.json()) as Detail;
+  };
+  const labels = async (id: string) => (await detail(id)).timeline.map((e) => e.label);
+
+  async function create(amountMinor = '1000', payInMethod = 'CARD'): Promise<string> {
+    const res = await post(
+      ada,
+      '/v1/customer/transfers',
+      order(await indicative(amountMinor, ada), { recipientId: AUNTY, payInMethod }),
+      key(),
+    );
+    expect(res.status).toBe(201);
+    return ((await res.json()) as { id: string }).id;
+  }
+
+  /** Moves a transfer along 07 §1.2 (the database guard checks each step and writes history). */
+  async function move(id: string, ...steps: [event: string, to: string][]) {
+    for (const [event, to] of steps) {
+      await sql`update transfer.transfer set status = ${to}, last_event = ${event},
+                  version = version + 1, status_reason = 'SECRET possible sanctions match'
+                where id = ${id}::uuid`.execute(admin);
+    }
+  }
+  const toScreening: [string, string][] = [
+    ['payInInitiated', 'PAYMENT_PROCESSING'],
+    ['fundsSettled', 'FUNDS_RECEIVED'],
+    ['startScreening', 'SCREENING'],
+  ];
+  const delivered: [string, string][] = [
+    ['fxBooked', 'FX_BOOKED'],
+    ['submitPayout', 'PAYOUT_SUBMITTED'],
+    ['payoutSucceeded', 'COMPLETED'],
+  ];
+
+  let waiting: string;
+  let held: string;
+  let done: string;
+
+  beforeAll(async () => {
+    done = await create('2000');
+    await move(done, ...toScreening, ['screeningClear', 'READY_FOR_FX'], ...delivered);
+    held = await create('3000');
+    await move(held, ...toScreening, ['screeningHit', 'ON_HOLD']);
+    waiting = await create('4000');
+  });
+
+  it("lists only the caller's transfers, newest first", async () => {
+    const page = await list();
+    expect(ids(page)).toEqual([waiting, held, done]);
+    expect(page.nextCursor).toBeNull();
+    expect(page.data[0]).toMatchObject({
+      recipient: { name: 'Aunty Adebayo', bankName: 'GTBank', accountLast4: '3445' },
+      send: { amountMinor: '4000', currency: 'USD' },
+      customerStatus: { label: 'waitingForPayment' },
+      actions: ['PAY', 'CANCEL'],
+    });
+    expect(JSON.stringify(page)).not.toMatch(/0112233445/);
+    expect(ids(await list('', PEOPLE.zed[0]))).toEqual([]);
+    expect(ids(await list('', PEOPLE.tunde[0]))).not.toContain(waiting);
+    expect((await app.request('/v1/customer/transfers')).status).toBe(401);
+  });
+
+  it('IN_PROGRESS / NEEDS_YOU / DONE filter by state', async () => {
+    expect(ids(await list('?filter=IN_PROGRESS'))).toEqual([held]);
+    expect(ids(await list('?filter=NEEDS_YOU'))).toEqual([waiting]);
+    expect(ids(await list('?filter=DONE'))).toEqual([done]);
+    expect(ids(await list('?filter=ALL'))).toEqual([waiting, held, done]);
+  });
+
+  it('q matches the recipient name, the reference or the amount sent', async () => {
+    const { ref } = await detail(held);
+    expect(ids(await list('?q=aunty'))).toEqual([waiting, held, done]);
+    expect(ids(await list(`?q=${ref.toLowerCase()}`))).toEqual([held]);
+    expect(ids(await list('?q=20.00'))).toEqual([done]);
+    expect(ids(await list('?q=%2430'))).toEqual([held]);
+    expect(ids(await list('?q=nobody'))).toEqual([]);
+    const first = await list('?q=adebayo&limit=2');
+    expect(ids(first)).toEqual([waiting, held]);
+    expect(ids(await list(`?q=adebayo&limit=2&cursor=${first.nextCursor}`))).toEqual([done]);
+  });
+
+  it('createdFrom leaves out what is older', async () => {
+    const { rows } = await sql<{ created_at: Date }>`
+      select created_at from transfer.transfer where id = ${held}::uuid`.execute(admin);
+    const from = rows[0]?.created_at.toISOString();
+    expect(ids(await list(`?createdFrom=${from}`))).toEqual([waiting, held]);
+  });
+
+  it('cursor returns the next page without repeats', async () => {
+    const first = await list('?limit=2');
+    expect(ids(first)).toEqual([waiting, held]);
+    expect(first.nextCursor).toBe(held);
+    const second = await list(`?limit=2&cursor=${first.nextCursor}`);
+    expect(ids(second)).toEqual([done]);
+    expect(second.nextCursor).toBeNull();
+    expect((await get(ada, '/v1/customer/transfers?limit=201')).status).toBe(400);
+  });
+
+  it("another customer's id is 404", async () => {
+    for (const who of [PEOPLE.tunde[0], PEOPLE.zed[0]]) {
+      const res = await get(who, `/v1/customer/transfers/${waiting}`);
+      expect([res.status, await codeOf(res)]).toEqual([404, 'NOT_FOUND']);
+    }
+    expect((await list(`?cursor=${waiting}`, PEOPLE.tunde[0])).data).toEqual([]);
+  });
+
+  it('held transfer shows underReview and no raw status', async () => {
+    const body = await detail(held);
+    expect(body.customerStatus.label).toBe('underReview');
+    expect(body.actions).toEqual([]);
+    expect(body.timeline.map((e) => e.label)).toEqual([
+      'waitingForPayment',
+      'paymentProcessing',
+      'paymentReceived',
+      'checking',
+      'underReview',
+    ]);
+    expect(body.timeline.every((e) => !Number.isNaN(Date.parse(e.at)))).toBe(true);
+    const text = JSON.stringify([body, await list()]);
+    expect(text).not.toMatch(/ON_HOLD|SCREENING|screeningHit|SECRET|sanctions|"status"|actor/i);
+  });
+
+  it('rule 12: a held or frozen transfer refuses cancel without saying why', async () => {
+    const refusal = async () => {
+      const res = await post(ada, `/v1/customer/transfers/${held}/cancel`);
+      expect(res.status).toBe(409);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(JSON.stringify(body)).not.toMatch(/ON_HOLD|FROZEN|hold|review/i);
+      return [body.code, body.detail];
+    };
+    const expected = ['INVALID_STATE_TRANSITION', 'this transfer cannot be cancelled now'];
+    expect(await refusal()).toEqual(expected);
+    await move(held, ['freeze', 'FROZEN']);
+    expect(await refusal()).toEqual(expected);
+  });
+
+  it('rule 12: a released hold leaves the same timeline as a clear screening', async () => {
+    const released = await create();
+    await move(
+      released,
+      ...toScreening,
+      ['screeningHit', 'ON_HOLD'],
+      ['freeze', 'FROZEN'],
+      ['unfreeze', 'READY_FOR_FX'],
+      ...delivered,
+    );
+    expect(await labels(released)).toEqual(await labels(done));
+    expect(await labels(done)).toEqual([
+      'waitingForPayment',
+      'paymentProcessing',
+      'paymentReceived',
+      'checking',
+      'processing',
+      'sendingToBank',
+      'delivered',
+    ]);
+  });
+
+  it('rule 12: a rejected transfer never shows that it was reviewed', async () => {
+    const rejected = await create();
+    await move(rejected, ...toScreening, ['screeningHit', 'ON_HOLD'], ['reject', 'REJECTED']);
+    expect(await labels(rejected)).toEqual([
+      'waitingForPayment',
+      'paymentProcessing',
+      'paymentReceived',
+      'checking',
+      'cancelled',
+    ]);
+  });
+
+  it('rule 12: a rejected transfer lists under DONE exactly as a cancelled one does', async () => {
+    const cancelled = await create();
+    expect((await post(ada, `/v1/customer/transfers/${cancelled}/cancel`)).status).toBe(200);
+    const rejected = await create();
+    await move(rejected, ...toScreening, ['screeningHit', 'ON_HOLD'], ['reject', 'REJECTED']);
+
+    const finished = (await list('?filter=DONE')).data;
+    const of = (id: string) => finished.find((t) => t.id === id);
+    expect(of(rejected)?.customerStatus).toEqual(of(cancelled)?.customerStatus);
+    expect(of(rejected)?.actions).toEqual(of(cancelled)?.actions);
+    expect(ids(await list('?filter=IN_PROGRESS'))).not.toContain(rejected);
+  });
+
+  it('offers only what the server allows: no cancel once a payment is live', async () => {
+    const challenged = await create();
+    const paid = await create();
+    const bank = await create('1000', 'OPEN_BANKING');
+    const pay = (id: string, pan: string) =>
+      post(
+        ada,
+        `/v1/customer/transfers/${id}/payment`,
+        {
+          method: 'CARD',
+          card: {
+            token: mockCardTokenise({
+              pan,
+              expMonth: 12,
+              expYear: 2030,
+              cvc: '123',
+              cardholderName: 'Ada Obi',
+            }),
+            save: false,
+          },
+          returnUrl: 'http://localhost:3000/transfers/x',
+        },
+        key(),
+      );
+    expect((await pay(challenged, '4000000000003220')).status).toBe(200);
+    expect((await pay(paid, '4242424242424242')).status).toBe(200);
+    expect((await detail(challenged)).actions).toEqual(['PAY']); // back to the 3-D Secure page
+    expect((await detail(paid)).actions).toEqual([]);
+    expect((await detail(bank)).actions).toEqual(['CANCEL']); // bank payment is not built yet
+    SETTINGS['payin.card'] = false;
+    expect((await detail(waiting)).actions).toEqual(['CANCEL']);
+    SETTINGS['payin.card'] = true;
+    await admin.transaction().execute(async (trx) => {
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`update pricing.quote set created_at = now() - interval '1 hour',
+          locked_at = now() - interval '1 hour', expires_at = now() - interval '45 minutes'
+        where id = (select quote_id from transfer.transfer where id = ${waiting}::uuid)`.execute(
+        trx,
+      );
+    });
+    expect((await detail(waiting)).actions).toEqual(['CANCEL']);
   });
 });

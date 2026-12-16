@@ -1319,27 +1319,26 @@
           "to"
         ]
       },
-      "CreatedTransfer": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/CustomerTransfer"
+      "CustomerTransferPage": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerTransfer"
+            }
           },
-          {
-            "type": "object",
-            "properties": {
-              "quote": {
-                "$ref": "#/components/schemas/Quote"
-              },
-              "lockExpiresAt": {
-                "type": "string",
-                "format": "date-time"
-              }
-            },
-            "required": [
-              "quote",
-              "lockExpiresAt"
-            ]
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
+        },
+        "required": [
+          "data",
+          "nextCursor"
         ]
       },
       "CustomerTransfer": {
@@ -1469,6 +1468,82 @@
           "receive",
           "createdAt",
           "actions"
+        ]
+      },
+      "CustomerTransferDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CustomerTransfer"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "timeline": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "enum": [
+                        "draft",
+                        "awaitingApproval",
+                        "waitingForPayment",
+                        "paymentProcessing",
+                        "actionNeeded",
+                        "confirmNewRate",
+                        "paymentReceived",
+                        "checking",
+                        "underReview",
+                        "processing",
+                        "sendingToBank",
+                        "delivered",
+                        "refundInProgress",
+                        "refunded",
+                        "cancelled",
+                        "expired"
+                      ]
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "at"
+                  ]
+                },
+                "description": "Customer status labels, oldest first (rule 12)."
+              }
+            },
+            "required": [
+              "timeline"
+            ]
+          }
+        ]
+      },
+      "CreatedTransfer": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CustomerTransfer"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "quote": {
+                "$ref": "#/components/schemas/Quote"
+              },
+              "lockExpiresAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "quote",
+              "lockExpiresAt"
+            ]
+          }
         ]
       },
       "CreateTransferRequest": {
@@ -4254,6 +4329,115 @@
       }
     },
     "/v1/customer/transfers": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "The customer’s transfers, newest first (C11-01, W04)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL",
+                "IN_PROGRESS",
+                "NEEDS_YOU",
+                "DONE"
+              ],
+              "default": "ALL"
+            },
+            "required": false,
+            "name": "filter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "default": ""
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "required": false,
+            "name": "createdFrom",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page; nextCursor is null on the last one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerTransferPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "tags": [
           "customer"
@@ -4359,6 +4543,72 @@
           },
           "503": {
             "description": "RATES_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/transfers/{id}": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "One transfer with its timeline (C11-01, M15)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transfer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerTransferDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown transfer, or another customer’s (existence does not leak)",
             "content": {
               "application/problem+json": {
                 "schema": {
