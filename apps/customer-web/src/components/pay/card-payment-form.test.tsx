@@ -109,6 +109,50 @@ describe('Pay by card (W06, M24)', () => {
     expect(screen.queryByText(/Nothing has been taken/)).toBeNull();
   });
 
+  const savedCard = {
+    id: 'c1',
+    brand: 'VISA',
+    last4: '2291',
+    expMonth: 4,
+    expYear: 2031,
+    funding: 'DEBIT',
+  };
+  const payWithSaved = async () => {
+    renderForm([savedCard]);
+    await userEvent.setup().click(screen.getByRole('button', { name: /Pay £302\.40/ }));
+  };
+
+  it.each<[string, () => Response | Promise<Response>]>([
+    ['the network fails', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['the call is aborted', () => Promise.reject(new DOMException('timeout', 'AbortError'))],
+    ['a 500', () => json({ code: 'INTERNAL_ERROR' }, 500)],
+    ['a gateway page', () => new Response('<html>', { status: 504 })],
+    ['a problem with no code', () => json({}, 400)],
+    ['the first request still running', () => json({ code: 'IDEMPOTENCY_KEY_IN_USE' }, 409)],
+    ['an unreadable success', () => json({ unexpected: true })],
+  ])('unknown outcome (%s): being confirmed, no Pay button', async (_name, answer) => {
+    fetchMock.mockImplementation(async () => answer());
+    await payWithSaved();
+    expect(await screen.findByText(/Your payment is being confirmed/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Pay £/ })).toBeNull();
+    expect(screen.queryByText(/Nothing has been taken/)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Start a new transfer' })).toBeNull();
+  });
+
+  it('a definite refusal keeps the form and says nothing was taken', async () => {
+    payAnswer = json({ code: 'VALIDATION_FAILED' }, 422);
+    await payWithSaved();
+    expect(await screen.findByText(/Nothing has been taken/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Pay £/ })).toBeTruthy();
+  });
+
+  it('BR-QT-06: an expired rate links back to Send money', async () => {
+    payAnswer = json({ code: 'QUOTE_EXPIRED' }, 409);
+    await payWithSaved();
+    const link = await screen.findByRole('link', { name: 'Get a new quote' });
+    expect(link.getAttribute('href')).toBe('/send');
+  });
+
   it('EC-PI-13: a credit card is refused with the debit-only message', async () => {
     payAnswer = json({ code: 'PAYMENT_METHOD_UNAVAILABLE' }, 422);
     renderForm();

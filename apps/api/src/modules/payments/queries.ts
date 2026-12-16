@@ -65,3 +65,20 @@ export async function hasLivePayment(
     limit 1`.execute(trx);
   return rows.length > 0;
 }
+
+/** The transfer's payment that is waiting for the customer at 3-D Secure, so they can go back to
+ *  the same page. Never a reason to start another attempt. */
+export async function pendingChallenge(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  purposeId: string,
+): Promise<{ readonly paymentIntentId: string; readonly redirectUrl: string } | null> {
+  const { rows } = await sql<{ id: string; redirect_url: string }>`
+    select id, redirect_url from payment.payment_intent
+    where purpose = 'TRANSFER' and purpose_id = ${purposeId}::uuid
+      and tenant_id = ${tenantId}::uuid and method = 'CARD'
+      and status = 'REQUIRES_ACTION' and redirect_url is not null
+    limit 1`.execute(trx);
+  const r = rows[0];
+  return r ? { paymentIntentId: r.id, redirectUrl: r.redirect_url } : null;
+}

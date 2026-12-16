@@ -4,6 +4,7 @@
 // cancel takes, so the two cannot pass each other), checks it may be paid and that no other payment
 // is live, takes the amount from the transfer (never from the client) and creates the payment
 // intent. The payments module does the rest; the transfer moves when the payment event arrives.
+// A payment left at 3-D Secure is resumed: the same page is returned, no second intent.
 import { AppError, type Money } from '@nexus/core';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import type { AuditRequestMeta } from '../audit';
@@ -11,6 +12,7 @@ import { sendingProfile } from '../customers';
 import type { CardPort } from '../integrations';
 import {
   hasLivePayment,
+  pendingChallenge,
   startCardPayment,
   type CardChoice,
   type CardPaymentOutcome,
@@ -26,6 +28,13 @@ export interface PayTransferDeps {
 }
 
 type Run = <T>(fn: (trx: Transaction<unknown>, keys: TenantKeys) => Promise<T>) => Promise<T>;
+
+/** Thrown out of the intent transaction (nothing written) to hand back the open 3-D Secure page. */
+class ResumeChallenge extends Error {
+  constructor(readonly challenge: { paymentIntentId: string; redirectUrl: string }) {
+    super('resume 3-D Secure');
+  }
+}
 
 /** Locks the transfer and returns what to charge, or refuses. */
 async function claimForCardPayment(
@@ -54,12 +63,14 @@ async function claimForCardPayment(
   if (t.status !== 'AWAITING_PAYMENT') {
     throw new AppError('INVALID_STATE_TRANSITION', { detail: 'this transfer cannot be paid now' });
   }
-  if (await hasLivePayment(trx, ctx.tenantId, transferId)) {
+  const challenge = await pendingChallenge(trx, ctx.tenantId, transferId);
+  if (!challenge && (await hasLivePayment(trx, ctx.tenantId, transferId))) {
     throw new AppError('INVALID_STATE_TRANSITION', { detail: 'a payment is already in progress' });
   }
   if (t.pay_in_method !== 'CARD') throw new AppError('PAYMENT_METHOD_UNAVAILABLE');
   const lockEnds = await quoteLockExpiresAt(trx, ctx.tenantId, t.quote_id);
   if (!lockEnds || lockEnds <= now) throw new AppError('QUOTE_EXPIRED');
+  if (challenge) throw new ResumeChallenge(challenge);
   return { minor: BigInt(t.total_minor), currency: t.send_currency };
 }
 
@@ -77,22 +88,27 @@ export async function payTransferByCard(
   if (!ctx.customerId) throw new AppError('FORBIDDEN');
   if (!(await deps.settings.get('payin.card'))) throw new AppError('PAYMENT_METHOD_UNAVAILABLE');
   const now = deps.now ?? (() => new Date());
-  return startCardPayment(
-    deps.card,
-    ctx,
-    meta,
-    {
-      purpose: 'TRANSFER',
-      purposeId: input.transferId,
-      amount: (trx) => claimForCardPayment(trx, ctx, input.transferId, now()),
-      card: input.card,
-      returnUrl: input.returnUrl,
-    },
-    {
-      creditAllowed: await deps.settings.get('payin.credit'),
-      declinesBeforeBlock: await deps.settings.get('limits.card_declines_block'),
-    },
-    run,
-    now,
-  );
+  try {
+    return await startCardPayment(
+      deps.card,
+      ctx,
+      meta,
+      {
+        purpose: 'TRANSFER',
+        purposeId: input.transferId,
+        amount: (trx) => claimForCardPayment(trx, ctx, input.transferId, now()),
+        card: input.card,
+        returnUrl: input.returnUrl,
+      },
+      {
+        creditAllowed: await deps.settings.get('payin.credit'),
+        declinesBeforeBlock: await deps.settings.get('limits.card_declines_block'),
+      },
+      run,
+      now,
+    );
+  } catch (error) {
+    if (error instanceof ResumeChallenge) return { status: 'REQUIRES_ACTION', ...error.challenge };
+    throw error;
+  }
 }

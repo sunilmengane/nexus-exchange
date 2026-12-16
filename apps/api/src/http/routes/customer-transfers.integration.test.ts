@@ -465,15 +465,41 @@ describe('POST /v1/customer/transfers/{id}/payment (C8-02)', () => {
     expect(await intents(id)).toEqual([]);
   });
 
-  it('a 3-D Secure payment redirects, and no second attempt starts beside it', async () => {
+  it('an abandoned 3-D Secure is resumed: the same page, never a second charge', async () => {
     const id = await transfer();
-    const res = await pay(id, body('4000000000003220'));
-    expect(await res.json()).toMatchObject({
+    const before = charges;
+    const first = (await (await pay(id, body('4000000000003220'))).json()) as {
+      redirectUrl: string;
+    };
+    expect(first).toMatchObject({
       status: 'REQUIRES_ACTION',
       redirectUrl: expect.stringContaining('/mock/card-challenge'),
     });
-    expect((await pay(id)).status).toBe(409);
-    expect(await intents(id)).toHaveLength(1);
+    const again = await pay(id);
+    expect([again.status, await again.json()]).toEqual([200, first]);
+    expect(charges - before).toBe(1);
+    expect((await intents(id)).map((i) => i.status)).toEqual(['REQUIRES_ACTION']);
+    // Another customer cannot resume it, and neither can anyone while cards are off.
+    expect((await pay(id, body(), key(), PEOPLE.frozen[0])).status).toBe(404);
+    SETTINGS['payin.card'] = false;
+    expect((await pay(id)).status).toBe(422);
+    SETTINGS['payin.card'] = true;
+  });
+
+  const expireLock = (id: string) =>
+    admin.transaction().execute(async (trx) => {
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`update pricing.quote set created_at = now() - interval '1 hour', locked_at = now() - interval '1 hour',
+          expires_at = now() - interval '45 minutes'
+        where id = (select quote_id from transfer.transfer where id = ${id}::uuid)`.execute(trx);
+    });
+
+  it('BR-QT-06: a 3-D Secure page is not resumed once the rate lock has passed', async () => {
+    const id = await transfer();
+    await pay(id, body('4000000000003220'));
+    await expireLock(id);
+    const res = await pay(id);
+    expect([res.status, await codeOf(res)]).toEqual([409, 'QUOTE_EXPIRED']);
   });
 
   it('EC-PI-07: a decline says only that, and another card can then pay', async () => {
@@ -508,12 +534,7 @@ describe('POST /v1/customer/transfers/{id}/payment (C8-02)', () => {
 
   it('BR-QT-06: no payment once the rate lock has passed', async () => {
     const id = await transfer();
-    await admin.transaction().execute(async (trx) => {
-      await sql`set local session_replication_role = replica`.execute(trx);
-      await sql`update pricing.quote set created_at = now() - interval '1 hour', locked_at = now() - interval '1 hour',
-          expires_at = now() - interval '45 minutes'
-        where id = (select quote_id from transfer.transfer where id = ${id}::uuid)`.execute(trx);
-    });
+    await expireLock(id);
     const res = await pay(id);
     expect([res.status, await codeOf(res)]).toEqual([409, 'QUOTE_EXPIRED']);
     expect(await intents(id)).toEqual([]);

@@ -120,7 +120,7 @@ function quotesOrNothing(
     ...(keyring
       ? {
           transfers: {
-            ...cardPortOrNothing(),
+            ...acquirer,
             db: database,
             auth: quoteAuth,
             keyring,
@@ -197,12 +197,15 @@ function cardPortOrNothing() {
   }
 }
 
+// Built once: the transfer's pay step and the card routes share it.
+const acquirer = cardPortOrNothing();
+
 /** C8-02: saved cards and the hosted-fields configuration. */
 function cardsOrNothing(
   database: NonNullable<typeof db>,
   auth: { verifyToken: NonNullable<typeof verifyToken> },
 ) {
-  const { card } = cardPortOrNothing();
+  const { card } = acquirer;
   if (!settings || !card) return {};
   return {
     cards: {

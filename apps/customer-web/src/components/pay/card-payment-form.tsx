@@ -47,6 +47,13 @@ interface Props {
 
 const NEW = 'new';
 
+/** True unless the server definitely refused: network or abort, any 5xx, no readable code, or the
+ *  first request with this key still running. */
+function outcomeUnknown(error: unknown): boolean {
+  if (!(error instanceof PayError)) return true;
+  return error.status >= 500 || ['UNKNOWN', 'IDEMPOTENCY_KEY_IN_USE'].includes(error.code);
+}
+
 const PAY_ERROR: Partial<Record<string, MessageKey>> = {
   PAYMENT_METHOD_UNAVAILABLE: 'card.error.debitOnly',
   // Already paid, being paid or cancelled: the generic "nothing has been taken" would mislead.
@@ -66,6 +73,7 @@ export function CardPaymentForm(props: Props) {
     {},
   );
   const [formError, setFormError] = useState<string | null>(null);
+  const [rateExpired, setRateExpired] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: 'form' });
   // Rule 5: one Idempotency-Key per payment attempt; a retried tap reuses it.
   const attempt = useRef<{ body: string; key: string } | null>(null);
@@ -100,6 +108,7 @@ export function CardPaymentForm(props: Props) {
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setFormError(null);
+    setRateExpired(false);
     const saved = cards.find((c) => c.id === choice);
     let card: CardChoice;
     let shown: { brand: string; last4: string } | null = saved ?? null;
@@ -138,6 +147,12 @@ export function CardPaymentForm(props: Props) {
         status: outcome.status === 'CAPTURED' ? 'CAPTURED' : 'PROCESSING',
       });
     } catch (error) {
+      // No clear answer: the money may have been taken, so never "nothing has been taken" and no
+      // second Pay button.
+      if (outcomeUnknown(error)) {
+        setPhase({ kind: 'done', status: 'PROCESSING' });
+        return;
+      }
       const code = error instanceof PayError ? error.code : 'UNKNOWN';
       if (code === 'CARD_DECLINED' || code === 'CARD_TEMPORARILY_BLOCKED') {
         setPhase({
@@ -149,6 +164,7 @@ export function CardPaymentForm(props: Props) {
       }
       setPhase({ kind: 'form' });
       setFormError(t(PAY_ERROR[code] ?? 'card.error.generic'));
+      setRateExpired(code === 'QUOTE_EXPIRED');
     }
   }
 
@@ -169,9 +185,12 @@ export function CardPaymentForm(props: Props) {
               : t('card.error.processing')}
           </span>
         </Alert>
-        <Button asChild variant="outline" className="mt-4">
-          <NextLink href="/send">{t('send.locked.startAgain')}</NextLink>
-        </Button>
+        {/* Not while the answer is open: a second transfer could mean paying twice. */}
+        {phase.status === 'CAPTURED' ? (
+          <Button asChild variant="outline" className="mt-4">
+            <NextLink href="/send">{t('send.locked.startAgain')}</NextLink>
+          </Button>
+        ) : null}
       </Card>
     );
   }
@@ -352,6 +371,11 @@ export function CardPaymentForm(props: Props) {
         {formError ? (
           <Alert tone="danger" className="mb-3" role="alert">
             <span>{formError}</span>
+            {rateExpired ? (
+              <NextLink href="/send" className="ml-1 font-semibold underline">
+                {t('send.locked.newQuote')}
+              </NextLink>
+            ) : null}
           </Alert>
         ) : null}
         <Button type="submit" size="lg" className="w-full" disabled={paying}>

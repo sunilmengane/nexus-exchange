@@ -11,8 +11,9 @@
 //      REQUIRES_ACTION card intent for the same purpose is cancelled first: the customer is trying
 //      another card), audit;
 //   4. the acquirer, outside any transaction, with the intent id as the deterministic reference
-//      (rule 5). A timeout leaves the intent CREATED: the webhook or a getPayment check settles it
-//      (EC-PI-08, rule 6), never a second charge;
+//      (rule 5). A timeout leaves the intent CREATED, never a second charge (EC-PI-08). Nothing
+//      settles it yet: card webhooks are not wired to the intake and nothing calls getPayment
+//      (OQ-71, blocks live pay-in);
 //   5. one transaction: CAPTURED (funds received, BR-TR-15), REQUIRES_ACTION (3-D Secure redirect)
 //      or FAILED with the decline recorded. Each move writes payment.<event> to the outbox.
 // The fee never depends on the method (BR-PI-07): the amount comes from the caller's quote.
@@ -64,7 +65,7 @@ export type CardPaymentOutcome =
       readonly paymentIntentId: string;
       readonly retryAfter: Date | null;
     }
-  /** The acquirer did not answer: the intent waits for its webhook (EC-PI-08). */
+  /** The acquirer did not answer: the intent stays CREATED (EC-PI-08, OQ-71). */
   | { readonly status: 'PROCESSING'; readonly paymentIntentId: string };
 
 type Run = <T>(fn: (trx: Transaction<unknown>, keys: TenantKeys) => Promise<T>) => Promise<T>;
@@ -292,7 +293,7 @@ export async function startCardPayment(
     console.error(
       JSON.stringify({
         level: 'error',
-        msg: 'card acquirer call failed; waiting for its webhook',
+        msg: 'card acquirer call failed; the payment intent stays CREATED',
         paymentIntentId: prepared.intentId,
         name: error instanceof Error ? error.name : typeof error,
       }),
