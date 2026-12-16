@@ -21,6 +21,7 @@ import { randomBytes } from 'node:crypto';
 import { recordAudit, type AuditDb, type AuditRequestMeta } from '../audit';
 import { sendingProfile } from '../customers';
 import type { FxRatePort } from '../integrations';
+import { hasLivePayment } from '../payments';
 import type { SettingsService } from '../platform-settings';
 import { prepareQuoteLock, type QuoteView } from '../pricing';
 import { pinnedRecipient, recipientForTransfer } from '../recipients';
@@ -285,6 +286,10 @@ export async function cancelTransfer(
     if (!t) throw new AppError('NOT_FOUND');
     if (t.status !== 'AWAITING_PAYMENT') {
       throw new AppError('INVALID_STATE_TRANSITION', { detail: `cannot cancel from ${t.status}` });
+    }
+    // Money taken or on its way: the payment consumer moves the transfer on, never cancel it.
+    if (await hasLivePayment(trx, t.id)) {
+      throw new AppError('INVALID_STATE_TRANSITION', { detail: 'a payment is in progress' });
     }
     const move = transferTransition(t.status, 'cancel', 'CANCELLED');
     const updated = await sql<{ version: number }>`

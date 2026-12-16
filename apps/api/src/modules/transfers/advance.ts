@@ -1,0 +1,66 @@
+// story: P4-01 · rule 3 · 07 §0-§1 · The one way a transfer moves after it was created: lock the
+// row, check the move against the state machine, update with the version check (the database guard
+// refuses anything else and writes the history), then the outbox event and the audit event, all in
+// the caller's transaction. Returns null when the current state does not allow the move, so a
+// consumer that sees an old event again does nothing (rule 6).
+import {
+  AppError,
+  canTransitionTransfer,
+  transferTransition,
+  type TransferEvent,
+  type TransferStatus,
+} from '@nexus/core';
+import { sql, type TenantContext, type Transaction } from '@nexus/db';
+import { recordAudit, type AuditDb } from '../audit';
+
+export interface TransferPatch {
+  readonly paymentIntentId?: string;
+}
+
+export async function advanceTransfer(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  transferId: string,
+  event: TransferEvent,
+  to: TransferStatus,
+  reason?: string,
+  patch: TransferPatch = {},
+): Promise<{ from: TransferStatus; to: TransferStatus } | null> {
+  // The tenant filter matters: workers run as app_platform, which sees every tenant.
+  const { rows } = await sql<{ ref: string; status: TransferStatus; version: number }>`
+    select ref, status, version from transfer.transfer
+    where id = ${transferId}::uuid and tenant_id = ${ctx.tenantId}::uuid for update`.execute(trx);
+  const t = rows[0];
+  if (!t || !canTransitionTransfer(t.status, event, to)) return null;
+  const move = transferTransition(t.status, event, to);
+
+  const updated = await sql`
+    update transfer.transfer set status = ${move.to}, last_event = ${move.event},
+      version = version + 1, status_reason = ${reason ?? null},
+      payment_intent_id = coalesce(${patch.paymentIntentId ?? null}::uuid, payment_intent_id),
+      funds_received_at = case when ${move.to} = 'FUNDS_RECEIVED'
+        then coalesce(funds_received_at, now()) else funds_received_at end
+    where id = ${transferId}::uuid and version = ${t.version} returning id`.execute(trx);
+  if (updated.rows.length === 0) throw new AppError('CONFLICT_VERSION');
+
+  await sql`
+    insert into jobs.outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+    values (${ctx.tenantId}, 'transfer', ${transferId}, ${move.outboxEvent},
+            ${JSON.stringify({ transferId, ref: t.ref, from: t.status, to: move.to })}::jsonb)`.execute(
+    trx,
+  );
+  await recordAudit(
+    trx as Transaction<AuditDb>,
+    ctx,
+    { requestId: 'transfer.advance', ip: null, userAgent: null },
+    {
+      action: move.outboxEvent,
+      targetType: 'transfer',
+      targetId: transferId,
+      before: { status: t.status },
+      after: { status: move.to },
+      ...(reason === undefined ? {} : { reason }),
+    },
+  );
+  return { from: t.status, to: move.to };
+}

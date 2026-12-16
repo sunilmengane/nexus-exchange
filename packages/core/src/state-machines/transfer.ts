@@ -6,8 +6,50 @@ import type { TransferStatus } from '../transfer/status';
 
 type From = TransferStatus | null; // null: the transfer is being created
 
+/** The 07 §1.2 events. */
+export type TransferEvent =
+  | 'create'
+  | 'saveDraft'
+  | 'submit'
+  | 'approve'
+  | 'reject'
+  | 'approvalTimeout'
+  | 'payInInitiated'
+  | 'walletDebited'
+  | 'cancel'
+  | 'paymentTimeout'
+  | 'fundsSettled'
+  | 'fundsShort'
+  | 'paymentFailed'
+  | 'customerChoseRefund'
+  | 'decisionTimeout'
+  | 'requoteAccepted'
+  | 'startScreening'
+  | 'screeningClear'
+  | 'screeningHit'
+  | 'ruleHold'
+  | 'manualApprovalRequired'
+  | 'release'
+  | 'freeze'
+  | 'unfreeze'
+  | 'autoRefund'
+  | 'fxBooked'
+  | 'cancelBySupport'
+  | 'submitPayout'
+  | 'insufficientLiquidity'
+  | 'liquidityRestored'
+  | 'submitAmbiguous'
+  | 'payoutSucceeded'
+  | 'payoutFailed'
+  | 'partnerSaysNotFound'
+  | 'recipientCorrected'
+  | 'refund'
+  | 'payoutReturned'
+  | 'refundSettled'
+  | 'refundFailed';
+
 /** 07 §1.2, one row per line of the table: event, from, to. */
-const TABLE: ReadonlyArray<readonly [string, readonly From[], readonly TransferStatus[]]> = [
+const TABLE: ReadonlyArray<readonly [TransferEvent, readonly From[], readonly TransferStatus[]]> = [
   ['create', [null], ['AWAITING_PAYMENT', 'PENDING_APPROVAL']],
   ['saveDraft', [null], ['DRAFT']],
   ['submit', ['DRAFT'], ['PENDING_APPROVAL', 'AWAITING_PAYMENT']],
