@@ -15,6 +15,7 @@ export {
   type TierLimit,
 } from './get-customer';
 export { customerType, sendingProfile, type SendingProfile } from './customer-type';
+export { customerLegalName } from './customer-name';
 export {
   BUSINESS_PARTY_FIELD,
   BUSINESS_PURPOSES,

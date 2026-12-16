@@ -1,0 +1,11 @@
+// story: P6-01, C8-02 · The payments module (08 §4: payment.*): payment intents and saved cards.
+// Other modules use these exports and the payment.* outbox events, never the tables (rule 13).
+export { CARD_FIELD, deleteCard, listCards, type SavedCard } from './cards';
+export {
+  startCardPayment,
+  type CardChoice,
+  type CardPaymentInput,
+  type CardPaymentOutcome,
+  type CardPaymentSettings,
+} from './card-payment';
+export { applyCardEvent, intentTenant, type CardEventResult } from './card-events';
