@@ -11,7 +11,7 @@ import {
   type Transaction,
 } from '@nexus/db';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   encryptField,
   ensureTenantDataKey,
@@ -22,7 +22,7 @@ import {
 import { drain, type OutboxMessage } from '../../worker';
 import { paymentConsumer } from '../../worker/consumers';
 import { mockCard, mockCardTokenise, type CardPort } from '../integrations';
-import { startCardPayment } from '../payments';
+import { hasLivePayment, startCardPayment } from '../payments';
 import { cancelTransfer } from './index';
 
 function env(name: string): string {
@@ -63,7 +63,11 @@ const run =
     withTenant(db, c, async (trx) => fn(trx, await tenantKeyring(keyProvider).forTenant(trx, T)));
 
 /** A transfer waiting for payment, with its locked quote (inserted directly, as pricing would). */
-async function newTransfer(opts: { lockExpired?: boolean } = {}): Promise<string> {
+async function newTransfer(
+  opts: { lockExpired?: boolean; status?: 'DRAFT' | 'PENDING_APPROVAL' } = {},
+): Promise<string> {
+  const status = opts.status ?? 'AWAITING_PAYMENT';
+  const lastEvent = status === 'DRAFT' ? 'saveDraft' : 'create';
   const quote = randomUUID();
   const id = randomUUID();
   const created = opts.lockExpired ? sql`now() - interval '1 hour'` : sql`now()`;
@@ -80,7 +84,7 @@ async function newTransfer(opts: { lockExpired?: boolean } = {}): Promise<string
       last_event, quote_id, purpose, send_minor, send_currency, fee_minor, total_minor,
       receive_minor, receive_currency, customer_rate, recipient_id, recipient_version_id,
       pay_in_method, created_by_user_id, expires_at, channel)
-    values (${id}, ${T}, ${C}, ${ref}, ${CORRIDOR}, 'AWAITING_PAYMENT', 'create', ${quote}, 'GIFT',
+    values (${id}, ${T}, ${C}, ${ref}, ${CORRIDOR}, ${status}, ${lastEvent}, ${quote}, 'GIFT',
       50000, 'GBP', 300, 50300, 98800000, 'NGN', 1976, ${RECIPIENT}, ${VERSION}, 'CARD',
       ${customer.actorId}, now() + interval '24 hours', 'WEB')`.execute(admin);
   return id;
@@ -157,8 +161,21 @@ async function message(intentId: string, eventType: string): Promise<OutboxMessa
 }
 
 const logged = vi.spyOn(console, 'error');
-const alerts = () =>
-  logged.mock.calls.map((c) => (JSON.parse(String(c[0])) as { alert?: string }).alert);
+const logs = () =>
+  logged.mock.calls.map(
+    (c) => JSON.parse(String(c[0])) as { alert?: string; tenantId?: string; transferId?: string },
+  );
+const alerts = () => logs().map((l) => l.alert);
+const alertFor = (name: string, transferId: string) =>
+  expect(logs()).toContainEqual(expect.objectContaining({ alert: name, tenantId: T, transferId }));
+/** Puts a transfer in PAYMENT_PROCESSING, as a started payment would. */
+const startProcessing = (id: string) =>
+  sql`update transfer.transfer set status = 'PAYMENT_PROCESSING', last_event = 'payInInitiated',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+const live = (tenantId: string, transferId: string) =>
+  platform.transaction().execute((trx) => hasLivePayment(trx, tenantId, transferId));
+
+beforeEach(() => logged.mockClear());
 
 beforeAll(async () => {
   logged.mockImplementation(() => {});
@@ -262,13 +279,12 @@ describe('transfer.on-payment (C8-02)', () => {
     await pay(id);
     await work();
     expect(await journals(id)).toHaveLength(2);
-    expect(alerts()).toContain('transfer.duplicate_capture');
+    alertFor('transfer.duplicate_capture', id);
   });
 
   it('a failed payment returns the transfer to AWAITING_PAYMENT', async () => {
     const id = await newTransfer();
-    await sql`update transfer.transfer set status = 'PAYMENT_PROCESSING',
-      last_event = 'payInInitiated', version = version + 1 where id = ${id}::uuid`.execute(admin);
+    await startProcessing(id);
     const r = await pay(id, { pan: '4000000000000002' });
     expect(r.status).toBe('DECLINED');
     await work();
@@ -279,8 +295,7 @@ describe('transfer.on-payment (C8-02)', () => {
 
   it('a failed payment after the lock expired expires the transfer (07 §1.2)', async () => {
     const id = await newTransfer({ lockExpired: true });
-    await sql`update transfer.transfer set status = 'PAYMENT_PROCESSING',
-      last_event = 'payInInitiated', version = version + 1 where id = ${id}::uuid`.execute(admin);
+    await startProcessing(id);
     await pay(id, { pan: '4000000000000002' });
     await work();
     expect((await transfer(id))?.status).toBe('EXPIRED');
@@ -294,7 +309,7 @@ describe('transfer.on-payment (C8-02)', () => {
     expect((await work()).failed).toBe(0);
     expect(await transfer(id)).toMatchObject({ status: 'CANCELLED', version: 1 });
     expect(await journals(id)).toEqual([]);
-    expect(alerts()).toContain('transfer.payment_after_cancel');
+    alertFor('transfer.payment_after_cancel', id);
   });
 
   it('capture for a smaller amount than the total does not move the transfer', async () => {
@@ -303,7 +318,7 @@ describe('transfer.on-payment (C8-02)', () => {
     await work();
     expect(await transfer(id)).toMatchObject({ status: 'AWAITING_PAYMENT', version: 0 });
     expect(await journals(id)).toEqual([]);
-    expect(alerts()).toContain('transfer.payment_amount_mismatch');
+    alertFor('transfer.payment_amount_mismatch', id);
   });
 
   it('capture by another customer does not move the transfer', async () => {
@@ -314,7 +329,7 @@ describe('transfer.on-payment (C8-02)', () => {
     await work();
     expect(await transfer(id)).toMatchObject({ status: 'AWAITING_PAYMENT', version: 0 });
     expect(await journals(id)).toEqual([]);
-    expect(alerts()).toContain('transfer.payment_mismatch');
+    alertFor('transfer.payment_mismatch', id);
   });
 
   it('BR-TR-12: settled after the lock, mock mode continues with an alert', async () => {
@@ -322,7 +337,7 @@ describe('transfer.on-payment (C8-02)', () => {
     await pay(id);
     await work();
     expect((await transfer(id))?.status).toBe('FUNDS_RECEIVED');
-    expect(alerts()).toContain('transfer.settled_after_lock');
+    alertFor('transfer.settled_after_lock', id);
   });
 
   it('BR-TR-12: settled after the lock outside mock mode is left for Ops (message retried)', async () => {
@@ -336,6 +351,50 @@ describe('transfer.on-payment (C8-02)', () => {
     await sql`delete from pgmq.q_q_transfer_steps where message->>'tenant_id' = ${T}`.execute(
       admin,
     );
+  });
+
+  it.each(['DRAFT', 'PENDING_APPROVAL'] as const)(
+    'capture for a %s transfer is an unexpected state, not a duplicate',
+    async (status) => {
+      const id = await newTransfer({ status });
+      await pay(id);
+      await work();
+      expect(await transfer(id)).toMatchObject({ status, version: 0 });
+      expect(await journals(id)).toEqual([]);
+      alertFor('transfer.payment_unexpected_state', id);
+      expect(alerts()).not.toContain('transfer.duplicate_capture');
+    },
+  );
+
+  it('a failed payment after funding changes nothing', async () => {
+    const id = await newTransfer();
+    await pay(id);
+    await work();
+    await pay(id, { pan: '4000000000000002' });
+    expect((await work()).failed).toBe(0);
+    expect(await transfer(id)).toMatchObject({ status: 'FUNDS_RECEIVED', version: 2 });
+    expect(await history(id)).toEqual(['create', 'payInInitiated', 'fundsSettled']);
+    expect(await journals(id)).toHaveLength(2);
+  });
+
+  it('a failure while another payment is live keeps the transfer processing', async () => {
+    const id = await newTransfer();
+    await startProcessing(id);
+    await pay(id, { pan: '4000000000000002' });
+    expect((await pay(id, { pan: '4000000000003220' })).status).toBe('REQUIRES_ACTION');
+    expect((await work()).failed).toBe(0);
+    expect(await transfer(id)).toMatchObject({ status: 'PAYMENT_PROCESSING', version: 1 });
+  });
+
+  it('rule 4: a live payment is seen only for its own tenant, and still counts once settled', async () => {
+    const id = await newTransfer();
+    const r = await pay(id);
+    expect(await live(T, id)).toBe(true);
+    expect(await live(randomUUID(), id)).toBe(false);
+    await sql`update payment.payment_intent set status = 'SETTLED', version = version + 1
+      where id = ${r.paymentIntentId}::uuid`.execute(admin);
+    expect(await live(T, id)).toBe(true);
+    await work();
   });
 
   it('cancel is refused once the payment is captured', async () => {

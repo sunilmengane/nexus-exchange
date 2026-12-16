@@ -48,15 +48,18 @@ export async function paymentFacts(
   };
 }
 
-/** True while a transfer's payment has taken money or may still take it: no cancel then. */
+/** True while a transfer's payment has taken money or may still take it: no cancel then. Workers
+ *  run as app_platform, which sees every tenant: the tenant is required. */
 export async function hasLivePayment(
   trx: Transaction<unknown>,
+  tenantId: string,
   purposeId: string,
 ): Promise<boolean> {
   const { rows } = await sql`
     select 1 from payment.payment_intent
     where purpose = 'TRANSFER' and purpose_id = ${purposeId}::uuid
-      and status in ('CAPTURED', 'AUTHORISED', 'REQUIRES_ACTION')
+      and tenant_id = ${tenantId}::uuid
+      and status in ('REQUIRES_ACTION', 'AUTHORISED', 'CAPTURED', 'SETTLED')
     limit 1`.execute(trx);
   return rows.length > 0;
 }

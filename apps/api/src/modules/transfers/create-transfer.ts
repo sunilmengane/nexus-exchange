@@ -288,7 +288,7 @@ export async function cancelTransfer(
       throw new AppError('INVALID_STATE_TRANSITION', { detail: `cannot cancel from ${t.status}` });
     }
     // Money taken or on its way: the payment consumer moves the transfer on, never cancel it.
-    if (await hasLivePayment(trx, t.id)) {
+    if (await hasLivePayment(trx, ctx.tenantId, t.id)) {
       throw new AppError('INVALID_STATE_TRANSITION', { detail: 'a payment is in progress' });
     }
     const move = transferTransition(t.status, 'cancel', 'CANCELLED');

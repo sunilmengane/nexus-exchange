@@ -26,12 +26,13 @@ interface TransferRow {
   readonly payment_intent_id: string | null;
 }
 
-function alert(name: string, intentId: string, transferId?: string): void {
+function alert(name: string, tenantId: string, intentId: string, transferId?: string): void {
   console.error(
     JSON.stringify({
       level: 'error',
       msg: 'payment event needs attention',
       alert: name,
+      tenantId,
       paymentIntentId: intentId,
       transferId,
     }),
@@ -77,29 +78,33 @@ async function captured(
 ): Promise<void> {
   const { id, status } = transfer;
   if (status === 'CANCELLED' || status === 'EXPIRED') {
-    return alert('transfer.payment_after_cancel', intent.id, id);
+    return alert('transfer.payment_after_cancel', ctx.tenantId, intent.id, id);
+  }
+  // Captured for a transfer that is not yet, or no longer, waiting for this kind of payment.
+  if (status === 'DRAFT' || status === 'PENDING_APPROVAL' || status === 'AWAITING_TOP_UP') {
+    return alert('transfer.payment_unexpected_state', ctx.tenantId, intent.id, id);
   }
   if (status !== 'AWAITING_PAYMENT' && status !== 'PAYMENT_PROCESSING') {
     // Already funded: by this intent (a repeat) or by another one (charged twice).
     if (transfer.payment_intent_id !== intent.id) {
-      alert('transfer.duplicate_capture', intent.id, id);
+      alert('transfer.duplicate_capture', ctx.tenantId, intent.id, id);
     }
     return;
   }
   // Refunded or charged back before we got here: never pay it out.
   if (intent.status !== 'CAPTURED' && intent.status !== 'SETTLED') {
-    return alert('transfer.payment_not_captured', intent.id, id);
+    return alert('transfer.payment_not_captured', ctx.tenantId, intent.id, id);
   }
   if (
     intent.amount.minor !== BigInt(transfer.total_minor) ||
     intent.amount.currency !== transfer.send_currency
   ) {
-    return alert('transfer.payment_amount_mismatch', intent.id, id);
+    return alert('transfer.payment_amount_mismatch', ctx.tenantId, intent.id, id);
   }
 
   const lockEnds = await quoteLockExpiresAt(trx, ctx.tenantId, transfer.quote_id);
   if (!lockEnds || !intent.capturedAt || intent.capturedAt > lockEnds) {
-    alert('transfer.settled_after_lock', intent.id, id);
+    alert('transfer.settled_after_lock', ctx.tenantId, intent.id, id);
     // BR-TR-12's tolerance and requote branches are not built (OQ-69). Outside mock mode the
     // message fails and dead-letters, so Ops decides; nothing moves.
     if (!mock) throw new Error('funds settled after the quote lock: not supported yet');
@@ -121,7 +126,11 @@ async function failed(
   transfer: TransferRow,
 ): Promise<void> {
   // Only a transfer that was waiting for this payment moves; another live attempt keeps it there.
-  if (transfer.status !== 'PAYMENT_PROCESSING' || (await hasLivePayment(trx, transfer.id))) return;
+  if (
+    transfer.status !== 'PAYMENT_PROCESSING' ||
+    (await hasLivePayment(trx, ctx.tenantId, transfer.id))
+  )
+    return;
   const lockEnds = await quoteLockExpiresAt(trx, ctx.tenantId, transfer.quote_id);
   const to = lockEnds && lockEnds > new Date() ? 'AWAITING_PAYMENT' : 'EXPIRED';
   await advanceTransfer(trx, ctx, transfer.id, 'paymentFailed', to);
@@ -141,16 +150,17 @@ export async function onPaymentEvent(
   if (!tenantId || event.payload['purpose'] !== 'TRANSFER' || typeof intentId !== 'string') return;
 
   const intent = await paymentFacts(trx, tenantId, intentId);
-  if (!intent || intent.purpose !== 'TRANSFER') return alert('transfer.payment_unknown', intentId);
+  if (!intent || intent.purpose !== 'TRANSFER')
+    return alert('transfer.payment_unknown', tenantId, intentId);
   const { rows } = await sql<TransferRow>`
     select id, customer_id, status, quote_id, total_minor::text as total_minor, send_currency,
            payment_intent_id
     from transfer.transfer
     where id = ${intent.purposeId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
   const transfer = rows[0];
-  if (!transfer) return alert('transfer.payment_unknown', intentId);
+  if (!transfer) return alert('transfer.payment_unknown', tenantId, intentId);
   if (transfer.customer_id !== intent.customerId) {
-    return alert('transfer.payment_mismatch', intentId, transfer.id);
+    return alert('transfer.payment_mismatch', tenantId, intentId, transfer.id);
   }
 
   const ctx: TenantContext = { tenantId, actorType: 'SYSTEM', actorId: null };
