@@ -21,6 +21,8 @@ import {
 } from './http/routes/customer-transfers';
 import { registerCustomerWalletRoutes, type WalletRouteDeps } from './http/routes/customer-wallets';
 import { registerCustomerBusinessRoutes } from './http/routes/customer-business';
+import { registerCustomerBusinessStepRoutes } from './http/routes/customer-business-steps';
+import { registerMockStorageRoutes } from './http/routes/mock-storage';
 import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
 import { registerMockCardRoutes, type MockCardRouteDeps } from './http/routes/mock-card';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
@@ -93,6 +95,9 @@ export function createApp(deps: AppDeps = {}) {
   registerAddRecipientRoutes(app, deps.customer);
   registerCustomerWalletRoutes(app, deps.wallet);
   registerCustomerBusinessRoutes(app, deps.customer);
+  registerCustomerBusinessStepRoutes(app, deps.customer);
+  // Mock file storage (CONNECTOR_MODE=mock only): plain routes, outside the public contract.
+  if (deps.customer?.documents) registerMockStorageRoutes(app, deps.customer.documents.storage);
   registerCustomerLoginRoute(app, deps.customerLogin);
   registerCustomerQuoteRoutes(app, deps.quotes);
   registerCustomerTransferRoutes(app, deps.transfers);

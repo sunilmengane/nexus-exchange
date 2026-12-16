@@ -15,9 +15,12 @@ import {
   cardPort,
   fxRatePort,
   companyRegistryPort,
+  documentPorts,
   messagingPorts,
+  type DocumentPorts,
   nameEnquiryPort,
 } from './modules/integrations';
+import type { InviteDeps } from './modules/customers';
 import { createIdempotencyStore, type IdempotencyDb } from './modules/jobs';
 import {
   ALL_ENTITLED,
@@ -139,6 +142,33 @@ function registryOrNothing() {
   }
 }
 
+/**
+ * C4-11, C4-12: object storage and malware scan, and the email port for each person's own ID link
+ * (mocks only so far). API_PUBLIC_URL is where the mock storage's signed URLs point; CUSTOMER_WEB_URL
+ * is the website the ID link opens.
+ */
+function businessPortsOrNothing() {
+  const out: { documents?: DocumentPorts; invites?: InviteDeps } = {};
+  try {
+    out.documents = documentPorts(
+      env.CONNECTOR_MODE,
+      env.API_PUBLIC_URL || 'http://localhost:3002',
+      env.MOCK_STORAGE_DIR || undefined,
+    );
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+  }
+  try {
+    out.invites = {
+      email: messagingPorts(env.CONNECTOR_MODE, env.MOCK_OUTBOX_DIR || undefined).email,
+      webUrl: env.CUSTOMER_WEB_URL || 'http://localhost:3000',
+    };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+  }
+  return out;
+}
+
 /** C6-02: the name enquiry port (mock only so far); without it adding a recipient answers 503. */
 function nameEnquiryOrNothing() {
   try {
@@ -203,6 +233,8 @@ const app = createApp({
           keyring,
           ...nameEnquiryOrNothing(),
           ...registryOrNothing(),
+          ...businessPortsOrNothing(),
+          ...(settings ? { settings } : {}),
           idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
         },
         // C9-01: wallet balances, behind modules.wallet.

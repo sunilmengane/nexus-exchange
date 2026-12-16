@@ -55,6 +55,7 @@ describe('databaseActorResolver (P1-02)', () => {
     expect([...(account?.permissions ?? [])].sort()).toEqual([
       'tenant.customer.read',
       'tenant.dashboard.read',
+      'tenant.document.read',
       'tenant.pricing.read',
       'tenant.report.read',
       'tenant.transfer.read',

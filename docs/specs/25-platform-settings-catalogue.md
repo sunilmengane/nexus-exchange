@@ -74,6 +74,7 @@
 | `kyc.auto` | Auto-approve low-risk ID checks | bool | On | Reason + 2nd approver | All tenants | Auto-approve when every automatic check is green and risk = LOW |
 | `kyc.tier1` | Tier 1 monthly limit | int | £1,000 | Reason + 2nd approver | All customers | **Placeholder** for MLRO (OQ-27). Replaces 06 §6.1 Tier 1 value |
 | `kyc.tier2` | Tier 2 monthly limit | int | £15,000 | Reason + 2nd approver | All customers | **Placeholder** for MLRO (OQ-27) |
+| `kyc.kyb_decision_days` | Business account decision target (business days) | int | 2 | Confirm | All tenants | **Added** with C4-13: BR-KYB-11 [CONFIG]; SLA timer on T11, date on B04 |
 
 ### 2.6 Limits and defaults (`limits`)
 
