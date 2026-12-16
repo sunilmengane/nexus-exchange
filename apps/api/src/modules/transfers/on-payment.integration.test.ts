@@ -386,6 +386,27 @@ describe('transfer.on-payment (C8-02)', () => {
     expect(await transfer(id)).toMatchObject({ status: 'PAYMENT_PROCESSING', version: 1 });
   });
 
+  it('EC-PI-08: a failure while another attempt is still at the acquirer keeps the transfer processing', async () => {
+    const id = await newTransfer();
+    await startProcessing(id);
+    await pay(id, { pan: '4000000000000002' });
+    const answering = port;
+    port = {
+      ...answering,
+      createPayment: async () => {
+        throw new Error('timeout');
+      },
+    };
+    try {
+      expect((await pay(id)).status).toBe('PROCESSING');
+    } finally {
+      port = answering;
+    }
+    expect((await work()).failed).toBe(0);
+    expect(await transfer(id)).toMatchObject({ status: 'PAYMENT_PROCESSING', version: 1 });
+    expect(await live(T, id)).toBe(true);
+  });
+
   it('rule 4: a live payment is seen only for its own tenant, and still counts once settled', async () => {
     const id = await newTransfer();
     const r = await pay(id);
