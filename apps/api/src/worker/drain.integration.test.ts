@@ -114,6 +114,44 @@ describe('drain (P22-03)', () => {
     expect(errors.rows.map((r) => r.error)).toEqual(Array(5).fill('Error E_PROVIDER'));
   });
 
+  it('a run consumer owns its transactions and is recorded only after it succeeds (07 §0)', async () => {
+    let calls = 0;
+    const name = `it-run-${run}`;
+    const recorded = async () =>
+      (
+        await sql<{ n: number }>`
+          select count(*)::int as n from jobs.processed_event where consumer = ${name}`.execute(
+          admin,
+        )
+      ).rows[0]?.n;
+    const consumer: Consumer = {
+      name,
+      queue: QUEUE,
+      eventTypes: [OK],
+      run: async () => {
+        calls += 1;
+        expect(await recorded()).toBe(0);
+        if (calls === 1) throw new Error('died half way');
+      },
+    };
+    await emit(OK, 'report-4');
+    const result = await drain(platform, {
+      consumers: [consumer],
+      visibilityTimeoutSeconds: 0,
+    });
+    expect(result).toMatchObject({ handled: 1, failed: 1 });
+    expect(calls).toBe(2);
+    expect(await recorded()).toBe(1);
+    const { rows } = await sql<{ message: unknown }>`
+      select message from pgmq.a_q_reports where message->>'aggregate_id' = 'report-4'
+        and message->>'event_type' = ${OK}`.execute(admin);
+    await sql`select pgmq.send(${QUEUE}, ${JSON.stringify(rows[0]?.message)}::jsonb)`.execute(
+      admin,
+    );
+    await drain(platform, { consumers: [consumer] });
+    expect(calls).toBe(2); // EC-RT-01: handled once
+  });
+
   it('stops when the time budget is used up', async () => {
     const result = await drain(platform, {
       consumers: [{ name: `it-idle-${run}`, queue: QUEUE, eventTypes: [], handle: async () => {} }],

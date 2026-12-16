@@ -14,3 +14,4 @@ export {
 export { payTransferByCard, type PayTransferDeps } from './pay-transfer';
 export { advanceTransfer, type TransferPatch } from './advance';
 export { onPaymentEvent, type PaymentEvent } from './on-payment';
+export { transferForScreening, type TransferForScreening } from './for-screening';

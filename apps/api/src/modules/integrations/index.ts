@@ -79,3 +79,6 @@ export type {
   StoredObject,
 } from './ports/object-storage';
 export type { MalwareScanPort, ScanVerdict } from './ports/malware-scan';
+export { screeningPort } from './screening';
+export { mockScreening } from './mocks/screening';
+export type { ScreeningPort, ScreeningRequest, ScreeningResult } from './ports/screening';

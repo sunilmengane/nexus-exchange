@@ -19,7 +19,7 @@ import {
   tenantKeyring,
   type TenantKeys,
 } from '../../security';
-import { drain, type OutboxMessage } from '../../worker';
+import { drain, type Consumer, type OutboxMessage } from '../../worker';
 import { paymentConsumer } from '../../worker/consumers';
 import { mockCard, mockCardTokenise, type CardPort } from '../integrations';
 import { hasLivePayment, startCardPayment } from '../payments';
@@ -118,7 +118,14 @@ async function pay(
   );
 }
 
-const work = (consumer = mock) => drain(platform, { consumers: [consumer] });
+/** Funding also queues the next step (P8-01 screening), which these tests leave alone. */
+const nextStep: Consumer = {
+  name: 'it-next-step',
+  queue: 'q_transfer_steps',
+  eventTypes: ['transfer.funds_settled'],
+  handle: async () => {},
+};
+const work = (consumer = mock) => drain(platform, { consumers: [consumer, nextStep] });
 
 const transfer = async (id: string) =>
   (

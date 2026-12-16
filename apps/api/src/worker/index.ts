@@ -5,7 +5,9 @@ export {
   type Consumer,
   type DrainOptions,
   type DrainResult,
+  type HandleConsumer,
   type OutboxMessage,
+  type RunConsumer,
 } from './drain';
 export {
   assertJobSecrets,
