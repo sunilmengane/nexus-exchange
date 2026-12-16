@@ -143,8 +143,11 @@ const queued = async (id: string): Promise<OutboxMessage> => {
   if (!rows[0]) throw new Error('message not found');
   return rows[0].message;
 };
-const clearQueue = () =>
-  sql`delete from pgmq.q_q_transfer_steps where message->>'tenant_id' = ${T}`.execute(admin);
+/**
+ * The whole queue, not only this tenant's: other suites leave messages behind (payment.*) that the
+ * screening consumer alone cannot handle, and drain() would count them as failures.
+ */
+const clearQueue = () => sql`delete from pgmq.q_q_transfer_steps`.execute(admin);
 
 beforeAll(async () => {
   admin = createDatabase<unknown>({ connectionString: env('DATABASE_URL_DIRECT'), max: 1 });
