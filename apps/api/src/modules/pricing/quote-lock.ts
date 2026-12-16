@@ -18,17 +18,28 @@ export interface QuoteRevenue {
   readonly feeMinor: bigint;
   readonly tenantFxRevenueMinor: bigint;
   readonly clientFxRevenueMinor: bigint;
+  /** The two parts of the Client's share of the fee (P-06). */
+  readonly costRecoveryMinor: bigint;
+  readonly clientFeeShareMinor: bigint;
 }
 
-/** P4-01 · BR-FX-06: fixed at quote time, read at FX booking (10 §3 P-03). */
+/** P4-01 · BR-FX-06: fixed at quote time, read at FX booking and payout (10 §3 P-03, P-06). */
 export async function quoteRevenue(
   trx: Transaction<unknown>,
   tenantId: string,
   quoteId: string,
 ): Promise<QuoteRevenue | null> {
-  const { rows } = await sql<{ fee: string; tenant_fx: string; client_fx: string }>`
+  const { rows } = await sql<{
+    fee: string;
+    tenant_fx: string;
+    client_fx: string;
+    cost_recovery: string;
+    fee_share: string;
+  }>`
     select fee_minor::text as fee, tenant_fx_revenue_minor::text as tenant_fx,
-           client_fx_revenue_minor::text as client_fx
+           client_fx_revenue_minor::text as client_fx,
+           cost_recovery_minor::text as cost_recovery,
+           client_fee_share_minor::text as fee_share
     from pricing.quote where id = ${quoteId}::uuid and tenant_id = ${tenantId}::uuid`.execute(trx);
   const q = rows[0];
   return q
@@ -36,6 +47,8 @@ export async function quoteRevenue(
         feeMinor: BigInt(q.fee),
         tenantFxRevenueMinor: BigInt(q.tenant_fx),
         clientFxRevenueMinor: BigInt(q.client_fx),
+        costRecoveryMinor: BigInt(q.cost_recovery),
+        clientFeeShareMinor: BigInt(q.fee_share),
       }
     : null;
 }
