@@ -5,8 +5,9 @@
 import { createDatabase, sql, type Kysely } from '@nexus/db';
 import type { Money } from '@nexus/core';
 import { randomBytes } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
+import { mockCard, mockCardTokenise, type CardPort } from '../../modules/integrations';
 import { createIdempotencyStore, type IdempotencyDb } from '../../modules/jobs';
 import {
   encryptField,
@@ -50,6 +51,21 @@ const provider = envKeyProvider(randomBytes(32).toString('base64'));
 let admin: Kysely<unknown>;
 let db: Kysely<unknown>;
 let app: ReturnType<typeof createApp>;
+
+/** The mock acquirer, slowed so that a second request arrives while the first is at the acquirer. */
+const acquirer = mockCard({
+  webhookSecret: 'local-mock-card-secret-it-03',
+  challengeUrl: 'http://localhost:3000/mock/card-challenge',
+});
+let charges = 0;
+const card: CardPort = {
+  ...acquirer,
+  createPayment: async (req) => {
+    charges += 1;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return acquirer.createPayment(req);
+  },
+};
 const usd = (minor: bigint): Money => ({ minor, currency: 'USD' });
 const SETTINGS: Record<string, unknown> = {
   'limits.min': usd(200n),
@@ -142,6 +158,7 @@ beforeAll(async () => {
       auth,
       rates,
       settings,
+      card,
       keyring: tenantKeyring(provider),
       idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
     },
@@ -153,6 +170,9 @@ afterAll(async () => {
     'jobs.idempotency_record',
     'audit.audit_event',
     'jobs.outbox_event',
+    'payment.card_decline',
+    'payment.payment_intent_status_history',
+    'payment.payment_intent',
     'transfer.transfer_status_history',
     'transfer.transfer',
     'pricing.quote',
@@ -335,5 +355,188 @@ describe('POST /v1/customer/transfers (C7-07)', () => {
       key(),
     );
     expect(now.status).toBe(201);
+  });
+});
+
+describe('POST /v1/customer/transfers/{id}/payment (C8-02)', () => {
+  const tunde = PEOPLE.tunde[0];
+  beforeAll(() => {
+    SETTINGS['payin.card'] = true;
+    SETTINGS['payin.credit'] = false;
+    SETTINGS['limits.card_declines_block'] = 10;
+    SETTINGS['kyc.tier2'] = usd(10_000_000n);
+  });
+
+  async function transfer(payInMethod = 'CARD'): Promise<string> {
+    const res = await post(
+      tunde,
+      '/v1/customer/transfers',
+      order(await indicative('1000'), { payInMethod }),
+      key(),
+    );
+    expect(res.status).toBe(201);
+    return ((await res.json()) as { id: string }).id;
+  }
+
+  function body(pan = '4242424242424242', extra: Record<string, unknown> = {}) {
+    const token = mockCardTokenise({
+      pan,
+      expMonth: 12,
+      expYear: 2030,
+      cvc: '123',
+      cardholderName: 'Tunde Adebayo',
+    });
+    return {
+      method: 'CARD',
+      card: { token, save: false },
+      returnUrl: 'http://localhost:3000/transfers/x',
+      ...extra,
+    };
+  }
+
+  const pay = (id: string, b: unknown = body(), k = key(), who: string = tunde) =>
+    post(who, `/v1/customer/transfers/${id}/payment`, b, k);
+
+  const intents = async (transferId: string) =>
+    (
+      await sql<{ status: string; amount: string; currency: string }>`
+        select status, amount_minor::text as amount, currency from payment.payment_intent
+        where purpose_id = ${transferId}::uuid order by created_at`.execute(admin)
+    ).rows;
+
+  it('a tampered total does not change the amount charged', async () => {
+    const id = await transfer();
+    const res = await pay(
+      id,
+      body(undefined, { total: '1', amount: { amountMinor: '1', currency: 'GBP' } }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: 'CAPTURED' });
+    // $10.00 sent + $3.00 fee, from the transfer.
+    expect(await intents(id)).toEqual([{ status: 'CAPTURED', amount: '1300', currency: 'USD' }]);
+  });
+
+  it('a paid transfer is never paid twice; the same key replays', async () => {
+    const id = await transfer();
+    const b = body();
+    const k = key();
+    const before = charges;
+    expect((await pay(id, b, k)).status).toBe(200);
+    const again = await pay(id, b, k);
+    expect([again.status, again.headers.get('Idempotent-Replayed')]).toEqual([200, 'true']);
+    const second = await pay(id);
+    expect([second.status, await codeOf(second)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
+    expect(charges - before).toBe(1);
+    expect(await intents(id)).toHaveLength(1);
+  });
+
+  it('two pay requests at once charge the card once', async () => {
+    const id = await transfer();
+    const before = charges;
+    const results = await Promise.all([pay(id), pay(id)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(charges - before).toBe(1);
+    expect((await intents(id)).map((i) => i.status)).toEqual(['CAPTURED']);
+  });
+
+  it('no cancel while the acquirer is answering', async () => {
+    const id = await transfer();
+    const paying = pay(id);
+    await vi.waitFor(async () => expect(await intents(id)).toHaveLength(1));
+    const cancel = await post(tunde, `/v1/customer/transfers/${id}/cancel`);
+    expect([cancel.status, await codeOf(cancel)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
+    expect((await paying).status).toBe(200);
+  });
+
+  it('pay after cancel is refused and nothing is charged', async () => {
+    const id = await transfer();
+    expect((await post(tunde, `/v1/customer/transfers/${id}/cancel`)).status).toBe(200);
+    const before = charges;
+    const res = await pay(id);
+    expect([res.status, await codeOf(res)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
+    expect(charges).toBe(before);
+    expect(await intents(id)).toEqual([]);
+  });
+
+  it('another customer’s transfer is 404', async () => {
+    const id = await transfer();
+    const res = await pay(id, body(), key(), PEOPLE.frozen[0]);
+    expect([res.status, await codeOf(res)]).toEqual([404, 'NOT_FOUND']);
+    expect(await intents(id)).toEqual([]);
+  });
+
+  it('an abandoned 3-D Secure is resumed: the same page, never a second charge', async () => {
+    const id = await transfer();
+    const before = charges;
+    const first = (await (await pay(id, body('4000000000003220'))).json()) as {
+      redirectUrl: string;
+    };
+    expect(first).toMatchObject({
+      status: 'REQUIRES_ACTION',
+      redirectUrl: expect.stringContaining('/mock/card-challenge'),
+    });
+    const again = await pay(id);
+    expect([again.status, await again.json()]).toEqual([200, first]);
+    expect(charges - before).toBe(1);
+    expect((await intents(id)).map((i) => i.status)).toEqual(['REQUIRES_ACTION']);
+    // Another customer cannot resume it, and neither can anyone while cards are off.
+    expect((await pay(id, body(), key(), PEOPLE.frozen[0])).status).toBe(404);
+    SETTINGS['payin.card'] = false;
+    expect((await pay(id)).status).toBe(422);
+    SETTINGS['payin.card'] = true;
+  });
+
+  const expireLock = (id: string) =>
+    admin.transaction().execute(async (trx) => {
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`update pricing.quote set created_at = now() - interval '1 hour', locked_at = now() - interval '1 hour',
+          expires_at = now() - interval '45 minutes'
+        where id = (select quote_id from transfer.transfer where id = ${id}::uuid)`.execute(trx);
+    });
+
+  it('BR-QT-06: a 3-D Secure page is not resumed once the rate lock has passed', async () => {
+    const id = await transfer();
+    await pay(id, body('4000000000003220'));
+    await expireLock(id);
+    const res = await pay(id);
+    expect([res.status, await codeOf(res)]).toEqual([409, 'QUOTE_EXPIRED']);
+  });
+
+  it('EC-PI-07: a decline says only that, and another card can then pay', async () => {
+    const id = await transfer();
+    const res = await pay(id, body('4000000000000002'));
+    expect(res.status).toBe(402);
+    const problem = JSON.stringify(await res.json());
+    expect(problem).toContain('CARD_DECLINED');
+    expect(problem).not.toContain('do_not_honour');
+    expect((await pay(id)).status).toBe(200);
+  });
+
+  it('BR-TR-04: a key used for one transfer is refused for another', async () => {
+    const b = body();
+    const k = key();
+    expect((await pay(await transfer(), b, k)).status).toBe(200);
+    const other = await pay(await transfer(), b, k);
+    expect([other.status, await codeOf(other)]).toEqual([409, 'IDEMPOTENCY_KEY_REUSED']);
+  });
+
+  it('refuses a transfer for another method, card switched off, or no Idempotency-Key', async () => {
+    const bank = await transfer('OPEN_BANKING');
+    const res = await pay(bank);
+    expect([res.status, await codeOf(res)]).toEqual([422, 'PAYMENT_METHOD_UNAVAILABLE']);
+    const id = await transfer();
+    SETTINGS['payin.card'] = false;
+    expect((await pay(id)).status).toBe(422);
+    SETTINGS['payin.card'] = true;
+    expect((await post(tunde, `/v1/customer/transfers/${id}/payment`, body())).status).toBe(400);
+    expect(await intents(id)).toEqual([]);
+  });
+
+  it('BR-QT-06: no payment once the rate lock has passed', async () => {
+    const id = await transfer();
+    await expireLock(id);
+    const res = await pay(id);
+    expect([res.status, await codeOf(res)]).toEqual([409, 'QUOTE_EXPIRED']);
+    expect(await intents(id)).toEqual([]);
   });
 });

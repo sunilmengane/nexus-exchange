@@ -522,6 +522,7 @@
   "card.error.name": "Enter the name on the card",
   "card.error.debitOnly": "We only accept debit cards. Please use a debit card or pay by bank.",
   "card.error.processing": "Your payment is being confirmed. We'll update the transfer as soon as your bank replies.",
+  "card.error.notPayable": "This transfer can't be paid right now. It may already be paid or being paid. Check it before trying again.",
   "card.error.generic": "Something went wrong. Nothing has been taken. Please try again.",
   "card.declined.title": "Your bank declined the card",
   "card.declined.card": "{brand} debit •••• {last4}",

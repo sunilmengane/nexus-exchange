@@ -48,8 +48,10 @@ export async function paymentFacts(
   };
 }
 
-/** True while a transfer's payment has taken money or may still take it: no cancel then. Workers
- *  run as app_platform, which sees every tenant: the tenant is required. */
+/** True while a transfer's payment has taken money or may still take it: no cancel, no second
+ *  attempt, no fall back to "waiting for payment". CREATED counts: the acquirer call may be in
+ *  flight or have timed out (EC-PI-08). Workers run as app_platform, which sees every tenant: the
+ *  tenant is required. */
 export async function hasLivePayment(
   trx: Transaction<unknown>,
   tenantId: string,
@@ -59,7 +61,24 @@ export async function hasLivePayment(
     select 1 from payment.payment_intent
     where purpose = 'TRANSFER' and purpose_id = ${purposeId}::uuid
       and tenant_id = ${tenantId}::uuid
-      and status in ('REQUIRES_ACTION', 'AUTHORISED', 'CAPTURED', 'SETTLED')
+      and status in ('CREATED', 'REQUIRES_ACTION', 'AUTHORISED', 'CAPTURED', 'SETTLED')
     limit 1`.execute(trx);
   return rows.length > 0;
+}
+
+/** The transfer's payment that is waiting for the customer at 3-D Secure, so they can go back to
+ *  the same page. Never a reason to start another attempt. */
+export async function pendingChallenge(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  purposeId: string,
+): Promise<{ readonly paymentIntentId: string; readonly redirectUrl: string } | null> {
+  const { rows } = await sql<{ id: string; redirect_url: string }>`
+    select id, redirect_url from payment.payment_intent
+    where purpose = 'TRANSFER' and purpose_id = ${purposeId}::uuid
+      and tenant_id = ${tenantId}::uuid and method = 'CARD'
+      and status = 'REQUIRES_ACTION' and redirect_url is not null
+    limit 1`.execute(trx);
+  const r = rows[0];
+  return r ? { paymentIntentId: r.id, redirectUrl: r.redirect_url } : null;
 }

@@ -6,12 +6,14 @@
 //   2. checks before any money moves: debit only (BR-PI-08, EC-PI-13: refused before 3-D Secure),
 //      not expired, not blocked by three declines in 24 h (BR-PI-10), and the first-party name
 //      score (BR-PI-04) stored for screening;
-//   3. one transaction: save the card if asked, a CREATED intent (an abandoned CREATED or
+//   3. one transaction: the caller's own record is locked and checked and gives the amount (when
+//      `amount` is a function, so no other attempt or cancel can slip in between), save the card if asked, a CREATED intent (an abandoned CREATED or
 //      REQUIRES_ACTION card intent for the same purpose is cancelled first: the customer is trying
 //      another card), audit;
 //   4. the acquirer, outside any transaction, with the intent id as the deterministic reference
-//      (rule 5). A timeout leaves the intent CREATED: the webhook or a getPayment check settles it
-//      (EC-PI-08, rule 6), never a second charge;
+//      (rule 5). A timeout leaves the intent CREATED, never a second charge (EC-PI-08). Nothing
+//      settles it yet: card webhooks are not wired to the intake and nothing calls getPayment
+//      (OQ-71, blocks live pay-in);
 //   5. one transaction: CAPTURED (funds received, BR-TR-15), REQUIRES_ACTION (3-D Secure redirect)
 //      or FAILED with the decline recorded. Each move writes payment.<event> to the outbox.
 // The fee never depends on the method (BR-PI-07): the amount comes from the caller's quote.
@@ -37,7 +39,9 @@ export type CardChoice =
 export interface CardPaymentInput {
   readonly purpose: 'TRANSFER' | 'WALLET_TOPUP';
   readonly purposeId: string;
-  readonly amount: Money;
+  /** A function runs first inside the transaction that creates the intent: it locks the record
+   *  being paid, refuses it if it cannot be paid, and returns what to charge. */
+  readonly amount: Money | ((trx: Transaction<unknown>) => Promise<Money>);
   readonly card: CardChoice;
   readonly returnUrl: string;
 }
@@ -61,7 +65,7 @@ export type CardPaymentOutcome =
       readonly paymentIntentId: string;
       readonly retryAfter: Date | null;
     }
-  /** The acquirer did not answer: the intent waits for its webhook (EC-PI-08). */
+  /** The acquirer did not answer: the intent stays CREATED (EC-PI-08, OQ-71). */
   | { readonly status: 'PROCESSING'; readonly paymentIntentId: string };
 
 type Run = <T>(fn: (trx: Transaction<unknown>, keys: TenantKeys) => Promise<T>) => Promise<T>;
@@ -69,6 +73,7 @@ type Run = <T>(fn: (trx: Transaction<unknown>, keys: TenantKeys) => Promise<T>) 
 interface Prepared {
   readonly intentId: string;
   readonly token: string;
+  readonly amount: Money;
 }
 
 function checkCard(d: CardDetails, settings: CardPaymentSettings, now: Date): void {
@@ -107,6 +112,7 @@ async function prepare(
   meta: AuditRequestMeta,
   port: CardPort,
   input: CardPaymentInput,
+  amount: Money,
   card: { token: string; details: CardDetails; savedId: string | null },
   settings: CardPaymentSettings,
   now: Date,
@@ -149,7 +155,7 @@ async function prepare(
     insert into payment.payment_intent (tenant_id, customer_id, purpose, purpose_id, method, provider,
       amount_minor, currency, payer_name, payer_name_match, card_token_id, card_fingerprint)
     values (${ctx.tenantId}, ${ctx.customerId}, ${input.purpose}, ${input.purposeId}::uuid, 'CARD',
-      ${port.provider}, ${input.amount.minor.toString()}::bigint, ${input.amount.currency},
+      ${port.provider}, ${amount.minor.toString()}::bigint, ${amount.currency},
       ${d.cardholderName ? encryptField(keys, CARD_FIELD.payerName, d.cardholderName) : null},
       ${score === null ? null : score.toFixed(3)}, ${savedId}, ${d.fingerprint})
     returning id`.execute(trx);
@@ -163,15 +169,15 @@ async function prepare(
     after: {
       purpose: input.purpose,
       purposeId: input.purposeId,
-      amountMinor: input.amount.minor.toString(),
-      currency: input.amount.currency,
+      amountMinor: amount.minor.toString(),
+      currency: amount.currency,
       brand: d.brand,
       last4: d.last4,
       savedCard: savedId !== null,
       nameMatch: score,
     },
   });
-  return { intentId, token: card.token };
+  return { intentId, token: card.token, amount };
 }
 
 /** Step 5. */
@@ -239,9 +245,6 @@ export async function startCardPayment(
   run: Run,
   now: () => Date = () => new Date(),
 ): Promise<CardPaymentOutcome> {
-  if (input.amount.minor <= 0n)
-    throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'amount', code: 'NOT_POSITIVE' }] });
-
   // Step 1: a new token is described by the acquirer before any transaction opens.
   let fresh: { token: string; details: CardDetails } | null = null;
   if ('token' in input.card) {
@@ -255,6 +258,12 @@ export async function startCardPayment(
   }
 
   const prepared = await run(async (trx, keys) => {
+    // First: the caller's lock is taken before any payment intent is locked.
+    const amount = typeof input.amount === 'function' ? await input.amount(trx) : input.amount;
+    if (amount.minor <= 0n)
+      throw new AppError('VALIDATION_FAILED', {
+        fields: [{ path: 'amount', code: 'NOT_POSITIVE' }],
+      });
     const card =
       fresh !== null
         ? { ...fresh, savedId: null }
@@ -268,14 +277,14 @@ export async function startCardPayment(
             checkCard(stored.details, settings, now());
             return { token: stored.token, details: stored.details, savedId: stored.id };
           })();
-    return prepare(trx, keys, ctx, meta, port, input, card, settings, now());
+    return prepare(trx, keys, ctx, meta, port, input, amount, card, settings, now());
   });
 
   let result: CardPaymentResult;
   try {
     result = await port.createPayment({
       reference: prepared.intentId,
-      amount: input.amount,
+      amount: prepared.amount,
       token: prepared.token,
       storeCard: 'save' in input.card ? input.card.save : true,
       returnUrl: input.returnUrl,
@@ -284,7 +293,7 @@ export async function startCardPayment(
     console.error(
       JSON.stringify({
         level: 'error',
-        msg: 'card acquirer call failed; waiting for its webhook',
+        msg: 'card acquirer call failed; the payment intent stays CREATED',
         paymentIntentId: prepared.intentId,
         name: error instanceof Error ? error.name : typeof error,
       }),

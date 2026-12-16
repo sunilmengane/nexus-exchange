@@ -94,7 +94,11 @@ export function SendMoneyForm({
   const schema = useMemo(() => buildSendFormSchema({ remaining }), [remaining]);
   const { control, register, handleSubmit, setError, formState } = useForm<SendFormValues>({
     resolver: zodResolver(schema),
-    defaultValues: emptySendForm(prefill),
+    // Card is preselected where the corridor offers it (demo scope, C8-02).
+    defaultValues: emptySendForm({
+      ...(corridor.payInMethods.includes('CARD') ? { payInMethod: 'CARD' } : {}),
+      ...prefill,
+    }),
     mode: 'onTouched',
   });
   const values = useWatch({ control });

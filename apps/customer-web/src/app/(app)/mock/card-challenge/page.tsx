@@ -5,6 +5,7 @@
 import { t } from '@nexus/i18n';
 import { Card, PageHeader } from '@nexus/ui';
 import { MockChallenge } from '../../../../components/pay/mock-challenge';
+import { safeReturnPath } from '../../../../lib/pay/params';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,14 +15,7 @@ export default async function MockCardChallengePage({
   searchParams: Promise<{ reference?: string; return?: string }>;
 }) {
   const { reference, return: back } = await searchParams;
-  // Only a path on this site may be returned to (no open redirect).
-  let returnPath = '/transfers';
-  try {
-    const url = new URL(back ?? '', 'http://local.invalid');
-    if (url.pathname.startsWith('/')) returnPath = url.pathname + url.search;
-  } catch {
-    /* keep the default */
-  }
+  const returnPath = safeReturnPath(back);
   return (
     <>
       <PageHeader title={t('card.challenge.title')} description={t('card.challenge.body')} />
