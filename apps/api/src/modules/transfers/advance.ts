@@ -43,7 +43,9 @@ export async function advanceTransfer(
       funds_received_at = case when ${move.to} = 'FUNDS_RECEIVED'
         then coalesce(funds_received_at, now()) else funds_received_at end,
       fx_booked_at = case when ${move.to} = 'FX_BOOKED'
-        then coalesce(fx_booked_at, now()) else fx_booked_at end
+        then coalesce(fx_booked_at, now()) else fx_booked_at end,
+      completed_at = case when ${move.to} = 'COMPLETED'
+        then coalesce(completed_at, now()) else completed_at end
     where id = ${transferId}::uuid and version = ${t.version} returning id`.execute(trx);
   if (updated.rows.length === 0) throw new AppError('CONFLICT_VERSION');
 

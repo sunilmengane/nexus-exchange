@@ -5,6 +5,8 @@
 // Emails use the reserved .test domain. Re-running changes nothing.
 import { createDatabase, sql, type Kysely } from '@nexus/db';
 import { loginAlias } from '../src/modules/identity';
+import { MOCK_PAYOUT_PARTNER } from '../src/modules/integrations';
+import { LedgerService } from '../src/modules/ledger';
 import {
   encryptField,
   ensureTenantDataKey,
@@ -21,6 +23,8 @@ export const SAMPLE_CUSTOMER_LOGIN = {
 } as const;
 
 const TENANT = '10000000-0000-4000-8000-000000000001';
+/** FAKE opening float at the mock payout partner: NGN 500,000,000.00. */
+const OPENING_PREFUND_NGN = 50_000_000_000n;
 
 function env(name: string): string {
   const value = process.env[name];
@@ -156,6 +160,34 @@ async function seed(admin: Kysely<unknown>) {
   const aliasKey = env('LOGIN_ALIAS_KEY');
   const platformDomain = env('PLATFORM_DOMAIN');
   await admin.transaction().execute(async (trx) => {
+    // P4-01: currency delivered to the mock partner's prefund (10 §3 P-04), so payouts can be paid.
+    // The idempotency key makes re-running post nothing.
+    const account = (template: 'PAYOUT_PREFUND' | 'FX_PROVIDER') =>
+      LedgerService.resolvePlatformAccount(trx, template, {
+        currency: 'NGN',
+        ...(template === 'PAYOUT_PREFUND' ? { partner: MOCK_PAYOUT_PARTNER } : {}),
+      });
+    await LedgerService.postPlatform(trx, {
+      idempotencyKey: 'TREASURY_PREFUND:local-opening',
+      eventType: 'TREASURY_PREFUND',
+      tenantId: null,
+      reference: { type: 'treasury', id: 'local-opening' },
+      lines: [
+        {
+          account: await account('PAYOUT_PREFUND'),
+          side: 'DEBIT',
+          amountMinor: OPENING_PREFUND_NGN,
+          currency: 'NGN',
+        },
+        {
+          account: await account('FX_PROVIDER'),
+          side: 'CREDIT',
+          amountMinor: OPENING_PREFUND_NGN,
+          currency: 'NGN',
+        },
+      ],
+    });
+
     await ensureTenantDataKey(trx, provider, TENANT);
     const { rows } = await sql<{ wrapped_key: string }>`
       select wrapped_key from platform.tenant_data_key where tenant_id = ${TENANT}`.execute(trx);

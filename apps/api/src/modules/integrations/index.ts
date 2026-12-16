@@ -85,3 +85,6 @@ export type { ScreeningPort, ScreeningRequest, ScreeningResult } from './ports/s
 export { fxTradePort } from './fx-trade';
 export { mockFxTrade } from './mocks/mock-fx-trade';
 export type { FxTradePort, FxTradeRequest, FxTradeResult } from './ports/fx-trade';
+export { payoutPort } from './payout';
+export { MOCK_PAYOUT_PARTNER, mockPayout, type MockPayoutOptions } from './mocks/mock-payout';
+export type { PayoutPort, PayoutRequest, PayoutStatus, PayoutSubmission } from './ports/payout';

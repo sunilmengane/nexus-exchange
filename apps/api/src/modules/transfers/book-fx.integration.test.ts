@@ -52,7 +52,8 @@ const consumerWith = (port: FxTradePort) => fxBookingConsumer({ trades: () => po
 const earlierStep: Consumer = {
   name: 'it-fx-earlier-step',
   queue: 'q_transfer_steps',
-  eventTypes: ['transfer.wallet_debited'],
+  // The payout of a booked transfer (P4-01) is tested with the payouts module.
+  eventTypes: ['transfer.wallet_debited', 'transfer.fx_booked'],
   handle: async () => {},
 };
 const work = (

@@ -1,14 +1,26 @@
 // story: P22-03-T2, C8-02 · The consumer registry: every queue consumer the worker runs. Each
 // consumer is added with the story that needs it, together with its jobs.event_route rows
 // (migration).
+import { sql, type Kysely, type Transaction } from '@nexus/db';
 import { withPlatform } from '@nexus/db/platform';
+import { randomUUID } from 'node:crypto';
 import {
   fxTradePort,
+  payoutPort,
   screeningPort,
   type FxTradePort,
+  type PayoutPort,
   type ScreeningPort,
 } from '../modules/integrations';
-import { bookTransferFx, onPaymentEvent, screenTransfer } from '../modules/transfers';
+import {
+  bookTransferFx,
+  confirmPayout,
+  onPaymentEvent,
+  payOutTransfer,
+  screenTransfer,
+  type PayOutDeps,
+  type PayoutPollRef,
+} from '../modules/transfers';
 import { envKeyProvider, tenantKeyring, type TenantKeyring } from '../security';
 import type { Consumer, HandleConsumer, RunConsumer } from './drain';
 
@@ -61,8 +73,66 @@ export function fxBookingConsumer(deps: { trades: () => FxTradePort }): RunConsu
   };
 }
 
+/** A status check is a delayed message (rule 6): P4-03 timers will replace this. */
+export async function schedulePayoutPoll(
+  trx: Transaction<unknown>,
+  { tenantId, transferId, attemptId, poll }: PayoutPollRef,
+  delaySeconds: number,
+): Promise<void> {
+  const message = {
+    event_id: randomUUID(),
+    event_type: 'payout.poll',
+    tenant_id: tenantId,
+    aggregate_type: 'transfer',
+    aggregate_id: transferId,
+    payload: { attemptId, poll },
+    created_at: new Date().toISOString(),
+  };
+  await sql`select pgmq.send('q_payout_poll', ${JSON.stringify(message)}::jsonb,
+    ${delaySeconds}::integer)`.execute(trx);
+}
+
+interface PayoutConsumerDeps {
+  payouts: () => PayoutPort;
+  keyring: () => TenantKeyring;
+  /** Test seam. */
+  now?: () => number;
+}
+
+const payOutDeps = (deps: PayoutConsumerDeps, db: Kysely<unknown>): PayOutDeps => ({
+  payouts: deps.payouts(),
+  keys: (trx, tenantId) => deps.keyring().forTenant(trx, tenantId),
+  schedulePoll: schedulePayoutPoll,
+  transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
+  ...(deps.now ? { now: deps.now } : {}),
+});
+
+/** A transfer whose currency is bought is paid to the recipient (10 §3 P-05, P-06). */
+export function payoutConsumer(deps: PayoutConsumerDeps): RunConsumer {
+  return {
+    name: 'payout.submit',
+    queue: 'q_transfer_steps',
+    eventTypes: ['transfer.fx_booked'],
+    run: (event, db) => payOutTransfer(payOutDeps(deps, db), event),
+  };
+}
+
+/** Asks the partner about a payout that is not finished (BR-TR-24). */
+export function payoutPollConsumer(deps: PayoutConsumerDeps): RunConsumer {
+  return {
+    name: 'payout.poll',
+    queue: 'q_payout_poll',
+    eventTypes: ['payout.poll'],
+    run: (event, db) => confirmPayout(payOutDeps(deps, db), event),
+  };
+}
+
 // The mock trade book lives as long as the worker instance.
 let workerTrades: FxTradePort | undefined;
+
+// One partner adapter for the worker (the mock keeps its payouts in files).
+let workerPayouts: PayoutPort | undefined;
+const payoutsFromEnv = () => (workerPayouts ??= payoutPort(process.env.CONNECTOR_MODE));
 
 // One keyring (and key cache) for the worker. A missing key fails the message, never the check.
 let workerKeyring: TenantKeyring | undefined;
@@ -78,4 +148,6 @@ export const consumers: readonly Consumer[] = [
   fxBookingConsumer({
     trades: () => (workerTrades ??= fxTradePort(process.env.CONNECTOR_MODE)),
   }),
+  payoutConsumer({ payouts: payoutsFromEnv, keyring: keyringFromEnv }),
+  payoutPollConsumer({ payouts: payoutsFromEnv, keyring: keyringFromEnv }),
 ];
