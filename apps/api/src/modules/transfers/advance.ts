@@ -15,6 +15,8 @@ import { recordAudit, type AuditDb } from '../audit';
 
 export interface TransferPatch {
   readonly paymentIntentId?: string;
+  /** A reason for the audit event only: never stored on the transfer or its history (rule 12). */
+  readonly auditReason?: string;
 }
 
 export async function advanceTransfer(
@@ -49,6 +51,7 @@ export async function advanceTransfer(
             ${JSON.stringify({ transferId, ref: t.ref, from: t.status, to: move.to })}::jsonb)`.execute(
     trx,
   );
+  const auditReason = patch.auditReason ?? reason;
   await recordAudit(
     trx as Transaction<AuditDb>,
     ctx,
@@ -59,7 +62,7 @@ export async function advanceTransfer(
       targetId: transferId,
       before: { status: t.status },
       after: { status: move.to },
-      ...(reason === undefined ? {} : { reason }),
+      ...(auditReason === undefined ? {} : { reason: auditReason }),
     },
   );
   return { from: t.status, to: move.to };

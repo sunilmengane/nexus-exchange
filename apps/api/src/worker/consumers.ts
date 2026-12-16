@@ -2,9 +2,8 @@
 // consumer is added with the story that needs it, together with its jobs.event_route rows
 // (migration).
 import { withPlatform } from '@nexus/db/platform';
-import { screenTransfer } from '../modules/compliance';
 import { screeningPort, type ScreeningPort } from '../modules/integrations';
-import { onPaymentEvent } from '../modules/transfers';
+import { onPaymentEvent, screenTransfer } from '../modules/transfers';
 import { envKeyProvider, tenantKeyring, type TenantKeyring } from '../security';
 import type { Consumer, HandleConsumer, RunConsumer } from './drain';
 

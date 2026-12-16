@@ -22,8 +22,7 @@ import {
 import { drain, type OutboxMessage } from '../../worker';
 import { screeningConsumer } from '../../worker/consumers';
 import { mockScreening, type ScreeningPort, type ScreeningRequest } from '../integrations';
-import { advanceTransfer, cancelTransfer } from '../transfers';
-import { releaseHold } from './index';
+import { advanceTransfer, cancelTransfer, releaseHold } from './index';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -387,6 +386,90 @@ describe('compliance.screen-transfer (P8-01)', () => {
       admin,
     );
     expect(rows).toEqual([{ reason: 'Checked: different person' }]);
+  });
+
+  it('rule 12: after a release, no transfer table holds the reason a customer could read', async () => {
+    const id = await funded('Sanction');
+    await work();
+    await withTenant(db, staff, (trx) => releaseHold(trx, staff, id, 'Checked: different person'));
+    const seen = await asCustomer(async (trx) => ({
+      transfer: (
+        await sql<{ status_reason: string | null }>`
+          select status_reason from transfer.transfer where id = ${id}::uuid`.execute(trx)
+      ).rows,
+      history: (
+        await sql<{ reason: string | null }>`
+          select reason from transfer.transfer_status_history where transfer_id = ${id}::uuid`.execute(
+          trx,
+        )
+      ).rows,
+    }));
+    expect(seen.transfer).toEqual([{ status_reason: null }]);
+    expect(seen.history.length).toBeGreaterThan(0);
+    expect(seen.history.filter((h) => h.reason !== null)).toEqual([]);
+  });
+
+  it('a held transfer with no check row cannot be released', async () => {
+    const id = await funded();
+    await sql`update transfer.transfer set status = 'SCREENING', last_event = 'startScreening',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+    await sql`update transfer.transfer set status = 'ON_HOLD', last_event = 'screeningHit',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+    await expect(
+      withTenant(db, staff, (trx) => releaseHold(trx, staff, id, 'Looks fine to me')),
+    ).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
+    expect(await status(id)).toBe('ON_HOLD');
+  });
+
+  it.each(['API_CLIENT', 'ASSISTANT', 'ANONYMOUS'])(
+    'only staff release a hold, never %s',
+    async (actorType) => {
+      const id = await funded('Sanction');
+      await work();
+      const ctx = { ...staff, actorType } as unknown as TenantContext;
+      await expect(
+        withTenant(db, staff, (trx) => releaseHold(trx, ctx, id, 'Let it go please')),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(await status(id)).toBe('ON_HOLD');
+    },
+  );
+
+  it('a sender match holds even when the recipient check then fails', async () => {
+    const id = await funded();
+    const half = consumerWith({
+      screenPerson: async (req) => {
+        if (req.ref.endsWith(':RECIPIENT')) throw new Error('provider timeout');
+        return { outcome: 'POTENTIAL_MATCH' };
+      },
+    });
+    expect((await work(half)).failed).toBe(0);
+    expect(await status(id)).toBe('ON_HOLD');
+    expect(await checks(id)).toHaveLength(1);
+    expect(logged.mock.calls.map((c) => JSON.parse(String(c[0])) as unknown)).toContainEqual(
+      expect.objectContaining({ alert: 'screening.incomplete_hold', transferId: id }),
+    );
+  });
+
+  it('a match that arrives after another run recorded CLEAR raises an alert', async () => {
+    const id = await funded();
+    const event = await queued(id);
+    let overtaken = false;
+    const late = consumerWith({
+      screenPerson: async () => {
+        if (!overtaken) {
+          overtaken = true;
+          await consumer.run(event, platform); // the other run finishes first, all clear
+        }
+        return { outcome: 'POTENTIAL_MATCH' };
+      },
+    });
+    await late.run(event, platform);
+    expect(await checks(id)).toEqual([
+      { outcome: 'CLEAR', decided_by: null, decision_reason: null },
+    ]);
+    expect(logged.mock.calls.map((c) => JSON.parse(String(c[0])) as unknown)).toContainEqual(
+      expect.objectContaining({ alert: 'screening.match_after_clear', transferId: id }),
+    );
   });
 
   it('releaseHold refuses a transfer that is not held, a blank reason and a customer', async () => {

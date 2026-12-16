@@ -3,16 +3,20 @@
 //   1. one transaction: FUNDS_RECEIVED -> SCREENING (the recorded intent), committed;
 //   2. the provider calls, outside any transaction, with a reference derived from the transfer;
 //   3. one transaction: the result row, and READY_FOR_FX or ON_HOLD.
-// It fails closed: only two clear answers release the transfer. A missing name, a provider error or
-// an answer we do not know throws, so the transfer stays SCREENING and the message is retried (then
-// dead-lettered with an alert). A re-run finds SCREENING and screens again with the same reference
-// (a read-only question); once the transfer has moved on, nothing happens.
-import { sql, type TenantContext, type Transaction } from '@nexus/db';
+// The compliance module screens and records; this moves the transfer (08 §4).
+// It fails closed: only clear answers for both release the transfer. A potential match holds it,
+// even if the other check failed. Otherwise a missing name, a provider error or an unknown answer
+// throws, so the transfer stays SCREENING and the message is retried (then dead-lettered with an
+// alert). A re-run finds SCREENING and screens again with the same reference (a read-only
+// question); once the transfer has moved on, nothing happens.
+import { type TenantContext, type Transaction } from '@nexus/db';
 import type { TenantKeys } from '../../security';
+import { checkOutcome, recordCheck, screenSubjects } from '../compliance';
 import { customerScreeningSubject } from '../customers';
 import type { ScreeningPort } from '../integrations';
 import { recipientScreeningSubject } from '../recipients';
-import { advanceTransfer, transferForScreening } from '../transfers';
+import { advanceTransfer } from './advance';
+import { transferForScreening } from './for-screening';
 
 export interface ScreeningEvent {
   readonly tenant_id: string | null;
@@ -24,6 +28,19 @@ export interface ScreenTransferDeps {
   readonly keys: (trx: Transaction<unknown>, tenantId: string) => Promise<TenantKeys>;
   /** Runs `fn` in one transaction of its own. */
   readonly transaction: <T>(fn: (trx: Transaction<unknown>) => Promise<T>) => Promise<T>;
+}
+
+/** Ids only (rule 11). */
+function alert(name: string, tenantId: string, transferId: string): void {
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      msg: 'screening needs attention',
+      alert: name,
+      tenantId,
+      transferId,
+    }),
+  );
 }
 
 /** Step 1. Returns what to screen, or null when the transfer is past screening. */
@@ -65,21 +82,22 @@ export async function screenTransfer(
   const subjects = await start(deps, ctx, transferId);
   if (!subjects) return;
 
-  let held = false;
-  for (const subject of subjects) {
-    const { outcome } = await deps.screening.screenPerson(subject);
-    if (outcome === 'POTENTIAL_MATCH') held = true;
-    else if (outcome !== 'CLEAR') throw new Error('screening: unknown outcome');
-  }
+  const { outcome, complete } = await screenSubjects(deps.screening, subjects);
+  if (!complete) alert('screening.incomplete_hold', tenantId, transferId);
 
   await deps.transaction(async (trx) => {
     const t = await transferForScreening(trx, tenantId, transferId);
-    if (t?.status !== 'SCREENING') return;
-    await sql`insert into compliance.transfer_check (tenant_id, transfer_id, outcome)
-      values (${tenantId}, ${transferId}, ${held ? 'POTENTIAL_MATCH' : 'CLEAR'})`.execute(trx);
-    const moved = held
-      ? await advanceTransfer(trx, ctx, transferId, 'screeningHit', 'ON_HOLD')
-      : await advanceTransfer(trx, ctx, transferId, 'screeningClear', 'READY_FOR_FX');
+    if (!t) return;
+    const recorded = await checkOutcome(trx, tenantId, transferId);
+    const lateMatch = outcome === 'POTENTIAL_MATCH' && recorded === 'CLEAR';
+    // Another run cleared it and this one found a match: Ops must look. Hold it if still possible.
+    if (lateMatch) alert('screening.match_after_clear', tenantId, transferId);
+    if (t.status !== 'SCREENING') return;
+    if (!recorded) await recordCheck(trx, tenantId, transferId, outcome);
+    const moved =
+      outcome === 'CLEAR' && recorded !== 'POTENTIAL_MATCH'
+        ? await advanceTransfer(trx, ctx, transferId, 'screeningClear', 'READY_FOR_FX')
+        : await advanceTransfer(trx, ctx, transferId, 'screeningHit', 'ON_HOLD');
     if (!moved) throw new Error('screening: the transfer could not be moved');
   });
 }
