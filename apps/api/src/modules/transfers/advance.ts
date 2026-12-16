@@ -41,7 +41,9 @@ export async function advanceTransfer(
       version = version + 1, status_reason = ${reason ?? null},
       payment_intent_id = coalesce(${patch.paymentIntentId ?? null}::uuid, payment_intent_id),
       funds_received_at = case when ${move.to} = 'FUNDS_RECEIVED'
-        then coalesce(funds_received_at, now()) else funds_received_at end
+        then coalesce(funds_received_at, now()) else funds_received_at end,
+      fx_booked_at = case when ${move.to} = 'FX_BOOKED'
+        then coalesce(fx_booked_at, now()) else fx_booked_at end
     where id = ${transferId}::uuid and version = ${t.version} returning id`.execute(trx);
   if (updated.rows.length === 0) throw new AppError('CONFLICT_VERSION');
 

@@ -19,7 +19,7 @@ import {
   tenantKeyring,
   type TenantKeys,
 } from '../../security';
-import { drain, type OutboxMessage } from '../../worker';
+import { drain, type Consumer, type OutboxMessage } from '../../worker';
 import { screeningConsumer } from '../../worker/consumers';
 import { mockScreening, type ScreeningPort, type ScreeningRequest } from '../integrations';
 import { advanceTransfer, cancelTransfer, releaseHold } from './index';
@@ -63,9 +63,16 @@ const recording: ScreeningPort = {
 const consumerWith = (port: ScreeningPort) =>
   screeningConsumer({ screening: () => port, keyring: () => keyring });
 const consumer = consumerWith(recording);
-const work = (c = consumer, visibilityTimeoutSeconds?: number) =>
+/** A clear result queues FX booking (P4-01), which these tests leave alone. */
+const nextStep: Consumer = {
+  name: 'it-screening-next-step',
+  queue: 'q_transfer_steps',
+  eventTypes: ['transfer.screening_clear', 'transfer.release'],
+  handle: async () => {},
+};
+const work = (c: Consumer = consumer, visibilityTimeoutSeconds?: number) =>
   drain(platform, {
-    consumers: [c],
+    consumers: [c, nextStep],
     ...(visibilityTimeoutSeconds === undefined ? {} : { visibilityTimeoutSeconds }),
   });
 

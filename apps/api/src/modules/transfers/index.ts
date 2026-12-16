@@ -16,3 +16,4 @@ export { advanceTransfer, type TransferPatch } from './advance';
 export { onPaymentEvent, type PaymentEvent } from './on-payment';
 export { screenTransfer, type ScreenTransferDeps, type ScreeningEvent } from './screen-transfer';
 export { releaseHold } from './release-hold';
+export { bookTransferFx, type BookTransferFxDeps, type FxBookingEvent } from './book-transfer-fx';
