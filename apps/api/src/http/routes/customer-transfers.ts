@@ -1,8 +1,8 @@
-// story: C7-07, P4-01 · screen W02 · 11 §3.2 (POST /v1/customer/transfers, /{id}/cancel), §5 ·
-// BR-TR-01, BR-TR-02, BR-TR-04, BR-QT-02 · rules 3, 4, 5, 8, 11, 12
+// story: C7-07, P4-01, C11-01 · screens W02, W04 · 11 §3.2 (/v1/customer/transfers, /{id},
+// /{id}/cancel), §1, §5 · BR-TR-01, BR-TR-02, BR-TR-04, BR-QT-02 · rules 3, 4, 5, 8, 11, 12
 // The customer confirms Send money: the quote is locked and the transfer created, waiting for
 // payment; they pay by debit card (POST /{id}/payment, C8-02) or cancel before paying. Customers only; Idempotency-Key required on create (BR-TR-04,
-// rule 5). Without its dependencies (unit tests, contract generation) every request is refused with 401.
+// rule 5). They list and open their own transfers (C11-01). Without its dependencies (unit tests, contract generation) every request is refused with 401.
 import { AppError } from '@nexus/core';
 import { withTenant, type Kysely, type TenantContext, type Transaction } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
@@ -13,8 +13,11 @@ import type { SettingsService } from '../../modules/platform-settings';
 import {
   PAY_IN_METHODS,
   PURPOSES,
+  TRANSFER_FILTERS,
   cancelTransfer,
   createTransfer,
+  getCustomerTransfer,
+  listCustomerTransfers,
   payTransferByCard,
 } from '../../modules/transfers';
 import type { TenantKeyring, TenantKeys } from '../../security';
@@ -68,6 +71,26 @@ const transferSchema = z
 const createdSchema = transferSchema
   .extend({ quote: quoteSchema, lockExpiresAt: z.iso.datetime() })
   .openapi('CreatedTransfer');
+
+const pageSchema = z
+  .object({ data: z.array(transferSchema), nextCursor: z.uuid().nullable() })
+  .openapi('CustomerTransferPage');
+
+const detailSchema = transferSchema
+  .extend({
+    timeline: z
+      .array(z.object({ label: z.string(), at: z.iso.datetime() }))
+      .openapi({ description: 'Customer status labels, oldest first (rule 12).' }),
+  })
+  .openapi('CustomerTransferDetail');
+
+const listQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  cursor: z.uuid().optional(),
+  filter: z.enum(TRANSFER_FILTERS).default('ALL'),
+  q: z.string().max(100).default(''),
+  createdFrom: z.iso.datetime({ offset: true }).optional(),
+});
 
 const createBody = z
   .object({
@@ -134,6 +157,82 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
     (d: TransferRouteDeps, ctx: TenantContext) =>
     <T>(fn: (trx: Transaction<unknown>, keys: TenantKeys) => Promise<T>) =>
       withTenant(d.db, ctx, async (trx) => fn(trx, await d.keyring.forTenant(trx, ctx.tenantId)));
+
+  const reads = (d: TransferRouteDeps) => ({
+    settings: d.settings,
+    cardAvailable: d.card !== undefined,
+  });
+
+  const listRoute = createRoute({
+    method: 'get',
+    path: '/v1/customer/transfers',
+    tags: ['customer'],
+    summary: 'The customer’s transfers, newest first (C11-01, W04)',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer()] as const,
+    request: { query: listQuery },
+    responses: {
+      200: {
+        description: 'One page; nextCursor is null on the last one',
+        content: { 'application/json': { schema: pageSchema } },
+      },
+      ...problems({ 400: 'Invalid query', 401: 'Not signed in', 403: 'Not a customer' }),
+    },
+  });
+
+  app.openapi(listRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const { limit, cursor, filter, q, createdFrom } = c.req.valid('query');
+    const page = await listCustomerTransfers(
+      reads(deps),
+      ctx,
+      {
+        limit,
+        cursor: cursor ?? null,
+        filter,
+        q,
+        createdFrom: createdFrom ? new Date(createdFrom) : null,
+      },
+      run(deps, ctx),
+    );
+    return c.json(page, 200);
+  });
+
+  const detailRoute = createRoute({
+    method: 'get',
+    path: '/v1/customer/transfers/{id}',
+    tags: ['customer'],
+    summary: 'One transfer with its timeline (C11-01, M15)',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer()] as const,
+    request: { params: z.object({ id: z.uuid() }) },
+    responses: {
+      200: {
+        description: 'The transfer',
+        content: { 'application/json': { schema: detailSchema } },
+      },
+      ...problems({
+        401: 'Not signed in',
+        403: 'Not a customer',
+        404: 'Unknown transfer, or another customer’s (existence does not leak)',
+      }),
+    },
+  });
+
+  app.openapi(detailRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const transfer = await getCustomerTransfer(
+      reads(deps),
+      ctx,
+      c.req.valid('param').id,
+      run(deps, ctx),
+    );
+    return c.json(transfer, 200);
+  });
 
   const createRouteDef = createRoute({
     method: 'post',

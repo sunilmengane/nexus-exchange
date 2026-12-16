@@ -11,6 +11,16 @@ export {
   type PayInMethod,
   type TransferDeps,
 } from './create-transfer';
+export {
+  TRANSFER_FILTERS,
+  getCustomerTransfer,
+  listCustomerTransfers,
+  type CustomerTransferDetail,
+  type TimelineEntry,
+  type TransferFilter,
+  type TransferListQuery,
+  type TransferReadDeps,
+} from './customer-queries';
 export { payTransferByCard, type PayTransferDeps } from './pay-transfer';
 export { advanceTransfer, type TransferPatch } from './advance';
 export { onPaymentEvent, type PaymentEvent } from './on-payment';
