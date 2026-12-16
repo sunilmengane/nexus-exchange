@@ -5,8 +5,10 @@ import { formatMoney } from '@nexus/core';
 import { t } from '@nexus/i18n';
 import { Alert, Button, CountdownTimer } from '@nexus/ui';
 import { Lock } from 'lucide-react';
+import NextLink from 'next/link';
 import { useState } from 'react';
 import type { CreatedTransfer, CustomerTransfer, PayInMethod } from '../../lib/api/schemas';
+import { cardPayHref } from '../../lib/pay/params';
 import { postCancel, TransferRequestError } from '../../lib/send/transfers-client';
 import { statusText } from '../../lib/status';
 
@@ -74,11 +76,23 @@ export function LockedPanel({
 
       {state === 'locked' || state === 'paying' ? (
         <div className="flex flex-col gap-2">
-          {current.actions.includes('PAY') ? (
+          {!current.actions.includes('PAY') ? null : payInMethod === 'CARD' ? (
+            <Button asChild size="lg">
+              <NextLink
+                href={cardPayHref({
+                  id: transfer.id,
+                  totalMinor: transfer.quote.total.minor,
+                  recipientName: transfer.recipient.name,
+                })}
+              >
+                {t(PAY_LABEL.CARD, { amount: formatMoney(transfer.quote.total) })}
+              </NextLink>
+            </Button>
+          ) : (
             <Button size="lg" onClick={() => setState('paying')}>
               {t(PAY_LABEL[payInMethod], { amount: formatMoney(transfer.quote.total) })}
             </Button>
-          ) : null}
+          )}
           {current.actions.includes('CANCEL') ? (
             <Button variant="outline" onClick={() => void cancel()} disabled={cancelling}>
               {t('send.locked.cancel')}

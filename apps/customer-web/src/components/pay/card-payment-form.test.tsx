@@ -1,5 +1,5 @@
 // story: C8-02, C8-05, C8-06 · screens W06, M24, M25 · BR-PI-07, BR-PI-08, BR-PI-10 · EC-PI-07, EC-PI-13 · rule 5
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CardPaymentForm } from './card-payment-form';
@@ -73,7 +73,8 @@ describe('Pay by card (W06, M24)', () => {
     renderForm();
     const user = await typeCard('4242 4242 4242 4242');
     await user.click(screen.getByRole('button', { name: /Pay £302\.40/ }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith(`/transfers/${TRANSFER}`));
+    expect(await screen.findByText('Payment received')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Pay £/ })).toBeNull();
     const pay = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/payment'));
     const init = pay?.[1] as RequestInit;
     expect(new Headers(init.headers).get('idempotency-key')).toBeTruthy();
@@ -82,6 +83,30 @@ describe('Pay by card (W06, M24)', () => {
       method: 'CARD',
       card: { token: 'tok_mock_x', save: false },
     });
+  });
+
+  it('EC-PI-08: an unanswered payment says it is being confirmed, with no second Pay', async () => {
+    payAnswer = json({ status: 'PROCESSING' });
+    renderForm([
+      { id: 'c1', brand: 'VISA', last4: '2291', expMonth: 4, expYear: 2031, funding: 'DEBIT' },
+    ]);
+    await userEvent.setup().click(screen.getByRole('button', { name: /Pay £302\.40/ }));
+    expect(await screen.findByText(/Your payment is being confirmed/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Pay £/ })).toBeNull();
+    expect(screen.queryByText('Payment received')).toBeNull();
+  });
+
+  it.each([
+    ['INVALID_STATE_TRANSITION', /may already be paid/],
+    ['QUOTE_EXPIRED', /This rate has expired/],
+  ])('a refused transfer (%s) says why, never "nothing has been taken"', async (code, message) => {
+    payAnswer = json({ code }, 409);
+    renderForm([
+      { id: 'c1', brand: 'VISA', last4: '2291', expMonth: 4, expYear: 2031, funding: 'DEBIT' },
+    ]);
+    await userEvent.setup().click(screen.getByRole('button', { name: /Pay £302\.40/ }));
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.queryByText(/Nothing has been taken/)).toBeNull();
   });
 
   it('EC-PI-13: a credit card is refused with the debit-only message', async () => {
@@ -97,7 +122,7 @@ describe('Pay by card (W06, M24)', () => {
       { id: 'c1', brand: 'VISA', last4: '2291', expMonth: 4, expYear: 2031, funding: 'DEBIT' },
     ]);
     await userEvent.setup().click(screen.getByRole('button', { name: /Pay £302\.40/ }));
-    await waitFor(() => expect(push).toHaveBeenCalled());
+    await screen.findByText('Payment received');
     const pay = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/payment'));
     expect(JSON.parse(String((pay?.[1] as RequestInit).body)).card).toEqual({ cardId: 'c1' });
   });

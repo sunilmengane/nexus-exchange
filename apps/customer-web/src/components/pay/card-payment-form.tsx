@@ -5,13 +5,13 @@
 // never reaches our API. Saved cards are offered first (C8-02). The fee line says "None" and the
 // total is the transfer's, the same as paying by bank (BR-PI-07). Credit cards are refused before
 // 3-D Secure (BR-PI-08). A 3-D Secure challenge sends the browser to the bank page; a decline shows
-// M25 with nothing taken; three declines pause the card for 24 h (BR-PI-10).
+// M25 with nothing taken; three declines pause the card for 24 h (BR-PI-10). A taken or unanswered
+// payment ends here, with no second Pay button (EC-PI-08).
 import { formatMoney, toMinor } from '@nexus/core';
-import { t } from '@nexus/i18n';
+import { t, type MessageKey } from '@nexus/i18n';
 import { Alert, Button, Card, Input, Label, MoneyText } from '@nexus/ui';
 import { Check, CreditCard, Lock } from 'lucide-react';
 import NextLink from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { SavedCard } from '../../lib/api/cards-source';
 import {
@@ -27,6 +27,7 @@ import { CardDeclined, brandName } from './card-declined';
 type Phase =
   | { kind: 'form' }
   | { kind: 'paying' }
+  | { kind: 'done'; status: 'CAPTURED' | 'PROCESSING' }
   | {
       kind: 'declined';
       card: { brand: string; last4: string } | null;
@@ -46,8 +47,14 @@ interface Props {
 
 const NEW = 'new';
 
+const PAY_ERROR: Partial<Record<string, MessageKey>> = {
+  PAYMENT_METHOD_UNAVAILABLE: 'card.error.debitOnly',
+  // Already paid, being paid or cancelled: the generic "nothing has been taken" would mislead.
+  INVALID_STATE_TRANSITION: 'card.error.notPayable',
+  QUOTE_EXPIRED: 'quote.lockExpired',
+};
+
 export function CardPaymentForm(props: Props) {
-  const router = useRouter();
   const [cards, setCards] = useState(props.savedCards);
   const [choice, setChoice] = useState<string>(props.savedCards[0]?.id ?? NEW);
   const [pan, setPan] = useState('');
@@ -126,8 +133,10 @@ export function CardPaymentForm(props: Props) {
         window.location.assign(outcome.redirectUrl);
         return;
       }
-      if (outcome.status === 'PROCESSING') setFormError(t('card.error.processing'));
-      router.push(props.doneHref);
+      setPhase({
+        kind: 'done',
+        status: outcome.status === 'CAPTURED' ? 'CAPTURED' : 'PROCESSING',
+      });
     } catch (error) {
       const code = error instanceof PayError ? error.code : 'UNKNOWN';
       if (code === 'CARD_DECLINED' || code === 'CARD_TEMPORARILY_BLOCKED') {
@@ -139,9 +148,7 @@ export function CardPaymentForm(props: Props) {
         return;
       }
       setPhase({ kind: 'form' });
-      setFormError(
-        code === 'PAYMENT_METHOD_UNAVAILABLE' ? t('card.error.debitOnly') : t('card.error.generic'),
-      );
+      setFormError(t(PAY_ERROR[code] ?? 'card.error.generic'));
     }
   }
 
@@ -150,6 +157,23 @@ export function CardPaymentForm(props: Props) {
     const rest = cards.filter((c) => c.id !== id);
     setCards(rest);
     if (choice === id) setChoice(rest[0]?.id ?? NEW);
+  }
+
+  if (phase.kind === 'done') {
+    return (
+      <Card className="max-w-[480px]" aria-live="polite">
+        <Alert tone={phase.status === 'CAPTURED' ? 'success' : 'info'}>
+          <span>
+            {phase.status === 'CAPTURED'
+              ? t('transfer.status.paymentReceived')
+              : t('card.error.processing')}
+          </span>
+        </Alert>
+        <Button asChild variant="outline" className="mt-4">
+          <NextLink href="/send">{t('send.locked.startAgain')}</NextLink>
+        </Button>
+      </Card>
+    );
   }
 
   if (phase.kind === 'declined') {
