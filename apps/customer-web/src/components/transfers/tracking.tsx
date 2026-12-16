@@ -13,12 +13,13 @@ import { statusText } from '../../lib/status';
 import { stagesOf, type Stage, type StageView } from '../../lib/transfers/stages';
 import { TransferActions } from './transfer-actions';
 
-const STAGE_LABEL: Record<Exclude<Stage, 'sending'>, MessageKey> = {
-  setUp: 'track.stage.setUp',
-  payment: 'track.stage.payment',
-  checks: 'track.stage.checks',
-  converted: 'track.stage.converted',
-  delivered: 'track.stage.delivered',
+/** [title once done, title before]: a title must not claim what has not happened yet. */
+const STAGE_LABEL: Record<Exclude<Stage, 'sending'>, readonly [MessageKey, MessageKey]> = {
+  setUp: ['track.stage.setUp', 'track.stage.setUp'],
+  payment: ['track.stage.payment', 'track.stage.paymentPending'],
+  checks: ['track.stage.checks', 'track.stage.checksPending'],
+  converted: ['track.stage.converted', 'track.stage.convertedPending'],
+  delivered: ['track.stage.delivered', 'track.stage.deliveredPending'],
 };
 
 const STATE_LABEL: Record<StageView['state'], MessageKey> = {
@@ -126,7 +127,7 @@ export function Tracking({ transfer, now }: { transfer: TransferDetail; now: Dat
                       ? bank
                         ? t('track.stage.sending', { bank })
                         : t('track.stage.sendingNoBank')
-                      : t(STAGE_LABEL[s.stage])}
+                      : t(STAGE_LABEL[s.stage][s.state === 'done' ? 0 : 1])}
                   </p>
                   <p
                     className={cn(

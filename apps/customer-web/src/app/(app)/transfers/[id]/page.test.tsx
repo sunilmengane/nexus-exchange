@@ -106,6 +106,14 @@ describe('tracking page', () => {
     expect(summary()[3]).toContain('In progress');
     expect(summary()[4]).toContain('Not yet');
     expect(screen.queryByText(/delivered$/)).toBeNull();
+    expect(stages().map((li) => li.querySelector('p')?.textContent)).toEqual([
+      'Transfer set up',
+      'Payment received',
+      'Security checks done',
+      'Change to naira',
+      'Sending to GTBank',
+      'Delivery',
+    ]);
     expect(screen.getByText('Total paid')).toBeTruthy();
   });
 
@@ -117,6 +125,17 @@ describe('tracking page', () => {
     expect(stages()[1]?.getAttribute('aria-current')).toBe('step');
     expect(stages()[1]?.textContent).toContain(text);
     expect(stages()[1]?.textContent).not.toContain('In progress');
+    // No stage title may claim something that has not happened.
+    expect(screen.queryByText('Payment received')).toBeNull();
+    const titles = stages().map((li) => li.querySelector('p')?.textContent);
+    expect(titles).toEqual([
+      'Transfer set up',
+      'Payment',
+      'Security checks',
+      'Change to naira',
+      'Sending to GTBank',
+      'Delivery',
+    ]);
   });
 
   it('does not refresh while the page is hidden', async () => {
