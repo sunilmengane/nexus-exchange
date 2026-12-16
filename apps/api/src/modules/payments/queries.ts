@@ -1,0 +1,65 @@
+// story: C8-02 · Read-only facts about payment intents for other modules (rule 13: they never read
+// payment.* themselves). Workers run as app_platform, which sees every tenant: always pass the
+// tenant of the event.
+import type { CurrencyCode, PaymentIntentStatus } from '@nexus/core';
+import { sql, type Transaction } from '@nexus/db';
+
+export interface PaymentFacts {
+  readonly id: string;
+  readonly customerId: string;
+  readonly purpose: 'TRANSFER' | 'WALLET_TOPUP';
+  readonly purposeId: string;
+  readonly provider: string;
+  readonly status: PaymentIntentStatus;
+  readonly amount: { readonly minor: bigint; readonly currency: CurrencyCode };
+  readonly capturedAt: Date | null;
+}
+
+export async function paymentFacts(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  intentId: string,
+): Promise<PaymentFacts | null> {
+  const { rows } = await sql<{
+    customer_id: string;
+    purpose: PaymentFacts['purpose'];
+    purpose_id: string;
+    provider: string;
+    status: PaymentIntentStatus;
+    amount_minor: string;
+    currency: CurrencyCode;
+    captured_at: Date | null;
+  }>`
+    select customer_id, purpose, purpose_id, provider, status, amount_minor::text as amount_minor,
+           currency, captured_at
+    from payment.payment_intent
+    where id = ${intentId}::uuid and tenant_id = ${tenantId}::uuid`.execute(trx);
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    id: intentId,
+    customerId: r.customer_id,
+    purpose: r.purpose,
+    purposeId: r.purpose_id,
+    provider: r.provider,
+    status: r.status,
+    amount: { minor: BigInt(r.amount_minor), currency: r.currency },
+    capturedAt: r.captured_at,
+  };
+}
+
+/** True while a transfer's payment has taken money or may still take it: no cancel then. Workers
+ *  run as app_platform, which sees every tenant: the tenant is required. */
+export async function hasLivePayment(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  purposeId: string,
+): Promise<boolean> {
+  const { rows } = await sql`
+    select 1 from payment.payment_intent
+    where purpose = 'TRANSFER' and purpose_id = ${purposeId}::uuid
+      and tenant_id = ${tenantId}::uuid
+      and status in ('REQUIRES_ACTION', 'AUTHORISED', 'CAPTURED', 'SETTLED')
+    limit 1`.execute(trx);
+  return rows.length > 0;
+}

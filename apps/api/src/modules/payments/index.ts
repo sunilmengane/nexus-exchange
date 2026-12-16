@@ -9,3 +9,4 @@ export {
   type CardPaymentSettings,
 } from './card-payment';
 export { applyCardEvent, intentTenant, type CardEventResult } from './card-events';
+export { hasLivePayment, paymentFacts, type PaymentFacts } from './queries';

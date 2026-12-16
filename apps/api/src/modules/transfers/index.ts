@@ -11,3 +11,5 @@ export {
   type PayInMethod,
   type TransferDeps,
 } from './create-transfer';
+export { advanceTransfer, type TransferPatch } from './advance';
+export { onPaymentEvent, type PaymentEvent } from './on-payment';
