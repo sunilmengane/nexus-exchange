@@ -6,12 +6,14 @@
 // total is the transfer's, the same as paying by bank (BR-PI-07). Credit cards are refused before
 // 3-D Secure (BR-PI-08). A 3-D Secure challenge sends the browser to the bank page; a decline shows
 // M25 with nothing taken; three declines pause the card for 24 h (BR-PI-10). A taken or unanswered
-// payment ends here, with no second Pay button (EC-PI-08).
+// payment shows no second Pay button (EC-PI-08): once the server has answered, the transfer's page
+// follows it; with no answer at all the customer stays here.
 import { formatMoney, toMinor } from '@nexus/core';
 import { t, type MessageKey } from '@nexus/i18n';
 import { Alert, Button, Card, Input, Label, MoneyText } from '@nexus/ui';
 import { Check, CreditCard, Lock } from 'lucide-react';
 import NextLink from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { SavedCard } from '../../lib/api/cards-source';
 import {
@@ -62,6 +64,7 @@ const PAY_ERROR: Partial<Record<string, MessageKey>> = {
 };
 
 export function CardPaymentForm(props: Props) {
+  const router = useRouter();
   const [cards, setCards] = useState(props.savedCards);
   const [choice, setChoice] = useState<string>(props.savedCards[0]?.id ?? NEW);
   const [pan, setPan] = useState('');
@@ -146,6 +149,8 @@ export function CardPaymentForm(props: Props) {
         kind: 'done',
         status: outcome.status === 'CAPTURED' ? 'CAPTURED' : 'PROCESSING',
       });
+      // C11-02: the server knows of this payment, so follow it on the transfer's own page.
+      router.push(props.doneHref);
     } catch (error) {
       // No clear answer: the money may have been taken, so never "nothing has been taken" and no
       // second Pay button.

@@ -83,6 +83,8 @@ describe('Pay by card (W06, M24)', () => {
       method: 'CARD',
       card: { token: 'tok_mock_x', save: false },
     });
+    // C11-02: the payment is followed on the transfer's own page.
+    expect(push).toHaveBeenCalledWith(`/transfers/${TRANSFER}`);
   });
 
   it('EC-PI-08: an unanswered payment says it is being confirmed, with no second Pay', async () => {
@@ -94,6 +96,7 @@ describe('Pay by card (W06, M24)', () => {
     expect(await screen.findByText(/Your payment is being confirmed/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Pay £/ })).toBeNull();
     expect(screen.queryByText('Payment received')).toBeNull();
+    expect(push).toHaveBeenCalledWith(`/transfers/${TRANSFER}`);
   });
 
   it.each([
@@ -137,6 +140,8 @@ describe('Pay by card (W06, M24)', () => {
     expect(screen.queryByRole('button', { name: /Pay £/ })).toBeNull();
     expect(screen.queryByText(/Nothing has been taken/)).toBeNull();
     expect(screen.queryByRole('link', { name: 'Start a new transfer' })).toBeNull();
+    // It stays here: the transfer page could offer Pay again before the server knows of this one.
+    expect(push).not.toHaveBeenCalled();
   });
 
   it('a definite refusal keeps the form and says nothing was taken', async () => {
