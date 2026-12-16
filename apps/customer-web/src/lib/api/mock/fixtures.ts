@@ -10,13 +10,13 @@ export const SAMPLE_FEE_GBP_MINOR = '240';
 export const profile = {
   id: '6a1c1f2e-8d0b-4f6e-9a51-0c2f1e7a9b10',
   firstName: 'Tunde',
-  lastName: 'Adebayo',
+  displayName: 'Tunde Adebayo',
   customerType: 'PERSONAL',
 } as const;
 
 export const limits = {
   tier: 'STANDARD',
-  period: 'MONTH',
+  period: 'ROLLING_30_DAYS',
   limit: { amountMinor: '500000', currency: 'GBP' },
   used: { amountMinor: '30000', currency: 'GBP' },
   remaining: { amountMinor: '470000', currency: 'GBP' },

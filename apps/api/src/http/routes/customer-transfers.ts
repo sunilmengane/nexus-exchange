@@ -78,6 +78,7 @@ const pageSchema = z
 
 const detailSchema = transferSchema
   .extend({
+    total: moneySchema.openapi({ description: 'What the customer pays: amount plus fee.' }),
     timeline: z
       .array(z.object({ label: z.enum(CUSTOMER_STATUS_LABELS), at: z.iso.datetime() }))
       .openapi({ description: 'Customer status labels, oldest first (rule 12).' }),

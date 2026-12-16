@@ -130,6 +130,43 @@ async function usedLast30Days(trx: Transaction<unknown>, currency: string, now: 
   return BigInt(rows[0]?.used ?? '0');
 }
 
+export interface SendingAllowance {
+  readonly tier: string | null;
+  /** null when the limit is set per approval (tier 3). */
+  readonly limit: MoneyJson | null;
+  readonly used: MoneyJson;
+  readonly remaining: MoneyJson | null;
+}
+
+/** 11 §3.2 GET /v1/me/limits: the same rolling 30-day figures that create() enforces (06 §6.1). */
+export async function sendingAllowance(
+  deps: Pick<TransferDeps, 'settings' | 'now'>,
+  ctx: TenantContext,
+  run: <T>(fn: (trx: Transaction<unknown>) => Promise<T>) => Promise<T>,
+): Promise<SendingAllowance> {
+  if (!ctx.customerId) throw new AppError('FORBIDDEN');
+  return run(async (trx) => {
+    const profile = await sendingProfile(trx, ctx.customerId ?? '');
+    if (!profile) throw new AppError('FORBIDDEN');
+    const cannotSend =
+      profile.type !== 'BUSINESS' && !['T1', 'T2', 'T3'].includes(profile.kycTier ?? '');
+    // Tier 0 cannot send (create() refuses it), so its allowance reads zero.
+    const limit: Money | null = cannotSend
+      ? { minor: 0n, currency: 'GBP' }
+      : await monthlyLimit(deps.settings, profile);
+    const currency = limit?.currency ?? 'GBP';
+    const used = await usedLast30Days(trx, currency, deps.now?.() ?? new Date());
+    return {
+      tier: profile.kycTier,
+      limit: limit ? json(limit) : null,
+      used: json({ minor: used, currency }),
+      remaining: limit
+        ? json({ minor: limit.minor > used ? limit.minor - used : 0n, currency })
+        : null,
+    };
+  });
+}
+
 async function writeOutbox(
   trx: Transaction<unknown>,
   ctx: TenantContext,

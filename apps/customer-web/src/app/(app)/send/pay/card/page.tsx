@@ -9,7 +9,7 @@ import { Button, Card, EmptyState, PageHeader } from '@nexus/ui';
 import type { Metadata } from 'next';
 import NextLink from 'next/link';
 import { CardPaymentForm } from '../../../../../components/pay/card-payment-form';
-import { getCustomerApi } from '../../../../../lib/api/customer-api';
+import { getProfile } from '../../../../../lib/api/account-source';
 import { getCardConfig, listSavedCards } from '../../../../../lib/api/cards-source';
 
 export const metadata: Metadata = { title: t('card.title') };
@@ -29,7 +29,7 @@ export default async function PayByCardPage({
   const [config, savedCards, profile] = await Promise.all([
     getCardConfig(),
     listSavedCards(),
-    getCustomerApi().getProfile(),
+    getProfile(),
   ]);
   // Pay by bank is offered on the transfer page (M15) and in the locked panel on /send (W02).
   const payByBankHref = transferId ? `/transfers/${transferId}` : '/send';
@@ -55,7 +55,7 @@ export default async function PayByCardPage({
           totalMinor={total}
           recipientName={recipientName}
           savedCards={savedCards}
-          defaultName={`${profile.firstName} ${profile.lastName}`}
+          defaultName={profile.displayName ?? ''}
           payByBankHref={payByBankHref}
           doneHref={`/transfers/${transferId}`}
         />

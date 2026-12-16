@@ -24,14 +24,15 @@ export function QuoteCalculator({
   remaining,
 }: {
   initialText: string;
-  remaining: Money;
+  /** null when there is no fixed limit (tier 3). */
+  remaining: Money | null;
 }) {
   const [text, setText] = useState(initialText);
   const [sendMinor, setSendMinor] = useState(() => parseAmountInput(initialText, 'GBP'));
   const id = useId();
   const quote = useIndicativeQuote(sendMinor);
 
-  const overLimit = sendMinor !== null && sendMinor > remaining.minor;
+  const overLimit = remaining !== null && sendMinor !== null && sendMinor > remaining.minor;
   const hasAmount = sendMinor !== null && sendMinor > 0n;
   const data = hasAmount ? quote.data : undefined;
 

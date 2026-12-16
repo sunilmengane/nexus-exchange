@@ -6,6 +6,7 @@ import { t } from '@nexus/i18n';
 import { Card, EmptyState, PageHeader } from '@nexus/ui';
 import type { Metadata } from 'next';
 import { SendMoneyForm } from '../../../components/send/send-money-form';
+import { getLimits, listWallets } from '../../../lib/api/account-source';
 import { getCustomerApi } from '../../../lib/api/customer-api';
 import { listRecipients } from '../../../lib/api/recipients-source';
 
@@ -23,8 +24,8 @@ export default async function SendPage({
   const [params, recipients, limits, wallets, corridors, tenant] = await Promise.all([
     searchParams,
     listRecipients(),
-    api.getLimits(),
-    api.listWallets(),
+    getLimits(),
+    listWallets(),
     api.listCorridors(),
     api.getTenantConfig(),
   ]);

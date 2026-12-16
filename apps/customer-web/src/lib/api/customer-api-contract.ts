@@ -13,6 +13,7 @@ import type {
   Quote,
   Recipient,
   TenantConfig,
+  TransferDetail,
   Wallet,
 } from './schemas';
 
@@ -63,6 +64,8 @@ export interface CustomerApi {
     /** Only transfers created at or after this instant (11 §1 `createdFrom`). */
     createdFrom?: Date;
   }): Promise<Page<CustomerTransfer>>;
+  /** GET /v1/customer/transfers/{id}; null when there is no such transfer of theirs. */
+  getTransfer(id: string): Promise<TransferDetail | null>;
   /** POST /v1/customer/quotes/indicative (not locked, BR-QT-01) */
   createIndicativeQuote(input: { send: Money; to: CurrencyCode }): Promise<Quote>;
   /**
