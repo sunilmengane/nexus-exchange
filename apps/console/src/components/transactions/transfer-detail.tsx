@@ -164,7 +164,7 @@ export function TransferDetail({
                 }
               </RateDisplay>
             </Row>
-            <Row label={t('console.txd.tenantMargin', { bps: String(quote.tenantMarginBps) })}>
+            <Row label={t('console.txd.tenantRevenue')}>
               <MoneyText
                 minor={quote.tenantRevenue.minor}
                 currency={quote.tenantRevenue.currency}
