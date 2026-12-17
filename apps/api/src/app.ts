@@ -27,6 +27,7 @@ import { registerMockStorageRoutes } from './http/routes/mock-storage';
 import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
 import { registerMockCardRoutes, type MockCardRouteDeps } from './http/routes/mock-card';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
+import { registerTenantTransferRoutes } from './http/routes/tenant-transfers';
 import { registerJobRoutes, type WorkerDeps } from './worker/routes';
 
 export interface AppDeps {
@@ -94,6 +95,7 @@ export function createApp(deps: AppDeps = {}) {
 
   registerHealthRoutes(app, deps.healthChecks ?? []);
   registerTenantCustomerRoutes(app, deps.tenant);
+  registerTenantTransferRoutes(app, deps.tenant);
   registerCustomerRecipientRoutes(app, deps.customer);
   registerAddRecipientRoutes(app, deps.customer);
   registerCustomerWalletRoutes(app, deps.wallet);

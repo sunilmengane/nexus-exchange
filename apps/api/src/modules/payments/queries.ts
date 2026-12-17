@@ -82,3 +82,17 @@ export async function pendingChallenge(
   const r = rows[0];
   return r ? { paymentIntentId: r.id, redirectUrl: r.redirect_url } : null;
 }
+
+/** T3-02: the saved card behind a payment, brand and last four only (BR-PI-09). Null when the card
+ *  was not saved or the payment was not by card. */
+export async function paymentCard(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  intentId: string,
+): Promise<{ readonly brand: string; readonly last4: string } | null> {
+  const { rows } = await sql<{ brand: string; last4: string }>`
+    select t.brand, t.last4 from payment.payment_intent i
+    join payment.card_token t on t.id = i.card_token_id and t.tenant_id = i.tenant_id
+    where i.id = ${intentId}::uuid and i.tenant_id = ${tenantId}::uuid`.execute(trx);
+  return rows[0] ?? null;
+}

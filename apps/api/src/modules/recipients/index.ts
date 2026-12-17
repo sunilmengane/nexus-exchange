@@ -21,3 +21,4 @@ export {
 } from './add-recipient';
 export { recipientScreeningSubject } from './screening-subject';
 export { recipientPayoutDetails } from './payout-details';
+export { recipientNameChecked } from './name-check';

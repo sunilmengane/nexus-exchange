@@ -9,4 +9,10 @@ export {
   type CardPaymentSettings,
 } from './card-payment';
 export { applyCardEvent, intentTenant, type CardEventResult } from './card-events';
-export { hasLivePayment, paymentFacts, pendingChallenge, type PaymentFacts } from './queries';
+export {
+  hasLivePayment,
+  paymentCard,
+  paymentFacts,
+  pendingChallenge,
+  type PaymentFacts,
+} from './queries';

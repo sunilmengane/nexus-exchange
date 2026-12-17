@@ -16,6 +16,7 @@ export async function quoteLockExpiresAt(
 /** The customer's fee and the FX margins on a quote snapshot, in the send currency. */
 export interface QuoteRevenue {
   readonly feeMinor: bigint;
+  readonly tenantMarginBps: number;
   readonly tenantFxRevenueMinor: bigint;
   readonly clientFxRevenueMinor: bigint;
   /** The two parts of the Client's share of the fee (P-06). */
@@ -31,12 +32,14 @@ export async function quoteRevenue(
 ): Promise<QuoteRevenue | null> {
   const { rows } = await sql<{
     fee: string;
+    tenant_bps: number;
     tenant_fx: string;
     client_fx: string;
     cost_recovery: string;
     fee_share: string;
   }>`
-    select fee_minor::text as fee, tenant_fx_revenue_minor::text as tenant_fx,
+    select fee_minor::text as fee, tenant_margin_bps as tenant_bps,
+           tenant_fx_revenue_minor::text as tenant_fx,
            client_fx_revenue_minor::text as client_fx,
            cost_recovery_minor::text as cost_recovery,
            client_fee_share_minor::text as fee_share
@@ -45,6 +48,7 @@ export async function quoteRevenue(
   return q
     ? {
         feeMinor: BigInt(q.fee),
+        tenantMarginBps: q.tenant_bps,
         tenantFxRevenueMinor: BigInt(q.tenant_fx),
         clientFxRevenueMinor: BigInt(q.client_fx),
         costRecoveryMinor: BigInt(q.cost_recovery),
