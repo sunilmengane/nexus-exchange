@@ -34,12 +34,14 @@ pnpm demo:reset     # about 1 minute: clean database, sample customers, funded p
 pnpm dev            # API :3002, customer website :3000, console :3001 (leave this window open)
 ```
 
-`pnpm demo:reset` refuses to run unless every database URL in `apps/api/.env.local` is on this
-machine, and it stops if the API is still running (stop `pnpm dev` first). It always returns to the
+`pnpm demo:reset` refuses to run unless every database URL it would really use (the shell environment
+first, then `apps/api/.env.local`) is on this machine (`localhost`, `127.0.0.1` or `[::1]`), and it stops if
+the API is still running (stop `pnpm dev` first). It resets under the shared-database lock script
+`supabase-turn.sh`, expected next to the repository folder (`../supabase-turn.sh`); set
+`SUPABASE_TURN_SCRIPT` to its path if it lives elsewhere. Without it the reset does not run. It always returns to the
 same starting point: one customer, no transfers.
 
-Use the development servers (`pnpm dev`), not production builds: in a production build of the console,
-clicking a row in Transactions does not open the transfer panel (known issue, see section 6).
+Use the development servers (`pnpm dev`); they start fastest and the warm-up below covers their first-visit compile.
 
 **Two browser windows, side by side (use different addresses so the two sign-ins do not clash):**
 
@@ -103,8 +105,8 @@ sanctions-list entry, and money does not move until a person decides."*
 4. In **Reason for releasing** type: `Name checked against the list: a different person, safe to
    release.` (at least 10 characters; the reason is kept in the audit log and is never shown to the customer).
    Click **Release transfer**.
-5. The money moves on: the panel does not refresh itself, so press **F5** every few seconds (the panel
-   stays open). It goes **Sending to bank** -> **Delivered** 20 to 30 seconds after the release. The timeline
+5. The money moves on: the panel re-reads itself every 3 seconds, so it goes **Sending to bank** ->
+   **Delivered** 20 to 30 seconds after the release without touching it. The timeline
    now has "Checks passed ... by staff" (the person who released it), Converted, Sent to the bank,
    Delivered.
 6. **Customer window.** The transfer page changes by itself from "Under review" to **Delivered:
@@ -139,9 +141,7 @@ Still sample data (not connected yet; say so if asked):
   pays. The Send page says so if chosen.
 - **3-D Secure** (the bank's approval screen) is not shown in this demo; the card 4242 passes without it.
 - **No receipt** and no "tell the recipient" yet; the expected delivery time and bank-reference rows are not built.
-- The console transfer panel does not refresh by itself (press F5).
 - Only the first-line compliance mode lets the tenant release its own holds (the demo tenant "nexus" is set that way by the seed).
-- Production builds of the console: clicking a row does not open the panel (known issue). Use `pnpm dev`.
 - Other test cards, only if asked: `4000 0000 0000 0002` is declined by the bank (the page says nothing was taken and the rate is still locked);
   Mastercard credit and Amex are refused (debit cards only).
 - Amounts: use £50 and £100 (they convert to whole naira). Amounts ending in .13 or .99 trigger the pretend bank's
@@ -158,12 +158,14 @@ Still sample data (not connected yet; say so if asked):
 | "Something went wrong" page on the website | Reload. If it persists, check the `pnpm dev` window for the error, then restart. |
 | Page says the session ended / sends you to log in | Sign in again (code from `pnpm demo:code`). |
 | Anything else, or the data looks wrong | Stop `pnpm dev` (Ctrl+C), run `pnpm demo:reset`, run `pnpm dev`, warm up. About 2 minutes. |
-| You need to show scene 2 again | Run `pnpm demo:reset` first; the second transfer needs a clean start only for the counts, it works repeatedly. |
+| You want to show scene 2 again | Just send another £100 to Test Sanction: it holds every time. Run `pnpm demo:reset` first only if you also want the lists and counts back to empty. |
 
 Before the end of the day: stop `pnpm dev` with Ctrl+C. `supabase stop` if the laptop is shared.
 
 ## 8. The automated version
 
 `pnpm test:e2e:journey` plays both scenes in a browser against production builds, with no human
-(needs the same env files and `pnpm demo:reset`). It is not part of `pnpm test:e2e`, because that run
-has no worker and no sample data in CI yet.
+(needs the same env files and `pnpm demo:reset`). Differences from this script: it opens the staff panel
+for the first scene's transfer by its direct address (`?transfer=<id>`) rather than by clicking, and
+then clicks the row in the list once to check that works; it signs in from saved sessions. It is not
+part of `pnpm test:e2e`, because that run has no worker and no sample data in CI yet.
