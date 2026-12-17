@@ -12,9 +12,11 @@ import {
   TransactionsTable,
   staffStatusText,
 } from '../../../../components/transactions/transactions-table';
+import { PanelRefresh } from '../../../../components/transactions/panel-refresh';
 import { TransferDetail } from '../../../../components/transactions/transfer-detail';
 import { TransferDrawer } from '../../../../components/transactions/transfer-drawer';
 import type { TransferFilter } from '../../../../lib/api/tenant-api';
+import type { TransferGroup } from '../../../../lib/api/schemas';
 import { transfersSource } from '../../../../lib/api/transfers-source';
 import { releaseTransfer } from './actions';
 import { listHref, parseId, parseListQuery } from '../../../../lib/list-params';
@@ -23,6 +25,8 @@ export const metadata: Metadata = { title: t('console.nav.transactions') };
 export const dynamic = 'force-dynamic';
 
 const PAGE_SIZE = 25;
+/** Staff groups that cannot change any more: the open panel stops re-reading itself. */
+const FINISHED = new Set<TransferGroup>(['DELIVERED', 'REFUNDED', 'CLOSED']);
 const FILTERS = ['IN_PROGRESS', 'ON_HOLD', 'NEEDS_ACTION', 'DELIVERED', 'REFUNDED'] as const;
 const CHIP: Record<TransferFilter, MessageKey> = {
   ALL: 'console.tx.filter.ALL',
@@ -133,6 +137,7 @@ export default async function TransactionsPage({
               : undefined
           }
         >
+          {detail ? <PanelRefresh active={!FINISHED.has(detail.staffStatus.group)} /> : null}
           {detail ? (
             <TransferDetail
               detail={detail}
