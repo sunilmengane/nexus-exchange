@@ -111,7 +111,8 @@ const listRoute = createRoute({
     query: z.object({
       filter: z.enum(TENANT_TRANSFER_FILTERS).default('ALL'),
       q: z.string().trim().max(60).default('').openapi({
-        description: 'Reference, customer name, recipient name or amount sent.',
+        description:
+          'Reference, customer name, recipient name or amount sent. Names are encrypted, so a search compares only the newest 2,000 transfers. Each search is audited (count only).',
       }),
       customerId: z.uuid().optional(),
       cursor: z.uuid().optional(),
@@ -157,15 +158,23 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
     if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
     const ctx = tenantContextOf(actor);
     const { filter, q, customerId, cursor, limit } = c.req.valid('query');
-    const page = await withTenant(deps.db, ctx, async (trx) =>
-      listTenantTransfers(trx, await deps.keyring.forTenant(trx, ctx.tenantId), ctx, {
-        filter,
-        q,
-        customerId: customerId ?? null,
-        cursor: cursor ?? null,
-        limit,
-      }),
-    );
+    const page = await withTenant(deps.db, ctx, async (trx) => {
+      const result = await listTenantTransfers(
+        trx,
+        await deps.keyring.forTenant(trx, ctx.tenantId),
+        ctx,
+        { filter, q, customerId: customerId ?? null, cursor: cursor ?? null, limit },
+      );
+      // That a search ran, and how many it found: never what was typed (it may be a name).
+      if (q !== '') {
+        await recordAudit(trx as Transaction<AuditDb>, ctx, c.get('ctx'), {
+          action: 'transfer.search',
+          targetType: 'transfer',
+          after: { count: result.data.length },
+        });
+      }
+      return result;
+    });
     return c.json(page, 200);
   });
 

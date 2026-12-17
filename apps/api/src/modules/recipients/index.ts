@@ -4,6 +4,7 @@ export {
   RELATIONSHIPS,
   listRecipients,
   pinnedRecipient,
+  pinnedRecipients,
   recipientForTransfer,
   type CustomerRecipient,
   type PinnedRecipient,

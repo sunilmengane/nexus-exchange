@@ -24,7 +24,7 @@ import { customerSummaries, type CustomerSummary } from '../customers';
 import { paymentCard } from '../payments';
 import { transferAttempts, type AttemptRecord } from '../payouts';
 import { quoteRevenue } from '../pricing';
-import { pinnedRecipient, recipientNameChecked, type PinnedRecipient } from '../recipients';
+import { pinnedRecipients, recipientNameChecked, type PinnedRecipient } from '../recipients';
 
 export const TENANT_TRANSFER_FILTERS = [
   'ALL',
@@ -44,7 +44,15 @@ export interface TenantTransferQuery {
   /** Reference, customer name, recipient name or amount sent. */
   readonly q: string;
   readonly customerId: string | null;
+  /** Most rows a search reads (names are encrypted, so it compares in memory). */
+  readonly scanLimit?: number;
 }
+
+/** A search looks at the newest transfers only (T3-01 review). */
+export const SEARCH_SCAN_LIMIT = 2000;
+
+/** What a row shows when its recipient cannot be read: no name, no account, never a guess. */
+const UNREADABLE: PinnedRecipient = { name: '', country: 'ZZ', bankName: '', accountLast4: null };
 
 interface MoneyJson {
   readonly amountMinor: string;
@@ -122,15 +130,21 @@ const columns = sql`id, ref, status, customer_id, recipient_version_id, quote_id
   total_minor::text as total_minor, receive_minor::text as receive_minor, receive_currency,
   customer_rate::text as customer_rate, created_at`;
 
-function recipientReader(trx: Transaction<unknown>, keys: TenantKeys) {
-  const seen = new Map<string, PinnedRecipient>();
-  return async (versionId: string): Promise<PinnedRecipient> => {
-    const known = seen.get(versionId);
-    if (known) return known;
-    const found = await pinnedRecipient(trx, keys, versionId);
-    if (!found) throw new AppError('INTERNAL_ERROR');
-    seen.set(versionId, found);
-    return found;
+/** The pinned recipients of these rows in one query; unreadable ones are logged by transfer id. */
+async function recipientsOf(
+  trx: Transaction<unknown>,
+  keys: TenantKeys,
+  tenantId: string,
+  rows: readonly Row[],
+): Promise<(row: Row) => PinnedRecipient> {
+  const found = await pinnedRecipients(trx, keys, tenantId, [
+    ...new Set(rows.map((r) => r.recipient_version_id)),
+  ]);
+  return (row) => {
+    const recipient = found.get(row.recipient_version_id);
+    if (recipient) return recipient;
+    console.error(`tenant transfers: recipient of transfer ${row.id} cannot be read`);
+    return UNREADABLE;
   };
 }
 
@@ -167,7 +181,7 @@ export async function listTenantTransfers(
   trx: Transaction<unknown>,
   keys: TenantKeys,
   ctx: TenantContext,
-  { limit, cursor, filter, q, customerId }: TenantTransferQuery,
+  { limit, cursor, filter, q, customerId, scanLimit }: TenantTransferQuery,
 ): Promise<{ data: TenantTransfer[]; nextCursor: string | null }> {
   const statuses =
     filter === 'ALL'
@@ -180,8 +194,8 @@ export async function listTenantTransfers(
         (select created_at, id from transfer.transfer where id = ${cursor}::uuid and ${own})`
     : sql``;
   const ofCustomer = customerId ? sql`and customer_id = ${customerId}::uuid` : sql``;
-  // Names are encrypted, so a search reads all of the matching rows and compares here.
-  const page = search ? sql`` : sql`limit ${limit + 1}`;
+  // Names are encrypted, so a search compares the newest rows here (at most the scan limit).
+  const page = sql`limit ${search ? (scanLimit ?? SEARCH_SCAN_LIMIT) : limit + 1}`;
   const { rows } = await sql<Row>`
     select ${columns} from transfer.transfer
     where ${own} and status = any(${statuses as TransferStatus[]}) ${ofCustomer} ${after}
@@ -190,12 +204,12 @@ export async function listTenantTransfers(
   const customers = await customerSummaries(trx, keys, ctx.tenantId, [
     ...new Set(rows.map((r) => r.customer_id)),
   ]);
-  const recipientOf = recipientReader(trx, keys);
+  const recipientOf = await recipientsOf(trx, keys, ctx.tenantId, rows);
   const found: TenantTransfer[] = [];
   for (const t of rows) {
     const customer = customers.get(t.customer_id);
     if (!customer) throw new AppError('INTERNAL_ERROR');
-    const recipient = await recipientOf(t.recipient_version_id);
+    const recipient = recipientOf(t);
     if (search && !matches(t, [customer.name, recipient.name], search)) continue;
     found.push(item(t, customer, recipient));
     if (found.length > limit) break; // one more than asked for: there is a next page
@@ -290,9 +304,9 @@ export async function getTenantTransfer(
   const customer = (await customerSummaries(trx, keys, ctx.tenantId, [t.customer_id])).get(
     t.customer_id,
   );
-  const recipient = await pinnedRecipient(trx, keys, t.recipient_version_id);
+  const recipient = (await recipientsOf(trx, keys, ctx.tenantId, [t]))(t);
   const revenue = await quoteRevenue(trx, ctx.tenantId, t.quote_id);
-  if (!customer || !recipient?.accountLast4 || !revenue) throw new AppError('INTERNAL_ERROR');
+  if (!customer || !revenue) throw new AppError('INTERNAL_ERROR');
   const history = await sql<HistoryRow>`
     select to_status, actor_type, at from transfer.transfer_status_history
     where transfer_id = ${t.id} and tenant_id = ${ctx.tenantId}::uuid order by id`.execute(trx);
@@ -311,8 +325,8 @@ export async function getTenantTransfer(
     ...base,
     recipient: {
       ...base.recipient,
-      accountMasked: `••••${recipient.accountLast4}`,
-      nameCheck: nameChecked ? 'MATCHED' : 'NOT_CHECKED',
+      accountMasked: `••••${recipient.accountLast4 ?? ''}`,
+      nameCheck: nameChecked && recipient !== UNREADABLE ? 'MATCHED' : 'NOT_CHECKED',
     },
     quote: {
       fee: money(t.fee_minor),

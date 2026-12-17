@@ -2718,10 +2718,10 @@
               "type": "string",
               "maxLength": 60,
               "default": "",
-              "description": "Reference, customer name, recipient name or amount sent."
+              "description": "Reference, customer name, recipient name or amount sent. Names are encrypted, so a search compares only the newest 2,000 transfers. Each search is audited (count only)."
             },
             "required": false,
-            "description": "Reference, customer name, recipient name or amount sent.",
+            "description": "Reference, customer name, recipient name or amount sent. Names are encrypted, so a search compares only the newest 2,000 transfers. Each search is audited (count only).",
             "name": "q",
             "in": "query"
           },

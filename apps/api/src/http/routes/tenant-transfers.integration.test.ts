@@ -3,9 +3,9 @@
 // permissions, withTenant() RLS, decrypted names, masked account and card, staff statuses, the
 // audit event of a detail view. Transfers are moved by the admin connection along 07 §1.2 (no
 // outbox rows, so no queue other suites read is touched). Fake data; every run uses fresh ids.
-import { createDatabase, sql, type Kysely } from '@nexus/db';
+import { createDatabase, sql, withTenant, type Kysely, type TenantContext } from '@nexus/db';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
 import {
   encryptField,
@@ -14,6 +14,7 @@ import {
   tenantKeyring,
   tenantKeys,
 } from '../../security';
+import { listTenantTransfers } from '../../modules/transfers';
 import { databaseActorResolver } from '../auth';
 
 function env(name: string): string {
@@ -448,5 +449,81 @@ describe('GET /v1/tenant/transfers/{id} (T3-02)', () => {
     expect(unknown.status).toBe(404);
     expect((await json(other)).code).toBe((await json(unknown)).code);
     expect((await views(ids.held)).filter((v) => v.actor_id === ADMIN_B.account)).toEqual([]);
+  });
+});
+
+describe('search and damaged data (T3-01 review)', () => {
+  const searches = async () =>
+    (
+      await sql<{ after: unknown; actor_id: string }>`
+        select after, actor_id from audit.audit_event
+        where action = 'transfer.search' and actor_id = ${SUPPORT_A.account}`.execute(admin)
+    ).rows;
+
+  it('a search is audited once with its result count and no query text; a plain list is not', async () => {
+    const before = (await searches()).length;
+    await list(SUPPORT_A);
+    expect(await searches()).toHaveLength(before);
+    await list(SUPPORT_A, '?q=chioma');
+    const now = await searches();
+    expect(now).toHaveLength(before + 1);
+    const event = now.at(-1);
+    expect(event?.after).toEqual({ count: 1 });
+    expect(JSON.stringify(event)).not.toMatch(/chioma/i);
+  });
+
+  it('a search looks at the newest rows only (the scan cap)', async () => {
+    const ctx: TenantContext = {
+      tenantId: TENANT_A,
+      actorType: 'TENANT_STAFF',
+      actorId: SUPPORT_A.account,
+    };
+    const find = (scanLimit: number) =>
+      withTenant(db, ctx, async (trx) =>
+        listTenantTransfers(trx, await tenantKeyring(provider).forTenant(trx, TENANT_A), ctx, {
+          filter: 'ALL',
+          q: refs[ids.delivered] ?? '',
+          customerId: null,
+          cursor: null,
+          limit: 50,
+          scanLimit,
+        }),
+      );
+    expect((await find(2)).data).toEqual([]);
+    expect((await find(5)).data.map((t) => t.id)).toEqual([ids.delivered]);
+  });
+
+  it('a recipient that cannot be read degrades the row and is logged without personal data', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { rows } = await sql<{ id: string; first_name: string }>`
+      select v.id, v.first_name from recipient.recipient_version v
+      join transfer.transfer t on t.recipient_version_id = v.id
+      where t.id = ${ids.other}::uuid`.execute(admin);
+    const version = rows[0];
+    if (!version) throw new Error('no recipient version');
+    await sql`update recipient.recipient_version set first_name = last_name
+              where id = ${version.id}::uuid`.execute(admin);
+    try {
+      const page = await list(SUPPORT_A);
+      expect(page.data.map((t) => t.id)).toContain(ids.other);
+      expect(page.data.find((t) => t.id === ids.other)).toMatchObject({
+        recipient: { name: '', country: 'ZZ', bankName: '' },
+      });
+      expect(page.data.find((t) => t.id === ids.delivered)).toMatchObject({
+        recipient: { name: 'Ngozi Okafor' },
+      });
+      const detail = await get(SUPPORT_A, `/v1/tenant/transfers/${ids.other}`);
+      expect(detail.status).toBe(200);
+      expect(await json(detail)).toMatchObject({
+        recipient: { name: '', accountMasked: '••••', nameCheck: 'NOT_CHECKED' },
+      });
+      const lines = logged.mock.calls.map((c) => c.map(String).join(' '));
+      expect(lines.some((l) => l.includes(ids.other))).toBe(true);
+      expect(lines.join('\n')).not.toMatch(/Ngozi|Okafor|6785/);
+    } finally {
+      await sql`update recipient.recipient_version set first_name = ${version.first_name}
+                where id = ${version.id}::uuid`.execute(admin);
+      logged.mockRestore();
+    }
   });
 });
