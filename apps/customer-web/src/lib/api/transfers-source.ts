@@ -2,6 +2,7 @@
 // /{id}/cancel · Where the website creates, lists, opens and cancels transfers. With NEXUS_API_URL set it is the real API, called from the server
 // with the signed-in customer's own access token and the browser's Idempotency-Key (rule 5).
 // Without it (local work without the API, unit tests) the sample mock is used.
+import { redirect } from 'next/navigation';
 import { getCustomerApi } from './customer-api';
 import type { CustomerApi } from './customer-api-contract';
 import { callApi } from './recipients-source';
@@ -59,6 +60,8 @@ export async function getTransfer(id: string): Promise<TransferDetail | null> {
   if (!process.env.NEXUS_API_URL) return getCustomerApi().getTransfer(id);
   const res = await callApi(`/v1/customer/transfers/${encodeURIComponent(id)}`);
   if (res.status === 404) return null;
+  // An expired session (the tracking page re-reads every 3 s): back to sign-in, like the other sources.
+  if (res.status === 401) redirect('/login?ended=1');
   if (!res.ok) throw await refused(res);
   return transferDetailSchema.parse(await res.json());
 }

@@ -2,7 +2,7 @@
 // profile, the allowance and the wallets: the real API with NEXUS_API_URL set, the sample mock without.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getLimits, getProfile, listWallets } from './account-source';
-import { getTransfer, listTransfers } from './transfers-source';
+import { TransferProblem, getTransfer, listTransfers } from './transfers-source';
 
 vi.mock('@nexus/web-auth/server', () => ({
   createSupabaseServer: async () => ({
@@ -69,6 +69,13 @@ describe('transfers source', () => {
     answer({ code: 'INTERNAL_ERROR' }, 500);
     await expect(getTransfer(ID)).rejects.toThrow();
     await expect(listTransfers()).rejects.toThrow();
+  });
+
+  it('an expired session (401) on one transfer redirects to sign-in instead of throwing a plain error', async () => {
+    answer({ code: 'UNAUTHENTICATED' }, 401);
+    const error = await getTransfer(ID).catch((e: unknown) => e);
+    expect(String((error as { digest?: string }).digest)).toContain('/login?ended=1');
+    expect(error).not.toBeInstanceOf(TransferProblem);
   });
 
   it('uses the sample mock without NEXUS_API_URL', async () => {
