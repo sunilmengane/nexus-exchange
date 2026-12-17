@@ -972,7 +972,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Staff actions accepted now (rule 14). None yet."
+                "description": "Staff actions accepted now (rule 14): RELEASE while a screening hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode)."
               }
             },
             "required": [
@@ -2864,6 +2864,122 @@
           },
           "404": {
             "description": "Unknown transfer, or another tenant’s (never 403: existence does not leak)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenant/transfers/{id}/release": {
+      "post": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Release a held transfer after review (T3-03, 04b T4-03)",
+        "description": "First-line compliance only: the tenant must be in FIRST_LINE mode and the caller hold tenant.compliance.review. The reason is audited and never shown to the customer. The transfer moves to READY_FOR_FX and the worker continues it.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Released; the transfer as staff now see it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantTransferDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown transfer, or another tenant’s",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a releasable hold (not ON_HOLD, or screening is incomplete), or the Idempotency-Key is reused or in use",
             "content": {
               "application/problem+json": {
                 "schema": {

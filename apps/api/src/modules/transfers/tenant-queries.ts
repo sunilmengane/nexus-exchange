@@ -102,8 +102,8 @@ export interface TenantTransferDetail extends TenantTransfer {
     at: string;
   }[];
   readonly compliance: { status: StaffComplianceStatus; caseRef: string | null };
-  /** Staff actions the API would accept now (rule 14). None has a route yet. */
-  readonly actions: never[];
+  /** Staff actions the API would accept now for this caller (rule 14). */
+  readonly actions: 'RELEASE'[];
 }
 
 interface Row {
@@ -294,6 +294,8 @@ export async function getTenantTransfer(
   keys: TenantKeys,
   ctx: TenantContext,
   id: string,
+  /** The caller may release a screening hold (permission and tenant mode, decided by the route). */
+  canRelease = false,
 ): Promise<TenantTransferDetail | null> {
   const { rows } = await sql<Row>`
     select ${columns} from transfer.transfer
@@ -347,6 +349,7 @@ export async function getTenantTransfer(
     timeline: timelineOf(history.rows, customer.name, attempts.at(-1)?.partner ?? null),
     payoutAttempts: attempts.map(attemptView),
     compliance: { status: staffComplianceStatus(t.status), caseRef: null },
-    actions: [],
+    // Only a screening hold (ON_HOLD): a freeze reads as a hold to staff but is not released here.
+    actions: canRelease && t.status === 'ON_HOLD' ? ['RELEASE'] : [],
   };
 }

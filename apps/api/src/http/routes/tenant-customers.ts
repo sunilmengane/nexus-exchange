@@ -13,6 +13,7 @@ import {
   getCustomerDetail,
   listCustomers,
 } from '../../modules/customers';
+import type { IdempotencyStore } from '../../modules/jobs';
 import type { SettingsService } from '../../modules/platform-settings';
 import type { TenantKeyring } from '../../security';
 import { authenticate, requirePermission, tenantContextOf, type AuthDeps } from '../auth';
@@ -26,6 +27,8 @@ export interface TenantRouteDeps {
   keyring: TenantKeyring;
   /** Platform settings (tier limits on the Customer 360, T2-02). Without them no limits show. */
   settings?: Pick<SettingsService, 'get'>;
+  /** Idempotency-Key records (rule 5); without them POST /v1/tenant/transfers/{id}/release answers 401. */
+  idempotency?: IdempotencyStore;
 }
 
 const moneySchema = z.object({

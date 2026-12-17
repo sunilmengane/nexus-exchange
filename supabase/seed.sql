@@ -9,9 +9,11 @@ alter role app_readonly with password 'local_app_readonly_only';
 
 -- P2-01: the sample house tenant the console mock already shows (slug "nexus"), served locally on
 -- localhost and nexus.localhost. Fixed id so tests and fixtures can refer to it.
-insert into tenancy.tenant (id, slug, legal_name, brand_name, country, status, is_house, is_demo, go_live_at)
+-- T3-03: FIRST_LINE, so the sample staff member (TENANT_ADMIN, who holds tenant.compliance.review) can
+-- release a held transfer in the console demo. The default for real tenants stays STATUS_ONLY.
+insert into tenancy.tenant (id, slug, legal_name, brand_name, country, status, is_house, is_demo, go_live_at, compliance_mode)
 values ('10000000-0000-4000-8000-000000000001', 'nexus', 'Nexus Exchange Ltd (sample)', 'Nexus Exchange',
-        'GB', 'LIVE', true, true, now())
+        'GB', 'LIVE', true, true, now(), 'FIRST_LINE')
 on conflict (id) do nothing;
 insert into tenancy.tenant_domain (tenant_id, hostname, type, status, verified_at)
 values ('10000000-0000-4000-8000-000000000001', 'localhost', 'SUBDOMAIN', 'VERIFIED', now()),

@@ -4,6 +4,7 @@
 // sensitive read and writes an audit event. Mounted after the tenant customer routes, which put
 // authenticate() (AAL2 for staff) on all of /v1/tenant/*.
 import { AppError } from '@nexus/core';
+import type { MiddlewareHandler } from 'hono';
 import { withTenant, type Transaction } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import { recordAudit, type AuditDb } from '../../modules/audit';
@@ -11,9 +12,12 @@ import {
   TENANT_TRANSFER_FILTERS,
   getTenantTransfer,
   listTenantTransfers,
+  releaseHold,
 } from '../../modules/transfers';
+import { tenantComplianceMode } from '../../modules/tenancy';
 import { requirePermission, tenantContextOf } from '../auth';
 import type { AppEnv } from '../context';
+import { idempotency } from '../idempotency';
 import { problemSchema } from '../problem';
 import type { TenantRouteDeps } from './tenant-customers';
 
@@ -82,9 +86,10 @@ const detailSchema = transferSchema
       status: z.enum(['NOT_CHECKED', 'CHECKING', 'IN_REVIEW', 'CLEARED', 'CLOSED']),
       caseRef: z.string().nullable(),
     }),
-    actions: z
-      .array(z.string())
-      .openapi({ description: 'Staff actions accepted now (rule 14). None yet.' }),
+    actions: z.array(z.string()).openapi({
+      description:
+        'Staff actions accepted now (rule 14): RELEASE while a screening hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode).',
+    }),
   })
   .openapi('TenantTransferDetail');
 
@@ -152,7 +157,53 @@ const detailRoute = createRoute({
   },
 });
 
+const RELEASE_PERMISSION = 'tenant.compliance.review';
+
+const releaseRoute = createRoute({
+  method: 'post',
+  path: '/v1/tenant/transfers/{id}/release',
+  tags: ['tenant'],
+  summary: 'Release a held transfer after review (T3-03, 04b T4-03)',
+  description:
+    'First-line compliance only: the tenant must be in FIRST_LINE mode and the caller hold tenant.compliance.review. The reason is audited and never shown to the customer. The transfer moves to READY_FOR_FX and the worker continues it.',
+  security: [{ bearer: [] }],
+  middleware: [requirePermission(RELEASE_PERMISSION)] as const,
+  request: {
+    params: z.object({ id: z.uuid() }),
+    headers: z.object({ 'idempotency-key': z.string().min(8).max(128) }),
+    body: {
+      content: {
+        'application/json': {
+          schema: z.object({ reason: z.string().trim().min(10).max(500) }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: 'Released; the transfer as staff now see it',
+      content: { 'application/json': { schema: detailSchema } },
+    },
+    ...errors,
+    404: problem('Unknown transfer, or another tenant’s'),
+    409: problem(
+      'Not a releasable hold (not ON_HOLD, or screening is incomplete), or the Idempotency-Key is reused or in use',
+    ),
+  },
+});
+
 export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: TenantRouteDeps) {
+  const idem: MiddlewareHandler<AppEnv> = async (c, next) => {
+    if (!deps?.idempotency) throw new AppError('UNAUTHENTICATED');
+    return idempotency({
+      store: deps.idempotency,
+      required: true,
+      context: (cc) => {
+        const actor = cc.get('actor');
+        return actor ? tenantContextOf(actor) : null;
+      },
+    })(c, next);
+  };
   app.openapi(listRoute, async (c) => {
     const actor = c.get('actor');
     if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
@@ -185,7 +236,10 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
     const { id } = c.req.valid('param');
     const transfer = await withTenant(deps.db, ctx, async (trx) => {
       const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
-      const found = await getTenantTransfer(trx, keys, ctx, id);
+      const canRelease =
+        actor.permissions.has(RELEASE_PERMISSION) &&
+        (await tenantComplianceMode(trx)) === 'FIRST_LINE';
+      const found = await getTenantTransfer(trx, keys, ctx, id, canRelease);
       if (found) {
         await recordAudit(trx as Transaction<AuditDb>, ctx, c.get('ctx'), {
           action: 'transfer.view',
@@ -198,4 +252,33 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
     if (!transfer) throw new AppError('NOT_FOUND');
     return c.json(transfer, 200);
   });
+
+  // Permission first, then the Idempotency-Key (a 403 is never stored against a key).
+  app.openapi(
+    { ...releaseRoute, middleware: [requirePermission(RELEASE_PERMISSION), idem] as const },
+    async (c) => {
+      const actor = c.get('actor');
+      if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+      const ctx = tenantContextOf(actor);
+      const { id } = c.req.valid('param');
+      const { reason } = c.req.valid('json');
+      const released = await withTenant(deps.db, ctx, async (trx) => {
+        // A tenant that only sees statuses (STATUS_ONLY) has no first-line review to do.
+        if ((await tenantComplianceMode(trx)) !== 'FIRST_LINE') {
+          throw new AppError('FEATURE_NOT_ENABLED', {
+            detail: 'This tenant does not review holds itself (compliance mode is not FIRST_LINE).',
+          });
+        }
+        const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
+        // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
+        if (!(await getTenantTransfer(trx, keys, ctx, id))) throw new AppError('NOT_FOUND');
+        // Checks the staff actor and reason, decides the screening match, moves the transfer and
+        // writes the history, the outbox event the worker continues from, and the audit event.
+        await releaseHold(trx, ctx, id, reason);
+        return getTenantTransfer(trx, keys, ctx, id, true);
+      });
+      if (!released) throw new AppError('NOT_FOUND');
+      return c.json(released, 200);
+    },
+  );
 }
