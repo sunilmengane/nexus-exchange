@@ -1,0 +1,91 @@
+// story: P22-05 · The transfer journey of the stakeholder demo (docs/demo/transfer-journey.md), end to end
+// against the real API, the worker and the local database, with mock connectors only:
+//   1. the customer sends GBP 50, pays by card and sees Delivered; staff see it Delivered;
+//   2. the customer sends GBP 100 to the recipient the mock screening holds ("Test Sanction"),
+//      sees "Under review"; staff release it in the console; it completes.
+// Needs the worker on (CONNECTOR_MODE=mock, JOB_TOKEN_SECRET, CRON_SECRET in apps/api/.env.local, so
+// the API drains its queues every 5 s) and the sample data (`pnpm demo:reset`). Run it with
+// `pnpm test:e2e:journey`; the plain `pnpm test:e2e` leaves it out (tag @journey, see
+// playwright.config.ts). It waits for states, never for fixed times, so it does not depend on speed.
+import { expect, test, type Browser, type Page } from '@playwright/test';
+import { CONSOLE, CUSTOMER_SESSION, STAFF_SESSION, WEB } from './sign-in';
+
+// The two journeys share one customer, one partner float and one database: one after the other.
+test.describe.configure({ mode: 'serial', timeout: 240_000 });
+test.use({ storageState: CUSTOMER_SESSION });
+
+const WAIT = { timeout: 120_000 };
+
+/** Send GBP `amount` to a saved recipient, pay by the mock debit card, and return the transfer id. */
+async function sendAndPay(page: Page, recipient: string, amount: string): Promise<string> {
+  await page.goto(`${WEB}/send`);
+  // The radio itself is visually hidden; the recipient's name is the click target.
+  await page.getByText(recipient, { exact: true }).click();
+  await page.getByLabel('You send').fill(amount);
+  await page.getByLabel('Reason for sending').selectOption({ label: 'Family support' });
+  await page.getByRole('button', { name: /Confirm and pay/ }).click();
+  await page.getByRole('link', { name: /Pay by card/ }).click();
+  await page.getByLabel('Card number').fill('4242 4242 4242 4242');
+  await page.getByLabel('Expiry').fill('12/30');
+  await page.getByLabel('Security code').fill('123');
+  await page.getByLabel('Name on card').fill('Tunde Adebayo');
+  await page.getByRole('button', { name: /^Pay £/ }).click();
+  await expect(page).toHaveURL(/\/transfers\/[0-9a-f-]{36}$/, WAIT);
+  return page.url().split('/').at(-1) ?? '';
+}
+
+/** The staff member's console, open on one transfer (`?transfer=<id>` opens its panel). */
+async function openInConsole(browser: Browser, id: string): Promise<Page> {
+  const context = await browser.newContext({ storageState: STAFF_SESSION });
+  const page = await context.newPage();
+  await page.goto(`${CONSOLE}/t/nexus/transactions?transfer=${id}`);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  return page;
+}
+
+/** The console panel does not refresh by itself: reload until it shows `text`. */
+async function reloadUntil(page: Page, text: string | RegExp): Promise<void> {
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByRole('dialog').getByText(text).first()).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 120_000, intervals: [2_000] });
+}
+
+test('@journey customer sends, pays and sees Delivered; staff see it Delivered', async ({
+  page,
+  browser,
+}) => {
+  const id = await sendAndPay(page, 'Mama Adebayo', '50');
+  // GBP 50 at 1 GBP = 1,976.00 NGN is a round NGN 98,800.00.
+  await expect(page.getByText('₦98,800.00 delivered')).toBeVisible(WAIT);
+  await expect(page.getByText('£53.00')).toBeVisible();
+
+  const console_ = await openInConsole(browser, id);
+  await reloadUntil(console_, 'Delivered');
+  await expect(console_.getByRole('dialog').getByText('Mama Adebayo (NG)')).toBeVisible();
+  await expect(console_.getByRole('dialog').getByText('Checks passed').first()).toBeVisible();
+  await console_.context().close();
+});
+
+test('@journey held transfer: customer sees Under review, staff release it, it completes', async ({
+  page,
+  browser,
+}) => {
+  const id = await sendAndPay(page, 'Test Sanction', '100');
+  // The customer only ever sees "Under review", never why, and nothing is delivered.
+  await expect(page.getByRole('main').getByText('Under review').first()).toBeVisible(WAIT);
+  await expect(page.getByText(/sanction/i).filter({ hasNotText: 'Test Sanction' })).toHaveCount(0);
+
+  const console_ = await openInConsole(browser, id);
+  await reloadUntil(console_, 'Review this hold');
+  const panel = console_.getByRole('dialog');
+  await panel
+    .getByLabel('Reason for releasing')
+    .fill('Name checked against the list: a different person, safe to release.');
+  await panel.getByRole('button', { name: 'Release transfer' }).click();
+  await reloadUntil(console_, 'Delivered');
+  await console_.context().close();
+
+  // The customer's page updates by itself once the payout has succeeded.
+  await expect(page.getByText('₦197,600.00 delivered')).toBeVisible(WAIT);
+});

@@ -261,6 +261,10 @@ async function seed(admin: Kysely<unknown>) {
       [1, 'Mama', 'Adebayo', '058', 'GTBank', '0123456785', 'FAMILY', true],
       [2, 'Kunle', 'Adebayo', '044', 'Access Bank', '0987654326', 'FAMILY', false],
       [3, 'Ngozi', 'Eze', '057', 'Zenith Bank', '1122334457', 'FRIEND', false],
+      // P22-05 demo: the mock screening holds any transfer whose recipient surname is "Sanction"
+      // (mocks/screening.ts) and the mock name enquiry cannot return that name, so the demo's held
+      // transfer uses this recipient, saved as verified. FAKE name and account number.
+      [4, 'Test', 'Sanction', '058', 'GTBank', '0001234515', 'OTHER', false],
     ] as const;
     for (const [
       n,
@@ -288,6 +292,12 @@ async function seed(admin: Kysely<unknown>) {
           ${bankName}, ${encryptField(keys, 'recipient_account_number', account)},
           ${account.slice(-4)}, 'VERIFIED')`.execute(trx);
     }
+
+    // P22-05 demo: the console shows a residence country, so active individuals get one (FAKE data,
+    // UK senders); nothing is changed once a country is on file.
+    await sql`update customer.customer set residence_country = 'GB'
+              where tenant_id = ${TENANT} and type = 'INDIVIDUAL' and status = 'ACTIVE'
+                and residence_country is null`.execute(trx);
 
     // Tunde can sign in on the customer website (C2-03): password and an authenticator (TOTP)
     // factor whose secret is published here. FAKE and local only, like the staff member in seed.sql.
