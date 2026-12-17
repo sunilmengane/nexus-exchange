@@ -519,6 +519,23 @@ describe('search and damaged data (T3-01 review)', () => {
     expect(await searches()).toHaveLength(before + 2);
   });
 
+  it('OQ-81: the background marker never hides another page or size of a search', async () => {
+    const before = (await searches()).length;
+    const page = (query: string) =>
+      app.request(`/v1/tenant/transfers?${query}`, {
+        headers: { authorization: `Bearer a.${SUPPORT_A.auth}.b`, 'x-background-refresh': '1' },
+      });
+    expect((await page('q=ada&limit=1')).status).toBe(200);
+    expect(await searches()).toHaveLength(before + 1);
+    // A different size, and any page after the first, are looks of their own: audited under the marker.
+    expect((await page('q=ada&limit=2')).status).toBe(200);
+    expect(await searches()).toHaveLength(before + 2);
+    expect((await page(`q=ada&limit=1&cursor=${ids.unpaid}`)).status).toBe(200);
+    expect(await searches()).toHaveLength(before + 3);
+    expect((await page(`q=ada&limit=1&cursor=${ids.unpaid}`)).status).toBe(200);
+    expect(await searches()).toHaveLength(before + 4);
+  });
+
   it('a search looks at the newest rows only (the scan cap)', async () => {
     const ctx: TenantContext = {
       tenantId: TENANT_A,

@@ -251,6 +251,7 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
     if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
     const ctx = tenantContextOf(actor);
     const { filter, q, customerId, cursor, limit } = c.req.valid('query');
+    let audited: string | null = null;
     const page = await withTenant(deps.db, ctx, async (trx) => {
       const result = await listTenantTransfers(
         trx,
@@ -259,17 +260,22 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
         { filter, q, customerId: customerId ?? null, cursor: cursor ?? null, limit },
       );
       // That a search ran, and how many it found: never what was typed (it may be a name).
-      const searchKey = `search:${ctx.actorId}:${filter}:${customerId ?? ''}:${q}`;
-      if (q !== '' && !backgroundRepeat(c.req.header(BACKGROUND_HEADER), searchKey)) {
-        recent.record(searchKey);
+      // The key covers everything that changes what was looked at; a page after the first is always a
+      // look of its own, so the marker is ignored for any request with a cursor.
+      const searchKey = `search:${ctx.actorId}:${filter}:${customerId ?? ''}:${limit}:${q}`;
+      const repeat = !cursor && backgroundRepeat(c.req.header(BACKGROUND_HEADER), searchKey);
+      if (q !== '' && !repeat) {
         await recordAudit(trx as Transaction<AuditDb>, ctx, c.get('ctx'), {
           action: 'transfer.search',
           targetType: 'transfer',
           after: { count: result.data.length },
         });
+        audited = searchKey;
       }
       return result;
     });
+    // Remembered only once the event is committed with the read.
+    if (audited) recent.record(audited);
     return c.json(page, 200);
   });
 
@@ -305,6 +311,7 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
     if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
     const ctx = tenantContextOf(actor);
     const { id } = c.req.valid('param');
+    let audited: string | null = null;
     const transfer = await withTenant(deps.db, ctx, async (trx) => {
       const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
       const canRelease =
@@ -320,15 +327,17 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
       }
       const viewKey = `view:${ctx.actorId}:${id}`;
       if (found && !backgroundRepeat(c.req.header(BACKGROUND_HEADER), viewKey)) {
-        recent.record(viewKey);
         await recordAudit(trx as Transaction<AuditDb>, ctx, c.get('ctx'), {
           action: 'transfer.view',
           targetType: 'transfer',
           targetId: id,
         });
+        audited = viewKey;
       }
       return found;
     });
+    // Remembered only once the event is committed with the read.
+    if (audited) recent.record(audited);
     if (!transfer) throw new AppError('NOT_FOUND');
     return c.json(transfer, 200);
   });
