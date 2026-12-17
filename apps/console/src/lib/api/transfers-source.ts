@@ -26,11 +26,13 @@ export interface TransfersSource {
     cursor: string | null;
     limit: number;
     customerId?: string;
+    /** A re-read by the open panel's refresh, not a new look (OQ-81): the API may skip a repeat audit. */
+    background?: boolean;
   }): Promise<Page<TenantTransfer>>;
   /** Chip counts for a search; a count at `cap` means "cap or more". One call, not audited. */
   counts(q: string): Promise<{ counts: Record<TransferFilter, number>; cap: number }>;
   /** Null when unknown or another tenant's (404). */
-  get(id: string): Promise<TenantTransferDetail | null>;
+  get(id: string, options?: { background?: boolean }): Promise<TenantTransferDetail | null>;
   release(id: string, reason: string, idempotencyKey: string): Promise<ReleaseOutcome>;
 }
 
@@ -42,6 +44,9 @@ async function accessToken(): Promise<string> {
   if (!token) redirect('/login');
   return token;
 }
+
+/** Marks a re-read by the panel's auto-refresh; the API audits the first look and skips repeats within a minute. */
+const BACKGROUND_HEADER = 'x-background-refresh';
 
 function httpSource(baseUrl: string): TransfersSource {
   const request = async (path: string, init: RequestInit = {}) => {
@@ -55,11 +60,13 @@ function httpSource(baseUrl: string): TransfersSource {
     return res;
   };
   return {
-    list: async ({ filter, q, cursor, limit, customerId }) => {
+    list: async ({ filter, q, cursor, limit, customerId, background }) => {
       const query = new URLSearchParams({ filter, q, limit: String(limit) });
       if (cursor) query.set('cursor', cursor);
       if (customerId) query.set('customerId', customerId);
-      const res = await request(`/v1/tenant/transfers?${query}`);
+      const res = await request(`/v1/tenant/transfers?${query}`, {
+        headers: background ? { [BACKGROUND_HEADER]: '1' } : {},
+      });
       if (!res.ok) throw new Error(`API /v1/tenant/transfers answered ${res.status}`);
       return pageSchema(tenantTransferSchema).parse(await res.json());
     },
@@ -68,8 +75,10 @@ function httpSource(baseUrl: string): TransfersSource {
       if (!res.ok) throw new Error(`API /v1/tenant/transfers/counts answered ${res.status}`);
       return countsSchema.parse(await res.json());
     },
-    get: async (id) => {
-      const res = await request(`/v1/tenant/transfers/${encodeURIComponent(id)}`);
+    get: async (id, options) => {
+      const res = await request(`/v1/tenant/transfers/${encodeURIComponent(id)}`, {
+        headers: options?.background ? { [BACKGROUND_HEADER]: '1' } : {},
+      });
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`API /v1/tenant/transfers/{id} answered ${res.status}`);
       return tenantTransferDetailSchema.parse(await res.json());

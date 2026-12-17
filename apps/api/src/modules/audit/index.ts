@@ -7,3 +7,4 @@ export {
   type AuditEvent,
   type AuditRequestMeta,
 } from './audit-service';
+export { RecentReads } from './recent-reads';

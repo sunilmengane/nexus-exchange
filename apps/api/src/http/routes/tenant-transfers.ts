@@ -7,7 +7,7 @@ import { AppError } from '@nexus/core';
 import type { MiddlewareHandler } from 'hono';
 import { withTenant, type Transaction } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
-import { recordAudit, type AuditDb } from '../../modules/audit';
+import { RecentReads, recordAudit, type AuditDb } from '../../modules/audit';
 import {
   TENANT_TRANSFER_FILTERS,
   getTenantTransfer,
@@ -223,7 +223,18 @@ const releaseRoute = createRoute({
   },
 });
 
+/** The console's open panel re-reads itself every few seconds; see `backgroundRepeat` below. */
+const BACKGROUND_HEADER = 'x-background-refresh';
+const BACKGROUND_WINDOW_MS = 60_000;
+
 export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: TenantRouteDeps) {
+  // OQ-81: a re-read marked as background by the console is not audited again while the same staff
+  // member's earlier audited read of the same thing is under a minute old. The first read, a read
+  // after a minute, and any read without the marker are always audited, so the header can only ever
+  // drop a repeat of a read that is already in the log (it can never hide a first view).
+  const recent = new RecentReads(BACKGROUND_WINDOW_MS);
+  const backgroundRepeat = (header: string | undefined, key: string): boolean =>
+    header === '1' && recent.isRecent(key);
   const idem: MiddlewareHandler<AppEnv> = async (c, next) => {
     if (!deps?.idempotency) throw new AppError('UNAUTHENTICATED');
     return idempotency({
@@ -248,7 +259,9 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
         { filter, q, customerId: customerId ?? null, cursor: cursor ?? null, limit },
       );
       // That a search ran, and how many it found: never what was typed (it may be a name).
-      if (q !== '') {
+      const searchKey = `search:${ctx.actorId}:${filter}:${customerId ?? ''}:${q}`;
+      if (q !== '' && !backgroundRepeat(c.req.header(BACKGROUND_HEADER), searchKey)) {
+        recent.record(searchKey);
         await recordAudit(trx as Transaction<AuditDb>, ctx, c.get('ctx'), {
           action: 'transfer.search',
           targetType: 'transfer',
@@ -305,7 +318,9 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
       ) {
         found.actions = [];
       }
-      if (found) {
+      const viewKey = `view:${ctx.actorId}:${id}`;
+      if (found && !backgroundRepeat(c.req.header(BACKGROUND_HEADER), viewKey)) {
+        recent.record(viewKey);
         await recordAudit(trx as Transaction<AuditDb>, ctx, c.get('ctx'), {
           action: 'transfer.view',
           targetType: 'transfer',
