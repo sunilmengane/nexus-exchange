@@ -43,12 +43,9 @@ async function openInConsole(browser: Browser, id: string): Promise<Page> {
   return page;
 }
 
-/** The console panel does not refresh by itself: reload until it shows `text`. */
-async function reloadUntil(page: Page, text: string | RegExp): Promise<void> {
-  await expect(async () => {
-    await page.reload();
-    await expect(page.getByRole('dialog').getByText(text).first()).toBeVisible({ timeout: 3_000 });
-  }).toPass({ timeout: 120_000, intervals: [2_000] });
+/** The open panel re-reads itself every 3 s until the transfer is finished: just wait for the text. */
+async function panelShows(page: Page, text: string | RegExp): Promise<void> {
+  await expect(page.getByRole('dialog').getByText(text).first()).toBeVisible(WAIT);
 }
 
 test('@journey customer sends, pays and sees Delivered; staff see it Delivered', async ({
@@ -61,9 +58,18 @@ test('@journey customer sends, pays and sees Delivered; staff see it Delivered',
   await expect(page.getByText('£53.00')).toBeVisible();
 
   const console_ = await openInConsole(browser, id);
-  await reloadUntil(console_, 'Delivered');
+  await panelShows(console_, 'Delivered');
   await expect(console_.getByRole('dialog').getByText('Mama Adebayo (NG)')).toBeVisible();
   await expect(console_.getByRole('dialog').getByText('Checks passed').first()).toBeVisible();
+
+  // Clicking the row in the list opens the panel (a production build once swallowed this click).
+  await console_.goto(`${CONSOLE}/t/nexus/transactions`);
+  await console_
+    .getByRole('link', { name: /^Open transfer NX-/ })
+    .first()
+    .click();
+  await expect(console_.getByRole('dialog')).toBeVisible();
+  await expect(console_).toHaveURL(/[?&]transfer=/);
   await console_.context().close();
 });
 
@@ -77,13 +83,13 @@ test('@journey held transfer: customer sees Under review, staff release it, it c
   await expect(page.getByText(/sanction/i).filter({ hasNotText: 'Test Sanction' })).toHaveCount(0);
 
   const console_ = await openInConsole(browser, id);
-  await reloadUntil(console_, 'Review this hold');
+  await panelShows(console_, 'Review this hold');
   const panel = console_.getByRole('dialog');
   await panel
     .getByLabel('Reason for releasing')
     .fill('Name checked against the list: a different person, safe to release.');
   await panel.getByRole('button', { name: 'Release transfer' }).click();
-  await reloadUntil(console_, 'Delivered');
+  await panelShows(console_, 'Delivered');
   await console_.context().close();
 
   // The customer's page updates by itself once the payout has succeeded.
