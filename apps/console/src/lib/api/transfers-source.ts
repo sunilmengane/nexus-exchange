@@ -27,6 +27,8 @@ export interface TransfersSource {
     limit: number;
     customerId?: string;
   }): Promise<Page<TenantTransfer>>;
+  /** Chip counts for a search; a count at `cap` means "cap or more". One call, not audited. */
+  counts(q: string): Promise<{ counts: Record<TransferFilter, number>; cap: number }>;
   /** Null when unknown or another tenant's (404). */
   get(id: string): Promise<TenantTransferDetail | null>;
   release(id: string, reason: string, idempotencyKey: string): Promise<ReleaseOutcome>;
@@ -61,6 +63,11 @@ function httpSource(baseUrl: string): TransfersSource {
       if (!res.ok) throw new Error(`API /v1/tenant/transfers answered ${res.status}`);
       return pageSchema(tenantTransferSchema).parse(await res.json());
     },
+    counts: async (q) => {
+      const res = await request(`/v1/tenant/transfers/counts?${new URLSearchParams({ q })}`);
+      if (!res.ok) throw new Error(`API /v1/tenant/transfers/counts answered ${res.status}`);
+      return countsSchema.parse(await res.json());
+    },
     get: async (id) => {
       const res = await request(`/v1/tenant/transfers/${encodeURIComponent(id)}`);
       if (res.status === 404) return null;
@@ -85,10 +92,38 @@ function httpSource(baseUrl: string): TransfersSource {
   };
 }
 
+const FILTERS = [
+  'ALL',
+  'IN_PROGRESS',
+  'ON_HOLD',
+  'NEEDS_ACTION',
+  'DELIVERED',
+  'REFUNDED',
+  'CLOSED',
+] as const;
+const countsSchema = z.object({
+  counts: z.object(
+    Object.fromEntries(FILTERS.map((f) => [f, z.number().int().nonnegative()])) as Record<
+      TransferFilter,
+      z.ZodNumber
+    >,
+  ),
+  cap: z.number().int().positive(),
+});
+
 function mockSource(): TransfersSource {
   const api = getTenantApi();
   return {
     list: (params) => api.listTransfers(params),
+    counts: async (q) => {
+      const entries = await Promise.all(
+        FILTERS.map(
+          async (f) =>
+            [f, (await api.listTransfers({ limit: 200, filter: f, q })).data.length] as const,
+        ),
+      );
+      return { counts: Object.fromEntries(entries) as Record<TransferFilter, number>, cap: 200 };
+    },
     get: (id) => api.getTransfer(id),
     release: async () => ({ ok: false, error: 'notAllowed' }),
   };

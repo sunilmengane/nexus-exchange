@@ -14,6 +14,7 @@ import {
   listTenantTransfers,
   releaseHold,
 } from '../../modules/transfers';
+import { screeningDecidable } from '../../modules/compliance';
 import { tenantComplianceMode } from '../../modules/tenancy';
 import { requirePermission, tenantContextOf } from '../auth';
 import type { AppEnv } from '../context';
@@ -139,6 +140,36 @@ const listRoute = createRoute({
   },
 });
 
+/** Most a chip counts; a chip that reaches it reads "200+" in the console. */
+export const COUNT_CAP = 200;
+
+const countsRoute = createRoute({
+  method: 'get',
+  path: '/v1/tenant/transfers/counts',
+  tags: ['tenant'],
+  summary: 'Transfers per filter chip, capped (T02 chips). Not audited.',
+  description: `Each count stops at ${COUNT_CAP} (the chip then reads "${COUNT_CAP}+"). The page's own list call is the one audited search; this one is not, so a page view writes at most one transfer.search event.`,
+  security: [{ bearer: [] }],
+  middleware: [canRead] as const,
+  request: { query: z.object({ q: z.string().trim().max(60).default('') }) },
+  responses: {
+    200: {
+      description: 'Counts by filter',
+      content: {
+        'application/json': {
+          schema: z
+            .object({
+              counts: z.record(z.enum(TENANT_TRANSFER_FILTERS), z.number().int().nonnegative()),
+              cap: z.number().int(),
+            })
+            .openapi('TenantTransferCounts'),
+        },
+      },
+    },
+    ...errors,
+  },
+});
+
 const detailRoute = createRoute({
   method: 'get',
   path: '/v1/tenant/transfers/{id}',
@@ -229,6 +260,33 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
     return c.json(page, 200);
   });
 
+  app.openapi(countsRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const { q } = c.req.valid('query');
+    const counts = await withTenant(deps.db, ctx, async (trx) => {
+      const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
+      const entries = [];
+      for (const filter of TENANT_TRANSFER_FILTERS) {
+        const page = await listTenantTransfers(trx, keys, ctx, {
+          filter,
+          q,
+          customerId: null,
+          cursor: null,
+          limit: COUNT_CAP,
+        });
+        // One past the cap tells "exactly 200" from "more": the list returns a next cursor then.
+        entries.push([filter, page.data.length + (page.nextCursor ? 1 : 0)] as const);
+      }
+      return Object.fromEntries(entries) as Record<
+        (typeof TENANT_TRANSFER_FILTERS)[number],
+        number
+      >;
+    });
+    return c.json({ counts, cap: COUNT_CAP }, 200);
+  });
+
   app.openapi(detailRoute, async (c) => {
     const actor = c.get('actor');
     if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
@@ -240,6 +298,13 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
         actor.permissions.has(RELEASE_PERMISSION) &&
         (await tenantComplianceMode(trx)) === 'FIRST_LINE';
       const found = await getTenantTransfer(trx, keys, ctx, id, canRelease);
+      // Offer RELEASE only for a hold a person can decide (complete, undecided match; BR-TR-20).
+      if (
+        found?.actions.includes('RELEASE') &&
+        !(await screeningDecidable(trx, ctx.tenantId, id))
+      ) {
+        found.actions = [];
+      }
       if (found) {
         await recordAudit(trx as Transaction<AuditDb>, ctx, c.get('ctx'), {
           action: 'transfer.view',
@@ -272,6 +337,9 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
         const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
         // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
         if (!(await getTenantTransfer(trx, keys, ctx, id))) throw new AppError('NOT_FOUND');
+        if (!(await screeningDecidable(trx, ctx.tenantId, id))) {
+          throw new AppError('INVALID_STATE_TRANSITION');
+        }
         // Checks the staff actor and reason, decides the screening match, moves the transfer and
         // writes the history, the outbox event the worker continues from, and the audit event.
         await releaseHold(trx, ctx, id, reason);

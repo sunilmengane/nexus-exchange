@@ -32,6 +32,22 @@ export async function screeningCleared(
   return rows.length > 0;
 }
 
+/**
+ * True when a person could release this hold now: a complete, undecided potential match is on file
+ * (the same condition decideHold() enforces). Lets a route offer or refuse the action honestly.
+ */
+export async function screeningDecidable(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  transferId: string,
+): Promise<boolean> {
+  const { rows } = await sql`
+    select 1 from compliance.transfer_check
+    where transfer_id = ${transferId}::uuid and tenant_id = ${tenantId}::uuid
+      and outcome = 'POTENTIAL_MATCH' and complete and decided_by is null`.execute(trx);
+  return rows.length > 0;
+}
+
 export async function recordCheck(
   trx: Transaction<unknown>,
   tenantId: string,

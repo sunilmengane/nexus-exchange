@@ -86,6 +86,7 @@ describe('OpenAPI contract (P19-02)', () => {
       '/v1/tenant/customers/counts',
       '/v1/tenant/customers/{id}',
       '/v1/tenant/transfers',
+      '/v1/tenant/transfers/counts',
       '/v1/tenant/transfers/{id}',
       '/v1/tenant/transfers/{id}/release',
       '/v1/customer/recipients',

@@ -538,7 +538,9 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
     sql`update tenancy.tenant set compliance_mode = ${value} where id = ${tenant}`.execute(admin);
 
   /** A transfer ON_HOLD with a complete potential match, as screening leaves it. */
-  async function held(): Promise<string> {
+  async function held(
+    check: 'OPEN' | 'INCOMPLETE' | 'DECIDED' | 'CLEAR' | 'NONE' = 'OPEN',
+  ): Promise<string> {
     const id = randomUUID();
     const { rows } = await sql<{ wrapped_key: string }>`
       select wrapped_key from platform.tenant_data_key where tenant_id = ${TENANT_A}`.execute(
@@ -547,8 +549,19 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
     const keys = tenantKeys(TENANT_A, await provider.unwrap(rows[0]?.wrapped_key ?? ''));
     await seedTransfer(id, TENANT_A, CUSTOMER_A, keys, { minutesAgo: 1, last: 'Sanction' });
     for (const [event, to] of HELD_PATH) await move(id, event, to);
-    await sql`insert into compliance.transfer_check (tenant_id, transfer_id, outcome)
-              values (${TENANT_A}, ${id}, 'POTENTIAL_MATCH')`.execute(admin);
+    if (check === 'CLEAR') {
+      await sql`insert into compliance.transfer_check (tenant_id, transfer_id, outcome)
+                values (${TENANT_A}, ${id}, 'CLEAR')`.execute(admin);
+    } else if (check !== 'NONE') {
+      await sql`insert into compliance.transfer_check (tenant_id, transfer_id, outcome, complete)
+                values (${TENANT_A}, ${id}, 'POTENTIAL_MATCH', ${check !== 'INCOMPLETE'})`.execute(
+        admin,
+      );
+    }
+    if (check === 'DECIDED') {
+      await sql`update compliance.transfer_check set decided_by = ${ADMIN_A.account},
+                decision_reason = 'Earlier decision' where transfer_id = ${id}`.execute(admin);
+    }
     return id;
   }
   const release = (
@@ -676,5 +689,54 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
     const queued = await sql`select 1 from jobs.outbox_event
       where aggregate_id = ${id} and event_type = 'transfer.release'`.execute(admin);
     expect(queued.rows).toHaveLength(1);
+  });
+
+  it.each(['INCOMPLETE', 'DECIDED', 'CLEAR', 'NONE'] as const)(
+    'a hold nobody can decide (%s) offers no RELEASE and a POST is 409',
+    async (check) => {
+      const id = await held(check);
+      expect(await actionsOf(ADMIN_A, id)).toEqual([]);
+      const res = await release(ADMIN_A, id);
+      expect(res.status).toBe(409);
+      expect((await json(res)).code).toBe('INVALID_STATE_TRANSITION');
+      expect(await statusOf(id)).toBe('ON_HOLD');
+    },
+  );
+
+  it('two releases with different keys at once: one wins, the other is 409', async () => {
+    const id = await held();
+    const [a, b] = await Promise.all([release(ADMIN_A, id), release(ADMIN_A, id)]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(await statusOf(id)).toBe('READY_FOR_FX');
+    const audit = await sql`select 1 from audit.audit_event
+      where target_id = ${id} and action = 'transfer.release'`.execute(admin);
+    expect(audit.rows).toHaveLength(1);
+  });
+});
+
+describe('GET /v1/tenant/transfers/counts (T3-02)', () => {
+  const searches = async () =>
+    (
+      await sql`select 1 from audit.audit_event where action = 'transfer.search'
+                and actor_id = ${SUPPORT_A.account}`.execute(admin)
+    ).rows.length;
+
+  it('counts every chip in one call and writes no search audit', async () => {
+    const before = await searches();
+    const res = await get(SUPPORT_A, '/v1/tenant/transfers/counts?q=sanction');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { counts: Record<string, number>; cap: number };
+    expect(body.cap).toBe(200);
+    expect(body.counts.ALL).toBeGreaterThanOrEqual(1);
+    expect(body.counts.ON_HOLD).toBeGreaterThanOrEqual(1);
+    expect(body.counts.ALL).toBeGreaterThanOrEqual(body.counts.ON_HOLD ?? 0);
+    expect(await searches()).toBe(before);
+    // The list call itself is the one audited search.
+    await get(SUPPORT_A, '/v1/tenant/transfers?q=sanction');
+    expect(await searches()).toBe(before + 1);
+  });
+
+  it('403 without the permission', async () => {
+    expect((await get(MARKETING_A, '/v1/tenant/transfers/counts')).status).toBe(403);
   });
 });

@@ -29,5 +29,5 @@ export async function releaseTransfer(
   );
   if (!outcome.ok) return { error: outcome.error };
   revalidatePath('/t/[tenantSlug]/transactions', 'page');
-  return { error: null };
+  return { error: null, released: true };
 }

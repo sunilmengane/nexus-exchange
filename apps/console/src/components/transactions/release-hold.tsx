@@ -5,18 +5,35 @@
 // appears, so a double click or a retried submit releases once.
 import { t } from '@nexus/i18n';
 import { Alert, Button, Card, FieldError, FieldHint, Input, Label } from '@nexus/ui';
-import { useActionState, useId, useState } from 'react';
+import { useActionState, useEffect, useId, useState } from 'react';
 
 export interface ReleaseState {
   /** i18n key of what went wrong; null before the first try. */
+  /** True once the API accepted the release. */
+  released?: boolean;
   error: 'reason' | 'notFirstLine' | 'notAllowed' | 'notReleasable' | 'generic' | null;
 }
 export type ReleaseAction = (state: ReleaseState, form: FormData) => Promise<ReleaseState>;
 
 export function ReleaseHold({ transferId, action }: { transferId: string; action: ReleaseAction }) {
   const id = useId();
-  const [key] = useState(() => `console-release-${crypto.randomUUID()}`);
+  const newKey = () => `console-release-${crypto.randomUUID()}`;
+  const [key, setKey] = useState(newKey);
+  // Controlled, so a failed attempt does not wipe what the reviewer wrote (forms reset after an action).
+  const [reason, setReason] = useState('');
   const [state, submit, pending] = useActionState(action, { error: null });
+  // A failed attempt may have been stored under its key; a retry is a new request, so it gets a
+  // new key. (A successful one keeps its key: a resubmit of the same form replays it.)
+  useEffect(() => {
+    if (state.error) setKey(newKey());
+  }, [state]);
+  if (state.released) {
+    return (
+      <Alert tone="success" className="mb-4" role="status">
+        {t('console.txd.release.done')}
+      </Alert>
+    );
+  }
   return (
     <Card className="mb-4 p-3.5">
       <form action={submit} aria-labelledby={`${id}-title`} className="grid gap-2">
@@ -31,6 +48,8 @@ export function ReleaseHold({ transferId, action }: { transferId: string; action
           <Input
             id={`${id}-reason`}
             name="reason"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
             required
             minLength={10}
             maxLength={500}

@@ -697,6 +697,51 @@
           "createdAt"
         ]
       },
+      "TenantTransferCounts": {
+        "type": "object",
+        "properties": {
+          "counts": {
+            "type": "object",
+            "properties": {
+              "ALL": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "IN_PROGRESS": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "ON_HOLD": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "NEEDS_ACTION": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "DELIVERED": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "REFUNDED": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "CLOSED": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "cap": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "counts",
+          "cap"
+        ]
+      },
       "TenantTransferDetail": {
         "allOf": [
           {
@@ -2762,6 +2807,74 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TenantTransferPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenant/transfers/counts": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Transfers per filter chip, capped (T02 chips). Not audited.",
+        "description": "Each count stops at 200 (the chip then reads \"200+\"). The page's own list call is the one audited search; this one is not, so a page view writes at most one transfer.search event.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 60,
+              "default": ""
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Counts by filter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantTransferCounts"
                 }
               }
             }

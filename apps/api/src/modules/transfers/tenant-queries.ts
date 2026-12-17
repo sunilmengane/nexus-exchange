@@ -103,7 +103,7 @@ export interface TenantTransferDetail extends TenantTransfer {
   }[];
   readonly compliance: { status: StaffComplianceStatus; caseRef: string | null };
   /** Staff actions the API would accept now for this caller (rule 14). */
-  readonly actions: 'RELEASE'[];
+  actions: 'RELEASE'[];
 }
 
 interface Row {

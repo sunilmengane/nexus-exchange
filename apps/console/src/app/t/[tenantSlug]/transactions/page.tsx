@@ -48,21 +48,21 @@ export default async function TransactionsPage({
   const now = new Date();
   const source = transfersSource();
   const chipFilters: TransferFilter[] = ['ALL', ...FILTERS];
-  const [detail, page, ...counts] = await Promise.all([
+  const [detail, page, tally] = await Promise.all([
     openId ? source.get(openId) : Promise.resolve(null),
     source.list({ limit: PAGE_SIZE, cursor, filter, q }),
-    // The mock counts by listing; the real API should return counts with the list (P19-02).
-    ...chipFilters.map((f) =>
-      source.list({ limit: 200, filter: f, cursor: null, q }).then((p) => p.data.length),
-    ),
+    // One call for all chips; only the list above is an audited search.
+    source.counts(q),
   ]);
-  const total = counts[0] ?? 0;
+  const total = tally.counts.ALL;
 
   return (
     <>
       <PageHeader
         title={t('console.nav.transactions')}
-        description={t('console.tx.description', { count: total.toLocaleString('en-GB') })}
+        description={t('console.tx.description', {
+          count: `${total.toLocaleString('en-GB')}${total >= tally.cap ? '+' : ''}`,
+        })}
       />
       <ListToolbar
         path={path}
@@ -70,7 +70,12 @@ export default async function TransactionsPage({
         q={q}
         chipsLabel={t('console.tx.filter.label')}
         searchLabel={t('console.tx.search')}
-        chips={chipFilters.map((f, i) => ({ value: f, label: t(CHIP[f]), count: counts[i] ?? 0 }))}
+        chips={chipFilters.map((f) => ({
+          value: f,
+          label: t(CHIP[f]),
+          count: tally.counts[f],
+          capped: tally.counts[f] >= tally.cap,
+        }))}
       />
       <Card className="p-0">
         {page.data.length === 0 ? (
