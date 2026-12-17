@@ -14,7 +14,9 @@ import {
 } from '../../../../components/transactions/transactions-table';
 import { TransferDetail } from '../../../../components/transactions/transfer-detail';
 import { TransferDrawer } from '../../../../components/transactions/transfer-drawer';
-import { getTenantApi, type TransferFilter } from '../../../../lib/api/tenant-api';
+import type { TransferFilter } from '../../../../lib/api/tenant-api';
+import { transfersSource } from '../../../../lib/api/transfers-source';
+import { releaseTransfer } from './actions';
 import { listHref, parseId, parseListQuery } from '../../../../lib/list-params';
 
 export const metadata: Metadata = { title: t('console.nav.transactions') };
@@ -44,14 +46,14 @@ export default async function TransactionsPage({
   const openId = parseId(raw.transfer);
   const path = `/t/${tenantSlug}/transactions`;
   const now = new Date();
-  const api = getTenantApi();
+  const source = transfersSource();
   const chipFilters: TransferFilter[] = ['ALL', ...FILTERS];
   const [detail, page, ...counts] = await Promise.all([
-    openId ? api.getTransfer(openId) : Promise.resolve(null),
-    api.listTransfers({ limit: PAGE_SIZE, cursor, filter, q }),
+    openId ? source.get(openId) : Promise.resolve(null),
+    source.list({ limit: PAGE_SIZE, cursor, filter, q }),
     // The mock counts by listing; the real API should return counts with the list (P19-02).
     ...chipFilters.map((f) =>
-      api.listTransfers({ limit: 200, filter: f, q }).then((p) => p.data.length),
+      source.list({ limit: 200, filter: f, cursor: null, q }).then((p) => p.data.length),
     ),
   ]);
   const total = counts[0] ?? 0;
@@ -130,6 +132,7 @@ export default async function TransactionsPage({
             <TransferDetail
               detail={detail}
               now={now}
+              release={releaseTransfer}
               customerHref={`/t/${tenantSlug}/customers/${detail.customer.id}`}
             />
           ) : null}
