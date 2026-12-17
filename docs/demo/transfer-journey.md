@@ -59,19 +59,42 @@ can be used once, so for the second sign-in wait for the next window).
 sign in to both windows now, then in the customer window visit Home, Send money, Recipients and Activity once,
 and in the staff window visit Overview, Transactions and Customers once. Then reload Send money.
 
+**Freeze the shared database.** The local Supabase is shared with other working sessions, and
+`supabase-turn.sh` in any of them runs a `db reset`, which would wipe the demo mid-scene. After
+`pnpm demo:reset` has finished, ask every other session to pause (no `supabase-turn.sh`, no
+integration or pgTAP runs, no `supabase db reset`) until the demo is over. The lock cannot hold the
+database for you: it is treated as stale after 20 minutes. If anyone resets by mistake, follow
+"Anything else" in section 7.
+
 Check before starting: customer window, Activity says "No transfers here yet"; staff window,
 Transactions says "0 transfers".
+
+### Morning checklist (the day of the demo)
+
+- [ ] Docker and `supabase start` are running; no other session will reset the database.
+- [ ] `pnpm demo:reset` finished cleanly (stop `pnpm dev` before it).
+- [ ] One dry run: `pnpm test:e2e:journey` passes (it needs the reset database, so run it, then `pnpm demo:reset` again).
+- [ ] `apps/console/.env.local` has `NEXUS_API_URL=http://localhost:3002` (and `apps/customer-web/.env.local` too).
+      After `pnpm dev`, the console footer reads "Transfers and customers are real data from the local database ..."; if it
+      says "Sample data" the console is not connected: fix the env file and restart.
+- [ ] Both windows signed in and warmed up; Activity empty and Transactions at "0 transfers".
+- [ ] When you finish each scene in the console, close the transfer panel (Esc or the close button): an open panel keeps
+      reading the transfer in the background for up to 10 minutes.
 
 ## 3. Scene 1: send, pay, delivered (about 3 minutes)
 
 *Say: "Tunde lives in London and wants to send money to his mother in Lagos."*
 
 1. **Customer window, Home.** Point at the greeting ("Good morning, Tunde"), the balances (£0.00), the
-   live rate (1 GBP = 1,976.00 NGN) and "Sent in the last 30 days: £0.00 of £15,000.00". *Say: "Everything here is real data for this customer, not a picture."*
+   today's rate (1 GBP = 1,976.00 NGN, from a simulated rate feed) and "Sent in the last 30 days:
+   £0.00 of £15,000.00". *Say: "The customer, his limits and his recipients come from the database; the exchange
+   rate and the providers behind it are simulated for this demo."*
 2. Click **Send money**. Click **Mama Adebayo** (GTBank ending 6785). Type **50** in "You send". Choose the
    reason **Family support**.
    - The right-hand panel shows **Mama gets exactly ₦98,800.00**, fee £3.00, rate 1 GBP = 1,976.00 NGN,
      total £53.00. *Say: "One price, no hidden charges: the rate and the fee are on the screen before he commits."*
+   - Pay only by **debit card** and only these amounts (£50 now, £100 in scene 2). Do not open **Pay by bank**
+     or **GBP wallet**: they are not connected.
    - The panel says the rate is locked for 15 minutes once he confirms.
 3. Click **Confirm and pay · £53.00**. The panel shows the reference (`NX-…`) and "Waiting for your
    payment". Click **Pay by card · £53.00**.
@@ -84,9 +107,9 @@ Transactions says "0 transfers".
    payment received, security checks, changed to naira, sent to the bank, delivered.
 6. **Staff window, Transactions.** Reload. The row shows the same reference, **Tunde Adebayo (GB)**,
    Mama Adebayo, £50.00, ₦98,800.00, Card, **Delivered**. Click the reference: the panel shows the
-   quote (margin £0.20 at 40 bps), the timeline (each step with who or what did it), the payout attempt
+   quote ("Your revenue": £0.20), the timeline (each step with who or what did it), the payout attempt
    (partner reference, Accepted) and "Compliance: Checks passed". *Say: "Staff see the same facts,
-   plus the margin and the audit trail."*
+   plus the revenue and the audit trail."*
 
 ## 4. Scene 2: held for review, released by staff (about 4 minutes)
 
@@ -114,7 +137,7 @@ sanctions-list entry, and money does not move until a person decides."*
 
 ## 5. What is real and what is sample
 
-Real (read from the live database and API, built in this module): the customer's name, limits and
+Real (read from the local database and API, built in this module; the data is real in the sense that it is stored and processed by the product, the rates and providers are simulated): the customer's name, limits and
 recipients; the quote, fee and rate; card payment (mock acquirer); the transfer, its steps and status
 history; screening and the hold; FX booking and payout to the (mock) Nigerian bank; the ledger
 postings behind each step; the console's Transactions list, counts, transfer panel and release, and
@@ -132,6 +155,9 @@ Still sample data (not connected yet; say so if asked):
 - **Console Overview**: the figures, charts and attention list (the page says "Sample figures"), the
   tenant record and the staff display name and role ("Grace Eke", Admin).
 - Staff names on timeline entries read "by staff" (real staff names are not stored yet).
+
+The console footer reads "Transfers and customers are real data from the local database. Rates and
+providers are simulated; the overview figures are sample." That is the honest summary; leave it visible.
 
 ## 6. Known limits (say these before someone asks)
 
