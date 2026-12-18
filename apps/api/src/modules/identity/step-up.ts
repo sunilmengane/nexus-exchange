@@ -78,6 +78,11 @@ export function createStepUp(deps: StepUpDeps): StepUpService {
       const at = now();
       const ttlMs = (await number('security.stepup_ttl_seconds')) * 1000;
       const made = await withTenant(deps.db, ctx, async (trx) => {
+        // Two requests for the same action at once (a double tap) share one challenge and one code:
+        // the second waits here, then finds the first's open challenge and reuses it.
+        await sql`select pg_advisory_xact_lock(hashtextextended(${`stepup:${accountId}:${action}`}, 0))`.execute(
+          trx,
+        );
         const open = await sql<{ id: string }>`
           select id from identity.step_up_challenge
           where tenant_id = ${ctx.tenantId}::uuid and account_id = ${accountId}::uuid

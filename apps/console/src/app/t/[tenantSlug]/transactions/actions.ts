@@ -3,7 +3,7 @@
 // permission, tenant mode, the transfer's state and the Idempotency-Key; this only passes them on.
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import type { StepUpResult } from '@nexus/web-auth/step-up';
+import type { StepUpResult } from '@nexus/web-auth/step-up-result';
 import { transfersSource } from '../../../../lib/api/transfers-source';
 import type { ReleaseState } from '../../../../components/transactions/release-hold';
 

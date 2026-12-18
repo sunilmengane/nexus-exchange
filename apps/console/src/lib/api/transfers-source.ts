@@ -5,7 +5,7 @@
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { createSupabaseServer } from '@nexus/web-auth/server';
-import { challengeOf, stepUpResultOf, type StepUpResult } from '@nexus/web-auth/step-up';
+import { challengeOf, stepUpResultOf, type StepUpResult } from '@nexus/web-auth/step-up-result';
 import {
   pageSchema,
   tenantTransferDetailSchema,

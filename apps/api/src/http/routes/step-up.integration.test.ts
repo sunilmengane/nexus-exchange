@@ -166,7 +166,13 @@ const verify = (who: Who, challengeId: string, code: string) =>
     headers: { authorization: bearer(who), 'content-type': 'application/json' },
     body: JSON.stringify({ code }),
   });
-const json = async (res: Response) => (await res.json()) as Record<string, any>;
+interface Answer {
+  challengeId: string;
+  token?: string;
+  code?: string;
+  remainingAttempts?: number;
+}
+const json = async (res: Response) => (await res.json()) as Answer;
 
 /** The code the person was emailed for the latest message. */
 const lastCode = () => /\b(\d{6})\b/.exec(outbox.at(-1)?.text ?? '')?.[1] ?? '';
@@ -178,7 +184,7 @@ async function tokenFor(who: Who, name: string): Promise<string> {
   const { challengeId } = await json(refused);
   const res = await verify(who, challengeId, lastCode());
   expect(res.status).toBe(200);
-  return (await json(res)).token as string;
+  return (await json(res)).token ?? '';
 }
 
 describe('OQ-72 the step-up challenge', () => {
@@ -319,6 +325,12 @@ describe('OQ-72 the step-up challenge', () => {
     // The earlier code no longer works.
     const stale = await verify('tunde', first.challengeId as string, '123456');
     expect([404, 429]).toContain(stale.status);
+  });
+
+  it('a double tap makes one challenge and sends one code', async () => {
+    const [a, b] = await Promise.all([guarded('tunde', 'pay'), guarded('tunde', 'pay')]);
+    expect((await json(a)).challengeId).toBe((await json(b)).challengeId);
+    expect(outbox).toHaveLength(1);
   });
 
   it('verify needs a signed-in session and a 6-digit code', async () => {

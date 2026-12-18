@@ -492,10 +492,9 @@ describe('POST /v1/customer/transfers/{id}/payment (C8-02)', () => {
     const id = await transfer();
     const other = await transfer();
     autoStepUp = false;
-    let token = '';
     try {
       const refused = await pay(id);
-      token = await tokenFromRefusal(app, `Bearer x.${tunde}.y`, refused, stepUpSent);
+      const token = await tokenFromRefusal(app, `Bearer x.${tunde}.y`, refused, stepUpSent);
       // Not for another transfer.
       const wrong = await rawPost(tunde, `/v1/customer/transfers/${other}/payment`, body(), key(), {
         [STEP_UP_HEADER]: token,
@@ -546,7 +545,27 @@ describe('POST /v1/customer/transfers/{id}/payment (C8-02)', () => {
   it('two pay requests at once charge the card once', async () => {
     const id = await transfer();
     const before = charges;
-    const results = await Promise.all([pay(id), pay(id)]);
+    // Two step-up tokens for the same payment, so both requests get past the 🔐 check.
+    autoStepUp = false;
+    const results = await (async () => {
+      try {
+        const tokens: string[] = [];
+        for (let i = 0; i < 2; i++) {
+          tokens.push(
+            await tokenFromRefusal(app, `Bearer x.${tunde}.y`, await pay(id), stepUpSent),
+          );
+        }
+        return await Promise.all(
+          tokens.map((token) =>
+            rawPost(tunde, `/v1/customer/transfers/${id}/payment`, body(), key(), {
+              [STEP_UP_HEADER]: token,
+            }),
+          ),
+        );
+      } finally {
+        autoStepUp = true;
+      }
+    })();
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(charges - before).toBe(1);
     expect((await intents(id)).map((i) => i.status)).toEqual(['CAPTURED']);

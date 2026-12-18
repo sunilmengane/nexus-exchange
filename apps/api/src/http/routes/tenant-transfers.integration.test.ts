@@ -823,8 +823,18 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
 
   it('two releases with different keys at once: one wins, the other is 409', async () => {
     const id = await held();
-    const [a, b] = await Promise.all([release(ADMIN_A, id), release(ADMIN_A, id)]);
-    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    // Two step-up tokens for the same release, so both requests get past the 🔐 check.
+    const tokens: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const refused = await rawRelease(ADMIN_A, id);
+      tokens.push(await tokenFromRefusal(app, `Bearer a.${ADMIN_A.auth}.b`, refused, stepUpSent));
+    }
+    const results = await Promise.all(
+      tokens.map((token) =>
+        rawRelease(ADMIN_A, id, undefined, undefined, { [STEP_UP_HEADER]: token }),
+      ),
+    );
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(await statusOf(id)).toBe('READY_FOR_FX');
     const audit = await sql`select 1 from audit.audit_event
       where target_id = ${id} and action = 'transfer.release'`.execute(admin);

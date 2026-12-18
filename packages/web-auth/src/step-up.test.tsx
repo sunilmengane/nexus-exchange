@@ -2,7 +2,8 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { StepUpForm, challengeOf, stepUpResultOf, type StepUpResult } from './step-up';
+import { StepUpForm } from './step-up';
+import { challengeOf, stepUpResultOf, type StepUpResult } from './step-up-result';
 
 afterEach(cleanup);
 
