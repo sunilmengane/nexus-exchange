@@ -21,9 +21,10 @@ import {
   type TenantKeys,
 } from '../../security';
 import { drain } from '../../worker';
-import { timerConsumer } from '../../worker/consumers';
+import { timerConsumer, timerSchedulingConsumer } from '../../worker/consumers';
 import { mockCard, mockCardTokenise, type CardPort } from '../integrations';
-import { startCardPayment } from '../payments';
+import { applyCardEvent, startCardPayment } from '../payments';
+import { advanceTransfer } from '../transfers';
 import { replayDeadLetter, scheduleTimer, type TimerKind } from './index';
 
 function env(name: string): string {
@@ -203,6 +204,8 @@ afterAll(async () => {
   ]) {
     await sql`delete from ${sql.table(table)} where tenant_id = ${T}`.execute(admin);
   }
+  // Delayed timers the wiring tests left on the queue must not outlive them.
+  await sql`delete from pgmq.q_q_transfer_steps where message->>'tenant_id' = ${T}`.execute(admin);
   await sql`delete from pricing.base_pricing where id = ${PRICING}`.execute(admin);
   await sql`delete from pricing.corridor where id = ${CORRIDOR}`.execute(admin);
   await Promise.all([admin?.destroy(), db?.destroy(), platform?.destroy()]);
@@ -302,6 +305,187 @@ describe('transfer timers (P4-03)', () => {
   });
 });
 
+describe('stale timers re-read the status (07 §0, rule 6)', () => {
+  it('a PAYMENT_TIMEOUT set for AWAITING_PAYMENT does nothing once the transfer is PAYMENT_PROCESSING', async () => {
+    const { id, quote } = await newTransfer();
+    await sql`update transfer.transfer set status = 'PAYMENT_PROCESSING', last_event = 'payInInitiated',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+    await schedule(id, 'PAYMENT_TIMEOUT', 'AWAITING_PAYMENT');
+    expect((await work()).failed).toBe(0);
+    expect((await transfer(id))?.status).toBe('PAYMENT_PROCESSING');
+    expect(await quoteStatus(quote)).toBe('ACTIVE');
+    expect(await history(id)).toEqual(['create', 'payInInitiated']);
+  });
+
+  it('a DECISION_TIMEOUT set for AWAITING_TOP_UP does nothing once the transfer is REQUOTE_REQUIRED', async () => {
+    const { id } = await newTransfer('REQUOTE_REQUIRED');
+    await schedule(id, 'DECISION_TIMEOUT', 'AWAITING_TOP_UP');
+    expect((await work()).failed).toBe(0);
+    expect((await transfer(id))?.status).toBe('REQUOTE_REQUIRED');
+  });
+
+  it('a cancelled transfer is not expired by its payment timer', async () => {
+    const { id, quote } = await newTransfer();
+    await sql`update transfer.transfer set status = 'CANCELLED', last_event = 'cancel',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+    await schedule(id, 'PAYMENT_TIMEOUT', 'AWAITING_PAYMENT');
+    expect((await work()).failed).toBe(0);
+    expect((await transfer(id))?.status).toBe('CANCELLED');
+    expect(await quoteStatus(quote)).toBe('ACTIVE');
+    expect(await history(id)).toEqual(['create', 'cancel']);
+  });
+
+  it('a second TAKING_LONGER timer for the same transfer writes no second event', async () => {
+    const { id } = await newTransfer('FX_BOOKED');
+    await schedule(id, 'TAKING_LONGER', undefined);
+    await work();
+    await schedule(id, 'TAKING_LONGER', undefined);
+    await work();
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from jobs.outbox_event
+      where aggregate_id = ${id} and event_type = 'transfer.taking_longer'`.execute(admin);
+    expect(rows[0]?.n).toBe(1);
+  });
+});
+
+describe('LATE-CAPTURE-PIN (OQ-82: Tasks 4 and 6 of the fail-safe plan must change this test)', () => {
+  it('LATE-CAPTURE-PIN a capture after expiry for the cancelled intent only raises payment.event_conflict: no state change, no ledger entry', async () => {
+    const { id } = await newTransfer();
+    const challenge = await pay(id, '4000000000003220');
+    expect(challenge.status).toBe('REQUIRES_ACTION');
+    await schedule(id, 'PAYMENT_TIMEOUT', 'AWAITING_PAYMENT');
+    await work();
+    expect((await transfer(id))?.status).toBe('EXPIRED');
+    expect(await intents(id)).toEqual(['CANCELLED']);
+
+    const errors = vi.mocked(console.error);
+    errors.mockClear();
+    const provider = (
+      await sql<{ provider: string }>`
+        select provider from payment.payment_intent where id = ${challenge.paymentIntentId}::uuid`.execute(
+        admin,
+      )
+    ).rows[0]?.provider;
+    const result = await withTenant(
+      db,
+      { tenantId: T, actorType: 'SYSTEM', actorId: null },
+      (trx) =>
+        applyCardEvent(trx, { tenantId: T, actorType: 'SYSTEM', actorId: null }, provider ?? '', {
+          type: 'payment.captured',
+          eventId: randomUUID(),
+          providerPaymentId: 'late-capture',
+          reference: challenge.paymentIntentId,
+        }),
+    );
+    // Today: reported to Ops as an alert only. When Task 4 lands this must post to suspense and
+    // queue a refund instead, and this expectation changes with it.
+    expect(result).toBe('CONFLICT');
+    expect(errors.mock.calls.map((c) => String(c[0]))).toContainEqual(
+      expect.stringContaining('payment.event_conflict'),
+    );
+    expect(await intents(id)).toEqual(['CANCELLED']);
+    expect((await transfer(id))?.status).toBe('EXPIRED');
+    expect(await journalCount(id)).toBe(0);
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from jobs.outbox_event
+      where aggregate_id = ${challenge.paymentIntentId} and event_type = 'payment.captured'`.execute(
+      admin,
+    );
+    expect(rows[0]?.n).toBe(0);
+  });
+});
+
+describe('timer wiring from the transfer outbox events (07 §1.3)', () => {
+  const SYS: TenantContext = { tenantId: T, actorType: 'SYSTEM', actorId: null };
+  const wire = () => drain(platform, { consumers: [timerSchedulingConsumer()] });
+  const timersOf = async (id: string) =>
+    (
+      await sql<{ kind: string; status: string | null; seconds: number }>`
+        select message->'payload'->>'kind' as kind, message->'payload'->>'status' as status,
+               round(extract(epoch from vt - now()))::int as seconds
+        from pgmq.q_q_transfer_steps
+        where message->>'aggregate_id' = ${id} and message->>'event_type' = 'transfer.timer'
+        order by msg_id`.execute(admin)
+    ).rows;
+  const move = (
+    id: string,
+    event: Parameters<typeof advanceTransfer>[3],
+    to: Parameters<typeof advanceTransfer>[4],
+  ) => withPlatform(platform, SYSTEM, (trx) => advanceTransfer(trx, SYS, id, event, to));
+  const near = (seconds: number | undefined, hours: number) =>
+    expect(Math.abs((seconds ?? 0) - hours * 3600)).toBeLessThan(120);
+
+  it('a created transfer gets a PAYMENT_TIMEOUT for AWAITING_PAYMENT at its expiry time', async () => {
+    const { id } = await newTransfer();
+    await sql`insert into jobs.outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+      values (${T}, 'transfer', ${id}, 'transfer.create',
+              ${JSON.stringify({ transferId: id, to: 'AWAITING_PAYMENT' })}::jsonb)`.execute(admin);
+    expect((await wire()).failed).toBe(0);
+    const timers = await timersOf(id);
+    expect(timers).toHaveLength(1);
+    expect(timers[0]).toMatchObject({ kind: 'PAYMENT_TIMEOUT', status: 'AWAITING_PAYMENT' });
+    near(timers[0]?.seconds, 24); // the fixture's expires_at is 24 h out
+  });
+
+  it('a transfer waiting for approval gets no payment timer', async () => {
+    const { id } = await newTransfer();
+    await sql`insert into jobs.outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+      values (${T}, 'transfer', ${id}, 'transfer.create',
+              ${JSON.stringify({ transferId: id, to: 'PENDING_APPROVAL' })}::jsonb)`.execute(admin);
+    await wire();
+    expect(await timersOf(id)).toEqual([]);
+  });
+
+  it('funds short gives a DECISION_TIMEOUT for AWAITING_TOP_UP after the decision setting', async () => {
+    const { id } = await newTransfer();
+    await move(id, 'payInInitiated', 'PAYMENT_PROCESSING');
+    await move(id, 'fundsShort', 'AWAITING_TOP_UP');
+    expect((await wire()).failed).toBe(0);
+    const timers = await timersOf(id);
+    expect(timers).toHaveLength(1);
+    expect(timers[0]).toMatchObject({ kind: 'DECISION_TIMEOUT', status: 'AWAITING_TOP_UP' });
+    near(timers[0]?.seconds, 48);
+  });
+
+  it('settling into REQUOTE_REQUIRED gives a DECISION_TIMEOUT for REQUOTE_REQUIRED', async () => {
+    const { id } = await newTransfer();
+    await move(id, 'payInInitiated', 'PAYMENT_PROCESSING');
+    await move(id, 'fundsSettled', 'REQUOTE_REQUIRED');
+    await wire();
+    const timers = await timersOf(id);
+    expect(timers).toHaveLength(1);
+    expect(timers[0]).toMatchObject({ kind: 'DECISION_TIMEOUT', status: 'REQUOTE_REQUIRED' });
+    near(timers[0]?.seconds, 48);
+  });
+
+  it('funds received gives one TAKING_LONGER, also when the message is delivered again, and follows the setting', async () => {
+    await sql`update platform.setting set value = '7'::jsonb where key = 'transfer.taking_longer_hours'`.execute(
+      admin,
+    );
+    try {
+      const { id } = await newTransfer();
+      await move(id, 'walletDebited', 'FUNDS_RECEIVED');
+      await wire();
+      const { rows } = await sql<{ message: unknown }>`
+        select message from pgmq.a_q_transfer_steps
+        where message->>'aggregate_id' = ${id} and message->>'event_type' = 'transfer.wallet_debited'`.execute(
+        admin,
+      );
+      await sql`select pgmq.send('q_transfer_steps', ${JSON.stringify(rows[0]?.message)}::jsonb)`.execute(
+        admin,
+      );
+      expect((await wire()).failed).toBe(0);
+      const timers = await timersOf(id);
+      expect(timers).toHaveLength(1);
+      expect(timers[0]).toMatchObject({ kind: 'TAKING_LONGER', status: null });
+      near(timers[0]?.seconds, 7);
+    } finally {
+      await sql`update platform.setting set value = default_value
+        where key = 'transfer.taking_longer_hours'`.execute(admin);
+    }
+  });
+});
+
 describe('dead-letter replay (OQ-75)', () => {
   const ops = { actorId: randomUUID(), permissions: new Set(['platform.jobs.replay']) };
 
@@ -345,6 +529,10 @@ describe('dead-letter replay (OQ-75)', () => {
       select actor_id, reason from audit.audit_event
       where action = 'jobs.dead_letter_replay' and target_id = ${String(msgId)}`.execute(admin);
     expect(audit.rows).toEqual([{ actor_id: ops.actorId, reason: 'Screening provider was down' }]);
+    const after = await sql<{ after: { queue: string; tenantId: string } }>`
+      select after from audit.audit_event
+      where action = 'jobs.dead_letter_replay' and target_id = ${String(msgId)}`.execute(admin);
+    expect(after.rows[0]?.after).toEqual({ queue: 'q_transfer_steps', tenantId: T });
   });
 
   it('OQ-75 replay needs the permission and a reason, and changes nothing without them', async () => {
@@ -359,6 +547,34 @@ describe('dead-letter replay (OQ-75)', () => {
     const dead = await sql<{ n: number }>`
       select count(*)::int as n from pgmq.q_q_dead where msg_id = ${msgId}`.execute(admin);
     expect(dead.rows[0]?.n).toBe(1);
+    await sql`select pgmq.delete('q_dead', ${msgId}::bigint)`.execute(admin);
+  });
+  it('OQ-75 two Ops people replaying the same message at once: one replay, one NOT_FOUND', async () => {
+    const { msgId, eventId } = await deadMessage();
+    const results = await Promise.allSettled([
+      replayDeadLetter(platform, ops, msgId, 'first'),
+      replayDeadLetter(platform, ops, msgId, 'second'),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const failed = results.find((r) => r.status === 'rejected');
+    expect(failed).toMatchObject({ reason: { code: 'NOT_FOUND' } });
+    expect(await queued(eventId)).toBe(1);
+  });
+
+  it('OQ-75 a malformed dead message is refused and stays in q_dead (the delete is rolled back)', async () => {
+    const { rows } = await sql<{ msg_id: string }>`
+      select pgmq.send('q_dead', ${JSON.stringify({ queue: 'q_transfer_steps', msg_id: 1, event: null })}::jsonb)::text as msg_id`.execute(
+      admin,
+    );
+    const msgId = Number(rows[0]?.msg_id);
+    await expect(replayDeadLetter(platform, ops, msgId, 'try')).rejects.toBeInstanceOf(Error);
+    const still = await sql<{ n: number }>`
+      select count(*)::int as n from pgmq.q_q_dead where msg_id = ${msgId}`.execute(admin);
+    expect(still.rows[0]?.n).toBe(1);
+    const audits = await sql<{ n: number }>`
+      select count(*)::int as n from audit.audit_event
+      where action = 'jobs.dead_letter_replay' and target_id = ${String(msgId)}`.execute(admin);
+    expect(audits.rows[0]?.n).toBe(0);
     await sql`select pgmq.delete('q_dead', ${msgId}::bigint)`.execute(admin);
   });
 });

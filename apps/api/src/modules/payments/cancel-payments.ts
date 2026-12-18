@@ -12,6 +12,11 @@ export interface CancelledPayments {
   readonly paid: boolean;
 }
 
+// OQ-82: this cancels in OUR database only; the card port has no void yet. An AUTHORISED intent
+// must be voided at the provider once a port method exists, and a capture that still arrives for a
+// cancelled intent is only an alert today (payment.event_conflict). Both depend on Task 4 (late
+// capture to suspense) and Task 6 (refund) of docs/superpowers/plans/2026-12-18-fail-safe-transfers.md.
+// The test "LATE-CAPTURE-PIN" in jobs/timers.integration.test.ts pins today's behaviour.
 const OPEN = ['CREATED', 'REQUIRES_ACTION', 'AUTHORISED'];
 const PAID = ['CAPTURED', 'SETTLED', 'REFUND_PENDING', 'CHARGEBACK_OPEN'];
 

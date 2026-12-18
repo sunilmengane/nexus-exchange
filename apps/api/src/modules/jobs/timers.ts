@@ -104,6 +104,11 @@ interface DeadMessage {
   readonly event?: unknown;
 }
 
+const eventTenant = (event: unknown): string | null =>
+  typeof event === 'object' && event !== null && 'tenant_id' in event
+    ? String((event as { tenant_id: unknown }).tenant_id ?? '') || null
+    : null;
+
 const QUEUE_NAME = /^q_[a-z0-9_]+$/;
 
 /**
@@ -149,7 +154,7 @@ export async function replayDeadLetter(
         action: 'jobs.dead_letter_replay',
         targetType: 'dead_letter',
         targetId: String(messageId),
-        after: { queue },
+        after: { queue, tenantId: eventTenant(dead.event) },
         reason: why,
       },
     );

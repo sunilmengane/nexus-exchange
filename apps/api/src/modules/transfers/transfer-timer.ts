@@ -50,6 +50,9 @@ export async function onTransferTimer(
 
   switch (timer.kind) {
     case 'PAYMENT_TIMEOUT': {
+      // The timer is set for AWAITING_PAYMENT only. PAYMENT_PROCESSING is deliberately not
+      // accepted: a capture may be in flight and would race the expiry; such a transfer stays
+      // open until Task 3 (unconfirmed intents) of the fail-safe plan resolves it.
       if (transfer.status !== timer.status) return;
       // Open payment attempts are cancelled first; money already taken is the payment event's to
       // apply, so the transfer is not expired out from under it.
@@ -68,7 +71,8 @@ export async function onTransferTimer(
     }
     case 'DECISION_TIMEOUT': {
       if (transfer.status !== timer.status) return;
-      // The refund itself is the refund service's (a later task); here the transfer only moves.
+      // The transfer only moves to REFUND_PENDING here: the money going back is the refund
+      // service's (Task 5 of the fail-safe plan; OQ-69 covers the top-up and requote branches).
       await advanceTransfer(
         trx,
         ctx,
