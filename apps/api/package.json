@@ -11,13 +11,13 @@
     "seed:sample": "tsx --env-file-if-exists=.env.local scripts/seed-sample-customers.ts"
   },
   "dependencies": {
-    "@hono/node-server": "2.1.11",
-    "@hono/zod-openapi": "1.6.3",
+    "@hono/node-server": "2.1.13",
+    "@hono/zod-openapi": "1.6.4",
     "@nexus/core": "workspace:*",
     "@nexus/db": "workspace:*",
     "@nexus/i18n": "workspace:*",
     "hono": "4.13.23",
-    "jose": "6.2.18",
+    "jose": "6.3.1",
     "zod": "4.6.7"
   }
 }

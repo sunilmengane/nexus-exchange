@@ -15,15 +15,15 @@
     "@nexus/i18n": "workspace:*",
     "@nexus/ui": "workspace:*",
     "@supabase/ssr": "0.12.7",
-    "@supabase/supabase-js": "2.119.2"
+    "@supabase/supabase-js": "2.120.1"
   },
   "peerDependencies": {
     "next": "^15.5.0",
     "react": "^19.0.0"
   },
   "devDependencies": {
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "next": "15.5.29",
-    "react": "19.1.10"
+    "react": "19.3.1"
   }
 }
