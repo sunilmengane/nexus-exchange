@@ -14,8 +14,8 @@ grant select on perms to app_user;
 
 select is((select count(*)::int from identity.permission where scope = 'TENANT'), 27,
   '27 tenant permissions (02 §4.2 + kyb review/approve and document read/view/download, T4-07, T16)');
-select is((select count(*)::int from identity.permission where scope = 'PLATFORM'), 25,
-  '25 platform permissions (02 §4.3 + platform.settings.approve, 25 BR-ST-02 / P21-03)');
+select is((select count(*)::int from identity.permission where scope = 'PLATFORM'), 26,
+  '26 platform permissions (02 §4.3 + platform.settings.approve, 25 BR-ST-02 / P21-03 + platform.jobs.replay, OQ-75 / P4-03)');
 select is((select count(*)::int from perms where role = 'TENANT_ADMIN'), 27, 'tenant admin has every tenant permission');
 select ok(exists (select from perms where role = 'TENANT_SUPPORT' and perm = 'tenant.customer.mfa.reset'),
   'support can reset MFA');

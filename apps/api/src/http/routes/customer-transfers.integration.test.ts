@@ -88,6 +88,7 @@ const SETTINGS: Record<string, unknown> = {
   'limits.min': usd(200n),
   'limits.max': usd(2_500_000n),
   'limits.lock': 15,
+  'transfer.payment_timeout_hours': 24,
   'kyc.tier2': usd(100_000n), // $1,000 in 30 days (test value)
   'payin.ob': true,
   'payin.card': false,

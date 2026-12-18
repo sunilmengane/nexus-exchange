@@ -16,12 +16,16 @@ import {
   bookTransferFx,
   confirmPayout,
   onPaymentEvent,
+  onTransferTimer,
   payOutTransfer,
+  scheduleTransferTimers,
   screenTransfer,
   type PayOutDeps,
   type PayoutPollRef,
 } from '../modules/transfers';
 import { envKeyProvider, tenantKeyring, type TenantKeyring } from '../security';
+import { onTimer, TIMER_EVENT } from '../modules/jobs';
+import { readSetting } from '../modules/platform-settings';
 import type { Consumer, HandleConsumer, RunConsumer } from './drain';
 
 /** A card payment funds (or releases) its transfer. */
@@ -70,6 +74,31 @@ export function fxBookingConsumer(deps: { trades: () => FxTradePort }): RunConsu
         },
         event,
       ),
+  };
+}
+
+/** A transfer's own events set its timers (07 §1.3, P4-03). */
+export function timerSchedulingConsumer(): HandleConsumer {
+  return {
+    name: 'transfer.schedule-timers',
+    queue: 'q_transfer_steps',
+    eventTypes: [
+      'transfer.create',
+      'transfer.funds_settled',
+      'transfer.wallet_debited',
+      'transfer.funds_short',
+    ],
+    handle: (event, trx) => scheduleTransferTimers(trx, event, readSetting),
+  };
+}
+
+/** A due timer: the transfer is re-read and moves only if it is still in the state it was set for. */
+export function timerConsumer(): HandleConsumer {
+  return {
+    name: 'transfer.timer',
+    queue: 'q_transfer_steps',
+    eventTypes: [TIMER_EVENT],
+    handle: (event, trx) => onTimer(trx, event, onTransferTimer),
   };
 }
 
@@ -141,6 +170,8 @@ const keyringFromEnv = () =>
 
 export const consumers: readonly Consumer[] = [
   paymentConsumer(() => process.env.CONNECTOR_MODE),
+  timerSchedulingConsumer(),
+  timerConsumer(),
   screeningConsumer({
     screening: () => screeningPort(process.env.CONNECTOR_MODE),
     keyring: keyringFromEnv,

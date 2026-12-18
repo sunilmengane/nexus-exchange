@@ -9,4 +9,4 @@ export {
   type QuoteSnapshot,
   type QuoteView,
 } from './indicative-quote';
-export { quoteLockExpiresAt, quoteRevenue, type QuoteRevenue } from './quote-lock';
+export { quoteLockExpiresAt, quoteRevenue, releaseQuote, type QuoteRevenue } from './quote-lock';

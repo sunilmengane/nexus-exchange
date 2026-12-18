@@ -16,3 +16,4 @@ export {
   pendingChallenge,
   type PaymentFacts,
 } from './queries';
+export { cancelOpenPayments, type CancelledPayments } from './cancel-payments';

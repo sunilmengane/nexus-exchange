@@ -149,6 +149,10 @@ export const SETTINGS = {
   'integ.hooks': bool(false), // BR-ST-08: Off in prod until built
   'integ.sandbox': bool(true),
   'integ.oncall_alerts': bool(true),
+  // 2.11 Transfer timers (P4-03, 07 §1.3)
+  'transfer.payment_timeout_hours': whole('int', 24, { min: 1, max: 72 }),
+  'transfer.decision_timeout_hours': whole('int', 48, { min: 1, max: 168 }),
+  'transfer.taking_longer_hours': whole('int', 24, { min: 1, max: 168 }),
 } as const satisfies Record<string, SettingDef>;
 
 export type SettingKey = keyof typeof SETTINGS;

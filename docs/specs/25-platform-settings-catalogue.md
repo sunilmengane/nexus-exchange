@@ -136,6 +136,14 @@
 | `integ.sandbox` | Sandbox environment | bool | On | Instant | All tenants | **New scope**: tenant sandbox = staging tenant with mock providers (OQ-37) |
 | `integ.oncall_alerts` | Send alerts to on-call | bool | On | Confirm | Platform | Key renamed `integ.oncall_alerts` (no Grafana in v2 stack) |
 
+### 2.11 Transfer timers (`transfer`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `transfer.payment_timeout_hours` | Payment timeout | int (hours, 1 to 72) | 24 | Confirm | All tenants | **Added** (P4-03): BR-TR-10, 07 §1.3 |
+| `transfer.decision_timeout_hours` | Top-up or new-rate decision timeout | int (hours, 1 to 168) | 48 | Confirm | All tenants | **Added** (P4-03): BR-TR-13, 07 §1.3 |
+| `transfer.taking_longer_hours` | "Taking longer" notice after funds received | int (hours, 1 to 168) | 24 | Instant | All customers | **Added** (P4-03): 07 §1.3 |
+
 ## 3. Settings that live elsewhere
 - Provider keys, webhooks, sandbox/live, failover order: **S15 Integrations** ([12 §9](12-integrations.md)).
 - Corridor-level overrides (quote lock, margin floor/cap, limits, delivery times): **S07/S08**.

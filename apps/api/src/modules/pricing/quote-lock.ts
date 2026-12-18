@@ -56,3 +56,20 @@ export async function quoteRevenue(
       }
     : null;
 }
+
+/**
+ * P4-03 · BR-TR-10: the price hold of a transfer that will not be paid is released. A quote only
+ * ever moves ACTIVE -> EXPIRED or USED (the database guard); one that is already past ACTIVE is
+ * left alone. Workers run as app_platform: the tenant is required.
+ */
+export async function releaseQuote(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  quoteId: string,
+): Promise<void> {
+  await sql`
+    update pricing.quote set status = 'EXPIRED'
+    where id = ${quoteId}::uuid and tenant_id = ${tenantId}::uuid and status = 'ACTIVE'`.execute(
+    trx,
+  );
+}
