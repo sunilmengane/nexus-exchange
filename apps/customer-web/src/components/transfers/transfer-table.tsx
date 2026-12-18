@@ -12,6 +12,7 @@ import {
   TableHeader,
   TableRow,
 } from '@nexus/ui';
+import NextLink from 'next/link';
 import type { CustomerTransfer } from '../../lib/api/schemas';
 import { formatWhen } from '../../lib/format';
 import { statusText } from '../../lib/status';
@@ -46,7 +47,9 @@ export function TransferTable({
                 <InitialsAvatar name={tr.recipient.name} tone="info" />
                 <div>
                   <p className="font-semibold">
-                    {tr.recipient.name}{' '}
+                    <NextLink href={`/transfers/${tr.id}`} className="hover:underline">
+                      {tr.recipient.name}
+                    </NextLink>{' '}
                     <span className="text-muted-foreground text-xs font-semibold">
                       ({tr.recipient.country})
                     </span>

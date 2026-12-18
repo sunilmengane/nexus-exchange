@@ -36,7 +36,7 @@ describe('send form (W02)', () => {
     expect(errors({ amountText: '3.005' }).amountText).toBe('Enter an amount like 300 or 300.50');
     expect(errors({ amountText: '4700' })).toEqual({});
     expect(errors({ amountText: '4,700.01' }).amountText).toBe(
-      'You can send up to £4,700.00 more this month.',
+      'You can send up to £4,700.00 more under your 30-day limit.',
     );
   });
 

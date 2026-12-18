@@ -585,6 +585,8 @@ describe('GET /v1/customer/transfers (C11-01)', () => {
     actions: string[];
   }
   interface Detail extends Listed {
+    send: { amountMinor: string };
+    total: { amountMinor: string };
     timeline: { label: string; at: string }[];
   }
   interface Listing {
@@ -699,6 +701,11 @@ describe('GET /v1/customer/transfers (C11-01)', () => {
     expect(ids(second)).toEqual([done]);
     expect(second.nextCursor).toBeNull();
     expect((await get(ada, '/v1/customer/transfers?limit=201')).status).toBe(400);
+  });
+
+  it('the detail carries the total to pay, for the Pay by card link (W02, W06)', async () => {
+    const t = await detail(waiting);
+    expect(BigInt(t.total.amountMinor)).toBeGreaterThan(BigInt(t.send.amountMinor));
   });
 
   it("another customer's id is 404", async () => {

@@ -48,6 +48,8 @@ export interface TimelineEntry {
 }
 
 export interface CustomerTransferDetail extends CustomerTransferView {
+  /** What the customer pays: amount sent plus fee (the Pay by card link shows it). */
+  readonly total: { readonly amountMinor: string; readonly currency: string };
   readonly timeline: TimelineEntry[];
 }
 
@@ -61,6 +63,7 @@ interface Row {
   pay_in_method: string;
   send_minor: string;
   send_currency: Money['currency'];
+  total_minor: string;
   receive_minor: string;
   receive_currency: Money['currency'];
   recipient_version_id: string;
@@ -79,7 +82,7 @@ const own = (ctx: TenantContext) =>
   sql`tenant_id = ${ctx.tenantId}::uuid and customer_id = ${ctx.customerId ?? null}::uuid`;
 
 const columns = sql`id, ref, status, quote_id, pay_in_method, send_minor::text as send_minor,
-  send_currency, receive_minor::text as receive_minor, receive_currency, recipient_version_id,
+  send_currency, total_minor::text as total_minor, receive_minor::text as receive_minor, receive_currency, recipient_version_id,
   created_at`;
 
 /** The 07 §1.2 moves the server would accept now: the same checks as pay and cancel. */
@@ -224,6 +227,7 @@ export async function getCustomerTransfer(
     const recipient = await recipientReader(trx, keys)(t.recipient_version_id);
     return {
       ...(await view(trx, ctx, deps, t, recipient)),
+      total: { amountMinor: t.total_minor, currency: t.send_currency },
       timeline: timelineOf(customerStatusView(t.status).label, history.rows),
     };
   });

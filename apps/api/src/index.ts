@@ -249,6 +249,21 @@ const app = createApp({
           ...(settings ? { settings } : {}),
           idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
         },
+        // C11-01: the customer's name and 30-day allowance (the limits are platform settings).
+        ...(settings
+          ? {
+              account: {
+                db,
+                auth: {
+                  verifyToken:
+                    verifyToken ?? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL }),
+                  resolveActor: databaseActorResolver(db),
+                },
+                keyring,
+                settings,
+              },
+            }
+          : {}),
         // C9-01: wallet balances, behind modules.wallet.
         wallet: {
           db,

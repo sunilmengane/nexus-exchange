@@ -68,14 +68,14 @@ export type Bank = z.infer<typeof banksSchema>['data'][number];
 export async function listBanks(): Promise<Bank[]> {
   if (!process.env.NEXUS_API_URL) return [];
   const res = await callApi('/v1/customer/banks?country=NG');
-  if (res.status === 401) redirect('/login');
+  if (res.status === 401) redirect('/login?ended=1');
   if (!res.ok) throw new Error(`API /v1/customer/banks answered ${res.status}`);
   return banksSchema.parse(await res.json()).data;
 }
 
 async function fromApi(): Promise<Recipient[]> {
   const res = await callApi('/v1/customer/recipients');
-  if (res.status === 401) redirect('/login');
+  if (res.status === 401) redirect('/login?ended=1');
   if (!res.ok) throw new Error(`API /v1/customer/recipients answered ${res.status}`);
   // Bank recipients only: the only payout method at launch (BR-RC-08), the only one W03 shows.
   return listSchema

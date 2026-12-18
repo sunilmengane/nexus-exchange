@@ -5,6 +5,8 @@ export {
   PURPOSES,
   cancelTransfer,
   createTransfer,
+  sendingAllowance,
+  type SendingAllowance,
   type CreatedTransferView,
   type CustomerTransferView,
   type NewTransfer,

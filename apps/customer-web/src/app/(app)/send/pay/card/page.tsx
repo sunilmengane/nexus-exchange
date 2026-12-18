@@ -2,14 +2,14 @@
 // Pay by card for a transfer waiting for payment. ?transfer= is the transfer, ?total= its total in
 // GBP minor units and ?to= the recipient's name, both for display only: the API charges the
 // transfer's own total and refuses anything else. Without card configuration (cards switched off or
-// the API not configured) it offers Pay by bank instead (EC-PI-15).
+// the API not configured) it says so and links back to the transfer (EC-PI-15).
 import { isAmountMinorString } from '../../../../../lib/pay/params';
 import { t } from '@nexus/i18n';
 import { Button, Card, EmptyState, PageHeader } from '@nexus/ui';
 import type { Metadata } from 'next';
 import NextLink from 'next/link';
 import { CardPaymentForm } from '../../../../../components/pay/card-payment-form';
-import { getCustomerApi } from '../../../../../lib/api/customer-api';
+import { getProfile } from '../../../../../lib/api/account-source';
 import { getCardConfig, listSavedCards } from '../../../../../lib/api/cards-source';
 
 export const metadata: Metadata = { title: t('card.title') };
@@ -29,10 +29,9 @@ export default async function PayByCardPage({
   const [config, savedCards, profile] = await Promise.all([
     getCardConfig(),
     listSavedCards(),
-    getCustomerApi().getProfile(),
+    getProfile(),
   ]);
-  // Pay by bank is offered on the transfer page (M15) and in the locked panel on /send (W02).
-  const payByBankHref = transferId ? `/transfers/${transferId}` : '/send';
+  const backHref = transferId ? `/transfers/${transferId}` : '/send';
 
   return (
     <>
@@ -45,7 +44,7 @@ export default async function PayByCardPage({
           <EmptyState title={t('card.unavailable.title')} body={t('card.unavailable.body')} />
           <div className="mt-4 flex justify-center">
             <Button asChild>
-              <NextLink href={payByBankHref}>{t('card.payByBank')}</NextLink>
+              <NextLink href={backHref}>{t('card.back')}</NextLink>
             </Button>
           </div>
         </Card>
@@ -55,8 +54,7 @@ export default async function PayByCardPage({
           totalMinor={total}
           recipientName={recipientName}
           savedCards={savedCards}
-          defaultName={`${profile.firstName} ${profile.lastName}`}
-          payByBankHref={payByBankHref}
+          defaultName={profile.displayName ?? ''}
           doneHref={`/transfers/${transferId}`}
         />
       )}

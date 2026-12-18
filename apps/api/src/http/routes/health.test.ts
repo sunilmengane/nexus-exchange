@@ -102,6 +102,8 @@ describe('OpenAPI contract (P19-02)', () => {
       '/v1/me/business/{businessId}/submit',
       '/v1/me/business/{businessId}/todos',
       '/v1/me/login',
+      '/v1/me/profile',
+      '/v1/me/limits',
       '/v1/customer/quotes/indicative',
       '/v1/customer/transfers',
       '/v1/customer/transfers/{id}',

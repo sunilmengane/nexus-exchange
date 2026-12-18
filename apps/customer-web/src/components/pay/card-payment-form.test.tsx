@@ -20,7 +20,6 @@ function renderForm(savedCards: Parameters<typeof CardPaymentForm>[0]['savedCard
       recipientName="Ngozi Adeyemi"
       savedCards={savedCards}
       defaultName="Tunde Adebayo"
-      payByBankHref={`/transfers/${TRANSFER}`}
       doneHref={`/transfers/${TRANSFER}`}
     />,
   );
@@ -51,14 +50,12 @@ afterEach(() => {
 });
 
 describe('Pay by card (W06, M24)', () => {
-  it('BR-PI-07: shows the transfer total, no card fee, and Pay by bank', () => {
+  it('BR-PI-07: shows the transfer total and no card fee; no bank payment exists to offer', () => {
     renderForm();
     expect(screen.getByRole('button', { name: /Pay £302\.40/ })).toBeTruthy();
     expect(screen.getByText('None')).toBeTruthy();
     expect(screen.getByText('We never add a fee for paying by debit card.')).toBeTruthy();
-    expect(
-      screen.getByRole('link', { name: 'Pay by bank instead' }).getAttribute('href'),
-    ).toContain(TRANSFER);
+    expect(screen.queryByText(/by bank/i)).toBeNull();
   });
 
   it('checks the fields before anything is sent', async () => {
@@ -83,6 +80,8 @@ describe('Pay by card (W06, M24)', () => {
       method: 'CARD',
       card: { token: 'tok_mock_x', save: false },
     });
+    // C11-02: the payment is followed on the transfer's own page.
+    expect(push).toHaveBeenCalledWith(`/transfers/${TRANSFER}`);
   });
 
   it('EC-PI-08: an unanswered payment says it is being confirmed, with no second Pay', async () => {
@@ -94,6 +93,7 @@ describe('Pay by card (W06, M24)', () => {
     expect(await screen.findByText(/Your payment is being confirmed/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Pay £/ })).toBeNull();
     expect(screen.queryByText('Payment received')).toBeNull();
+    expect(push).toHaveBeenCalledWith(`/transfers/${TRANSFER}`);
   });
 
   it.each([
@@ -137,6 +137,8 @@ describe('Pay by card (W06, M24)', () => {
     expect(screen.queryByRole('button', { name: /Pay £/ })).toBeNull();
     expect(screen.queryByText(/Nothing has been taken/)).toBeNull();
     expect(screen.queryByRole('link', { name: 'Start a new transfer' })).toBeNull();
+    // It stays here: the transfer page could offer Pay again before the server knows of this one.
+    expect(push).not.toHaveBeenCalled();
   });
 
   it('a definite refusal keeps the form and says nothing was taken', async () => {
@@ -173,7 +175,7 @@ describe('Pay by card (W06, M24)', () => {
 });
 
 describe('Card declined (M25)', () => {
-  it('EC-PI-07: nothing taken, plain reasons, no decline code, Pay by bank and another card', async () => {
+  it('EC-PI-07: nothing taken, plain reasons, no decline code, and another card', async () => {
     payAnswer = json({ code: 'CARD_DECLINED' }, 402);
     renderForm([
       { id: 'c1', brand: 'VISA', last4: '2291', expMonth: 4, expYear: 2031, funding: 'DEBIT' },
@@ -183,7 +185,7 @@ describe('Card declined (M25)', () => {
     expect(await screen.findByText('Your bank declined the card')).toBeTruthy();
     expect(screen.getByText('Visa debit •••• 2291')).toBeTruthy();
     expect(screen.getByText('Nothing has been taken. Your rate is still locked.')).toBeTruthy();
-    expect(screen.getByRole('link', { name: /Pay by bank instead/ })).toBeTruthy();
+    expect(screen.queryByText(/by bank/i)).toBeNull();
     await user.click(screen.getByRole('button', { name: /Try another card/ }));
     expect(screen.getByLabelText('Card number')).toBeTruthy();
   });
