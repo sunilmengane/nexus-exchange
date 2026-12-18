@@ -128,6 +128,9 @@ export const SETTINGS = {
   'security.newdev': bool(true),
   'security.pwd': whole('int', 12, { min: 12 }),
   'security.sesscust_web': whole('minutes', 15, { options: [5, 15, 30] }),
+  // P1-03 (11 §3, 13 §2): step-up code and token life, and the wrong codes a challenge survives.
+  'security.stepup_ttl_seconds': whole('int', 300, { min: 60, max: 900 }),
+  'security.stepup_max_attempts': whole('int', 5, { min: 3, max: 10 }),
   // 2.8 Notifications
   'notify.email': bool(true),
   'notify.sms': bool(true),

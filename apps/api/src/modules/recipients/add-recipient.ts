@@ -245,7 +245,14 @@ export async function addRecipient(
   meta: AuditRequestMeta,
   input: NewRecipient,
   run: <T>(fn: (trx: Transaction<unknown>, keys: TenantKeys) => Promise<T>) => Promise<T>,
+  /** P1-03 (OQ-72): spends the person's step-up token in the saving transaction; throws without one. */
+  stepUp?: (trx: Transaction<unknown>) => Promise<void>,
 ): Promise<AddedRecipient> {
   const outcome = await verify(port, ctx, input);
-  return run((trx, keys) => save(trx, ctx, keys, meta, input, outcome));
+  return run(async (trx, keys) => {
+    // After the name check has passed: a refused name does not use up the token, and a failure
+    // below rolls its spending back.
+    await stepUp?.(trx);
+    return save(trx, ctx, keys, meta, input, outcome);
+  });
 }

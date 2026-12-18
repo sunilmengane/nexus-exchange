@@ -20,6 +20,8 @@ import { requirePermission, tenantContextOf } from '../auth';
 import type { AppEnv } from '../context';
 import { idempotency } from '../idempotency';
 import { problemSchema } from '../problem';
+import { requireStepUp } from '../step-up';
+import { STEP_UP_HEADER_SCHEMA } from '../step-up-schema';
 import type { TenantRouteDeps } from './tenant-customers';
 
 const moneySchema = z.object({
@@ -196,12 +198,15 @@ const releaseRoute = createRoute({
   tags: ['tenant'],
   summary: 'Release a held transfer after review (T3-03, 04b T4-03)',
   description:
-    'First-line compliance only: the tenant must be in FIRST_LINE mode and the caller hold tenant.compliance.review. The reason is audited and never shown to the customer. The transfer moves to READY_FOR_FX and the worker continues it.',
+    'First-line compliance only: the tenant must be in FIRST_LINE mode and the caller hold tenant.compliance.review. A step-up is required (🔐, OQ-80): without a valid X-Step-Up-Token the answer is 403 STEP_UP_REQUIRED and the transfer stays on hold. The reason is audited and never shown to the customer. The transfer moves to READY_FOR_FX and the worker continues it.',
   security: [{ bearer: [] }],
   middleware: [requirePermission(RELEASE_PERMISSION)] as const,
   request: {
     params: z.object({ id: z.uuid() }),
-    headers: z.object({ 'idempotency-key': z.string().min(8).max(128) }),
+    headers: z.object({
+      'idempotency-key': z.string().min(8).max(128),
+      ...STEP_UP_HEADER_SCHEMA,
+    }),
     body: {
       content: {
         'application/json': {
@@ -351,24 +356,31 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
       const ctx = tenantContextOf(actor);
       const { id } = c.req.valid('param');
       const { reason } = c.req.valid('json');
-      const released = await withTenant(deps.db, ctx, async (trx) => {
-        // A tenant that only sees statuses (STATUS_ONLY) has no first-line review to do.
-        if ((await tenantComplianceMode(trx)) !== 'FIRST_LINE') {
-          throw new AppError('FEATURE_NOT_ENABLED', {
-            detail: 'This tenant does not review holds itself (compliance mode is not FIRST_LINE).',
-          });
-        }
-        const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
-        // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
-        if (!(await getTenantTransfer(trx, keys, ctx, id))) throw new AppError('NOT_FOUND');
-        if (!(await screeningDecidable(trx, ctx.tenantId, id))) {
-          throw new AppError('INVALID_STATE_TRANSITION');
-        }
-        // Checks the staff actor and reason, decides the screening match, moves the transfer and
-        // writes the history, the outbox event the worker continues from, and the audit event.
-        await releaseHold(trx, ctx, id, reason);
-        return getTenantTransfer(trx, keys, ctx, id, true);
-      });
+      // 🔐 (11 §3, OQ-80): a release is a compliance decision that moves money on; the token is bound
+      // to this staff member and this transfer.
+      const released = await requireStepUp(c, deps.stepUp, ctx, `transfer.release:${id}`, (check) =>
+        withTenant(deps.db, ctx, async (trx) => {
+          // A tenant that only sees statuses (STATUS_ONLY) has no first-line review to do.
+          if ((await tenantComplianceMode(trx)) !== 'FIRST_LINE') {
+            throw new AppError('FEATURE_NOT_ENABLED', {
+              detail:
+                'This tenant does not review holds itself (compliance mode is not FIRST_LINE).',
+            });
+          }
+          const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
+          // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
+          if (!(await getTenantTransfer(trx, keys, ctx, id))) throw new AppError('NOT_FOUND');
+          if (!(await screeningDecidable(trx, ctx.tenantId, id))) {
+            throw new AppError('INVALID_STATE_TRANSITION');
+          }
+          // Everything is checked: spend the step-up token (rolled back with the rest on any failure).
+          await check(trx);
+          // Checks the staff actor and reason, decides the screening match, moves the transfer and
+          // writes the history, the outbox event the worker continues from, and the audit event.
+          await releaseHold(trx, ctx, id, reason);
+          return getTenantTransfer(trx, keys, ctx, id, true);
+        }),
+      );
       if (!released) throw new AppError('NOT_FOUND');
       return c.json(released, 200);
     },

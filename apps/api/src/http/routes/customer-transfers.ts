@@ -9,6 +9,7 @@ import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
 import type { IdempotencyStore } from '../../modules/jobs';
 import type { CardPort, FxRatePort } from '../../modules/integrations';
+import type { StepUpService } from '../../modules/identity';
 import type { SettingsService } from '../../modules/platform-settings';
 import {
   PAY_IN_METHODS,
@@ -25,6 +26,8 @@ import { authenticate, requireCustomer, tenantContextOf, type AuthDeps } from '.
 import type { AppEnv } from '../context';
 import { idempotency } from '../idempotency';
 import { problemSchema } from '../problem';
+import { requireStepUp } from '../step-up';
+import { STEP_UP_HEADER_SCHEMA } from '../step-up-schema';
 import { quoteSchema } from './customer-quotes';
 
 export interface TransferRouteDeps {
@@ -37,6 +40,8 @@ export interface TransferRouteDeps {
   idempotency: IdempotencyStore;
   /** The card acquirer; without it paying by card answers PAYMENT_METHOD_UNAVAILABLE. */
   card?: CardPort;
+  /** Step-up (P1-03): paying needs a token; without the service paying answers 503. */
+  stepUp?: StepUpService;
 }
 
 const moneySchema = z.object({ amountMinor: z.string().regex(/^\d+$/), currency: z.string() });
@@ -323,7 +328,10 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
     middleware: [requireCustomer(), idem] as const,
     request: {
       params: z.object({ id: z.uuid() }),
-      headers: z.object({ 'idempotency-key': z.string().min(8).max(128) }),
+      headers: z.object({
+        'idempotency-key': z.string().min(8).max(128),
+        ...STEP_UP_HEADER_SCHEMA,
+      }),
       body: { content: { 'application/json': { schema: payBody } }, required: true },
     },
     responses: {
@@ -335,7 +343,7 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
         400: 'Invalid request or missing Idempotency-Key',
         401: 'Not signed in',
         402: 'CARD_DECLINED: nothing was taken',
-        403: 'Not a customer, CUSTOMER_NOT_ACTIVE or CUSTOMER_FROZEN',
+        403: 'Not a customer, STEP_UP_REQUIRED (🔐: verify the emailed code, repeat with X-Step-Up-Token), CUSTOMER_NOT_ACTIVE or CUSTOMER_FROZEN',
         404: 'Transfer or saved card not found',
         409: 'INVALID_STATE_TRANSITION (not waiting for payment, or a payment is in progress), QUOTE_EXPIRED or IDEMPOTENCY_KEY_REUSED',
         422: 'VALIDATION_FAILED or PAYMENT_METHOD_UNAVAILABLE',
@@ -347,16 +355,26 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
   app.openapi(payRoute, async (c) => {
     const actor = c.get('actor');
     if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
-    if (!deps.card) throw new AppError('PAYMENT_METHOD_UNAVAILABLE');
+    const acquirer = deps.card;
+    if (!acquirer) throw new AppError('PAYMENT_METHOD_UNAVAILABLE');
     const ctx = tenantContextOf(actor);
     const { requestId, ip, userAgent } = c.get('ctx');
     const { card, returnUrl } = c.req.valid('json');
-    const outcome = await payTransferByCard(
-      { card: deps.card, settings: deps.settings },
+    const transferId = c.req.valid('param').id;
+    // 🔐 (11 §3): the token is bound to this customer and this very transfer (OQ-72).
+    const outcome = await requireStepUp(
+      c,
+      deps.stepUp,
       ctx,
-      { requestId, ip, userAgent },
-      { transferId: c.req.valid('param').id, card, returnUrl },
-      run(deps, ctx),
+      `transfer.pay:${transferId}`,
+      (check) =>
+        payTransferByCard(
+          { card: acquirer, settings: deps.settings },
+          ctx,
+          { requestId, ip, userAgent },
+          { transferId, card, returnUrl, stepUp: check },
+          run(deps, ctx),
+        ),
     );
     if (outcome.status === 'DECLINED') {
       // The decline reason never leaves the server (BR-PI-10).

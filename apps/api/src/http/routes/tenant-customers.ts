@@ -13,6 +13,7 @@ import {
   getCustomerDetail,
   listCustomers,
 } from '../../modules/customers';
+import type { StepUpService } from '../../modules/identity';
 import type { IdempotencyStore } from '../../modules/jobs';
 import type { SettingsService } from '../../modules/platform-settings';
 import type { TenantKeyring } from '../../security';
@@ -29,6 +30,8 @@ export interface TenantRouteDeps {
   settings?: Pick<SettingsService, 'get'>;
   /** Idempotency-Key records (rule 5); without them POST /v1/tenant/transfers/{id}/release answers 401. */
   idempotency?: IdempotencyStore;
+  /** Step-up (P1-03, OQ-80): releasing a hold needs a token; without the service it answers 503. */
+  stepUp?: StepUpService;
 }
 
 const moneySchema = z.object({

@@ -27,6 +27,9 @@ export interface PayTransferDeps {
   readonly now?: () => Date;
 }
 
+/** Spends the person's step-up token in the caller's transaction (http/step-up.ts, P1-03). */
+type StepUp = (trx: Transaction<unknown>) => Promise<void>;
+
 type Run = <T>(fn: (trx: Transaction<unknown>, keys: TenantKeys) => Promise<T>) => Promise<T>;
 
 /** Thrown out of the intent transaction (nothing written) to hand back the open 3-D Secure page. */
@@ -42,6 +45,7 @@ async function claimForCardPayment(
   ctx: TenantContext,
   transferId: string,
   now: Date,
+  stepUp: StepUp | undefined,
 ): Promise<Money> {
   const { rows } = await sql<{
     status: string;
@@ -70,6 +74,9 @@ async function claimForCardPayment(
   if (t.pay_in_method !== 'CARD') throw new AppError('PAYMENT_METHOD_UNAVAILABLE');
   const lockEnds = await quoteLockExpiresAt(trx, ctx.tenantId, t.quote_id);
   if (!lockEnds || lockEnds <= now) throw new AppError('QUOTE_EXPIRED');
+  // P1-03 (OQ-72): every check has passed, so the step-up token is spent here, in the transaction
+  // that creates the payment: a refusal above, or a failure below, leaves the token usable.
+  await stepUp?.(trx);
   if (challenge) throw new ResumeChallenge(challenge);
   return { minor: BigInt(t.total_minor), currency: t.send_currency };
 }
@@ -82,6 +89,8 @@ export async function payTransferByCard(
     readonly transferId: string;
     readonly card: CardChoice;
     readonly returnUrl: string;
+    /** Called once the transfer may be paid; throws when there is no valid step-up token. */
+    readonly stepUp?: StepUp;
   },
   run: Run,
 ): Promise<CardPaymentOutcome> {
@@ -96,7 +105,7 @@ export async function payTransferByCard(
       {
         purpose: 'TRANSFER',
         purposeId: input.transferId,
-        amount: (trx) => claimForCardPayment(trx, ctx, input.transferId, now()),
+        amount: (trx) => claimForCardPayment(trx, ctx, input.transferId, now(), input.stepUp),
         card: input.card,
         returnUrl: input.returnUrl,
       },

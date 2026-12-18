@@ -21,6 +21,7 @@ import {
   nameEnquiryPort,
 } from './modules/integrations';
 import type { InviteDeps } from './modules/customers';
+import { createStepUp } from './modules/identity';
 import { createIdempotencyStore, type IdempotencyDb } from './modules/jobs';
 import {
   ALL_ENTITLED,
@@ -127,11 +128,32 @@ function quotesOrNothing(
             rates,
             settings,
             idempotency: createIdempotencyStore(database as unknown as Kysely<IdempotencyDb>),
+            ...(stepUp ? { stepUp } : {}),
           },
         }
       : {}),
   };
 }
+
+/**
+ * P1-03: the step-up service (a code to the person's own email, 11 §3). Needs the email port; a mode
+ * without adapters leaves it out, and every 🔐 route then refuses (503) instead of skipping the
+ * check. A mock in production stops the API (EC-ST-14).
+ */
+function stepUpOrNothing(database: NonNullable<typeof db>) {
+  try {
+    return createStepUp({
+      db: database,
+      email: messagingPorts(env.CONNECTOR_MODE, env.MOCK_OUTBOX_DIR || undefined).email,
+      ...(settings ? { settings } : {}),
+    });
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    console.error(JSON.stringify({ level: 'error', msg: 'step-up not configured' }));
+    return undefined;
+  }
+}
+const stepUp = db ? stepUpOrNothing(db) : undefined;
 
 /** C4-01: the company registry port (mock only so far); without it the business routes answer 503. */
 function registryOrNothing() {
@@ -235,6 +257,7 @@ const app = createApp({
           keyring,
           ...(settings ? { settings } : {}),
           idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
+          ...(stepUp ? { stepUp } : {}),
         },
         // C6-01: the customer's own routes, same pool, verifier and keyring.
         customer: {
@@ -249,6 +272,7 @@ const app = createApp({
           ...businessPortsOrNothing(),
           ...(settings ? { settings } : {}),
           idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
+          ...(stepUp ? { stepUp } : {}),
         },
         // C11-01: the customer's name and 30-day allowance (the limits are platform settings).
         ...(settings
@@ -278,6 +302,16 @@ const app = createApp({
     : {}),
   ...(db && verifyToken ? quotesOrNothing(db, { verifyToken }) : {}),
   ...(db && verifyToken ? cardsOrNothing(db, { verifyToken }) : {}),
+  // P1-03: POST /v1/me/step-up/{id}/verify, for customers and tenant staff.
+  ...(db && verifyToken && stepUp
+    ? {
+        stepUp: {
+          db,
+          auth: { verifyToken, resolveActor: databaseActorResolver(db) },
+          stepUp,
+        },
+      }
+    : {}),
   // C2-03: customer sign-in through the API (alias logins, OQ-38).
   ...(db &&
   verifyToken &&

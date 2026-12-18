@@ -92,14 +92,15 @@ export class AppError extends Error {
   readonly status: number;
   readonly detail: string | undefined;
   readonly fields: readonly FieldError[] | undefined;
-  readonly extra: Readonly<Record<string, string | number | boolean>> | undefined;
+  readonly extra:
+    Readonly<Record<string, string | number | boolean | readonly string[]>> | undefined;
 
   constructor(
     code: ErrorCode,
     options: {
       detail?: string;
       fields?: readonly FieldError[];
-      extra?: Readonly<Record<string, string | number | boolean>>;
+      extra?: Readonly<Record<string, string | number | boolean | readonly string[]>>;
     } = {},
   ) {
     super(options.detail ?? ERRORS[code].title);
