@@ -129,6 +129,20 @@ const schedule = (
 
 const work = () => drain(platform, { consumers: [timerConsumer()] });
 
+/** This file's own timer messages that were read but not finished (failed). Other files' leftovers
+ *  on the shared queue, and payment events this file leaves unhandled on purpose, are none of its
+ *  business, so drain() totals are never asserted. */
+const stuck = async () =>
+  (
+    await sql<{ n: number }>`
+      select count(*)::int as n from pgmq.q_q_transfer_steps
+      where message->>'tenant_id' = ${T} and read_ct > 0
+        and message->>'event_type' in ('transfer.timer', 'transfer.create',
+          'transfer.funds_settled', 'transfer.wallet_debited', 'transfer.funds_short')`.execute(
+      admin,
+    )
+  ).rows[0]?.n;
+
 const transfer = async (id: string) =>
   (
     await sql<{ status: string; version: number }>`
@@ -217,7 +231,8 @@ describe('transfer timers (P4-03)', () => {
     const challenge = await pay(id, '4000000000003220');
     expect(challenge.status).toBe('REQUIRES_ACTION');
     await schedule(id, 'PAYMENT_TIMEOUT', 'AWAITING_PAYMENT');
-    expect((await work()).failed).toBe(0);
+    await work();
+    expect(await stuck()).toBe(0);
     expect((await transfer(id))?.status).toBe('EXPIRED');
     expect(await history(id)).toEqual(['create', 'paymentTimeout']);
     expect(await intents(id)).toEqual(['CANCELLED']);
@@ -241,7 +256,8 @@ describe('transfer timers (P4-03)', () => {
     await sql`update transfer.transfer set status = 'FUNDS_RECEIVED', last_event = 'walletDebited',
       version = version + 1 where id = ${id}::uuid`.execute(admin);
     await schedule(id, 'PAYMENT_TIMEOUT', 'AWAITING_PAYMENT');
-    expect((await work()).failed).toBe(0);
+    await work();
+    expect(await stuck()).toBe(0);
     expect(await transfer(id)).toEqual({ status: 'FUNDS_RECEIVED', version: 1 });
     expect(await quoteStatus(quote)).toBe('ACTIVE');
     expect(await history(id)).toEqual(['create', 'walletDebited']);
@@ -270,7 +286,8 @@ describe('transfer timers (P4-03)', () => {
       admin,
     );
     await schedule(id, 'PAYMENT_TIMEOUT', 'AWAITING_PAYMENT');
-    expect((await work()).failed).toBe(0);
+    await work();
+    expect(await stuck()).toBe(0);
     expect((await transfer(id))?.status).toBe('EXPIRED');
     expect(await history(id)).toEqual(['create', 'paymentTimeout']);
   });
@@ -300,7 +317,8 @@ describe('transfer timers (P4-03)', () => {
     const { id } = await newTransfer();
     await schedule(id, 'QUOTE_LOCK', 'AWAITING_PAYMENT');
     await schedule(id, 'HOLD_SLA', 'AWAITING_PAYMENT');
-    expect((await work()).failed).toBe(0);
+    await work();
+    expect(await stuck()).toBe(0);
     expect(await transfer(id)).toEqual({ status: 'AWAITING_PAYMENT', version: 0 });
   });
 });
@@ -311,7 +329,8 @@ describe('stale timers re-read the status (07 §0, rule 6)', () => {
     await sql`update transfer.transfer set status = 'PAYMENT_PROCESSING', last_event = 'payInInitiated',
       version = version + 1 where id = ${id}::uuid`.execute(admin);
     await schedule(id, 'PAYMENT_TIMEOUT', 'AWAITING_PAYMENT');
-    expect((await work()).failed).toBe(0);
+    await work();
+    expect(await stuck()).toBe(0);
     expect((await transfer(id))?.status).toBe('PAYMENT_PROCESSING');
     expect(await quoteStatus(quote)).toBe('ACTIVE');
     expect(await history(id)).toEqual(['create', 'payInInitiated']);
@@ -320,7 +339,8 @@ describe('stale timers re-read the status (07 §0, rule 6)', () => {
   it('a DECISION_TIMEOUT set for AWAITING_TOP_UP does nothing once the transfer is REQUOTE_REQUIRED', async () => {
     const { id } = await newTransfer('REQUOTE_REQUIRED');
     await schedule(id, 'DECISION_TIMEOUT', 'AWAITING_TOP_UP');
-    expect((await work()).failed).toBe(0);
+    await work();
+    expect(await stuck()).toBe(0);
     expect((await transfer(id))?.status).toBe('REQUOTE_REQUIRED');
   });
 
@@ -329,7 +349,8 @@ describe('stale timers re-read the status (07 §0, rule 6)', () => {
     await sql`update transfer.transfer set status = 'CANCELLED', last_event = 'cancel',
       version = version + 1 where id = ${id}::uuid`.execute(admin);
     await schedule(id, 'PAYMENT_TIMEOUT', 'AWAITING_PAYMENT');
-    expect((await work()).failed).toBe(0);
+    await work();
+    expect(await stuck()).toBe(0);
     expect((await transfer(id))?.status).toBe('CANCELLED');
     expect(await quoteStatus(quote)).toBe('ACTIVE');
     expect(await history(id)).toEqual(['create', 'cancel']);
@@ -420,7 +441,8 @@ describe('timer wiring from the transfer outbox events (07 §1.3)', () => {
     await sql`insert into jobs.outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload)
       values (${T}, 'transfer', ${id}, 'transfer.create',
               ${JSON.stringify({ transferId: id, to: 'AWAITING_PAYMENT' })}::jsonb)`.execute(admin);
-    expect((await wire()).failed).toBe(0);
+    await wire();
+    expect(await stuck()).toBe(0);
     const timers = await timersOf(id);
     expect(timers).toHaveLength(1);
     expect(timers[0]).toMatchObject({ kind: 'PAYMENT_TIMEOUT', status: 'AWAITING_PAYMENT' });
@@ -440,7 +462,8 @@ describe('timer wiring from the transfer outbox events (07 §1.3)', () => {
     const { id } = await newTransfer();
     await move(id, 'payInInitiated', 'PAYMENT_PROCESSING');
     await move(id, 'fundsShort', 'AWAITING_TOP_UP');
-    expect((await wire()).failed).toBe(0);
+    await wire();
+    expect(await stuck()).toBe(0);
     const timers = await timersOf(id);
     expect(timers).toHaveLength(1);
     expect(timers[0]).toMatchObject({ kind: 'DECISION_TIMEOUT', status: 'AWAITING_TOP_UP' });
@@ -474,7 +497,8 @@ describe('timer wiring from the transfer outbox events (07 §1.3)', () => {
       await sql`select pgmq.send('q_transfer_steps', ${JSON.stringify(rows[0]?.message)}::jsonb)`.execute(
         admin,
       );
-      expect((await wire()).failed).toBe(0);
+      await wire();
+      expect(await stuck()).toBe(0);
       const timers = await timersOf(id);
       expect(timers).toHaveLength(1);
       expect(timers[0]).toMatchObject({ kind: 'TAKING_LONGER', status: null });
