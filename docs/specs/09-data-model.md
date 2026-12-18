@@ -65,7 +65,8 @@ identity.role(id, tenant_id null (null = built-in), code, name, is_builtin)
 identity.role_permission(role_id, permission_code)
 identity.device(id, user_id, fingerprint_hash, platform ('WEB','IOS','ANDROID'), model, os_version, app_version,
    push_token, trusted bool, first_seen_at, last_seen_at, last_ip inet, rooted bool)
-identity.step_up_challenge(id, user_id, action, binding_hash, method, status, expires_at, verified_at)
+identity.step_up_challenge(id, tenant_id, account_id, action, method, code_hash, status, attempts, expires_at, verified_at, token_hash, token_expires_at, used_at, created_at)
+   -- P1-03: built as this (RLS forced + own-account policy; hashes only). account_id replaces user_id; no binding_hash: `action` names the record (e.g. transfer.pay:<id>).
 identity.idempotency_record(key, tenant_id, user_id, route, request_hash, response_status, response_body jsonb, created_at, pk(key, user_id))
 ```
 

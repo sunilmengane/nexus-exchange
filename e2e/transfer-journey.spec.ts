@@ -8,13 +8,26 @@
 // `pnpm test:e2e:journey`; the plain `pnpm test:e2e` leaves it out (tag @journey, see
 // playwright.config.ts). It waits for states, never for fixed times, so it does not depend on speed.
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import { waitForStepUpCode } from './mock-outbox';
 import { CONSOLE, CUSTOMER_SESSION, STAFF_SESSION, WEB } from './sign-in';
+import { LOCAL_CUSTOMER, LOCAL_STAFF } from './totp';
 
 // The two journeys share one customer, one partner float and one database: one after the other.
 test.describe.configure({ mode: 'serial', timeout: 240_000 });
 test.use({ storageState: CUSTOMER_SESSION });
 
 const WAIT = { timeout: 120_000 };
+
+/**
+ * P1-03 (OQ-72, OQ-80): paying and releasing are 🔐 actions. The page asks for the code that was
+ * emailed to the person; in mock mode it is in the mock outbox. `since` is when the action was
+ * started, so an older code is never used.
+ */
+async function enterStepUpCode(page: Page, email: string, since: number): Promise<void> {
+  await expect(page.getByRole('heading', { name: 'Confirm it is you' })).toBeVisible(WAIT);
+  await page.getByLabel('6-digit code').fill(await waitForStepUpCode(email, since));
+  await page.getByRole('button', { name: 'Confirm' }).click();
+}
 
 /** Send GBP `amount` to a saved recipient, pay by the mock debit card, and return the transfer id. */
 async function sendAndPay(page: Page, recipient: string, amount: string): Promise<string> {
@@ -29,7 +42,9 @@ async function sendAndPay(page: Page, recipient: string, amount: string): Promis
   await page.getByLabel('Expiry').fill('12/30');
   await page.getByLabel('Security code').fill('123');
   await page.getByLabel('Name on card').fill('Tunde Adebayo');
+  const started = Date.now();
   await page.getByRole('button', { name: /^Pay £/ }).click();
+  await enterStepUpCode(page, LOCAL_CUSTOMER.email, started);
   await expect(page).toHaveURL(/\/transfers\/[0-9a-f-]{36}$/, WAIT);
   return page.url().split('/').at(-1) ?? '';
 }
@@ -88,7 +103,9 @@ test('@journey held transfer: customer sees Under review, staff release it, it c
   await panel
     .getByLabel('Reason for releasing')
     .fill('Name checked against the list: a different person, safe to release.');
+  const started = Date.now();
   await panel.getByRole('button', { name: 'Release transfer' }).click();
+  await enterStepUpCode(console_, LOCAL_STAFF.email, started);
   await panelShows(console_, 'Delivered');
   await console_.context().close();
 
