@@ -5,6 +5,7 @@
 import { formatWhen, t, type MessageKey } from '@nexus/i18n';
 import { Button, Card, EmptyState, PageHeader } from '@nexus/ui';
 import type { Metadata } from 'next';
+import { cookies } from 'next/headers';
 import NextLink from 'next/link';
 import { ListToolbar } from '../../../../components/list-toolbar';
 import {
@@ -12,7 +13,7 @@ import {
   TransactionsTable,
   staffStatusText,
 } from '../../../../components/transactions/transactions-table';
-import { PanelRefresh } from '../../../../components/transactions/panel-refresh';
+import { BACKGROUND_COOKIE, PanelRefresh } from '../../../../components/transactions/panel-refresh';
 import { TransferDetail } from '../../../../components/transactions/transfer-detail';
 import { TransferDrawer } from '../../../../components/transactions/transfer-drawer';
 import type { TransferFilter } from '../../../../lib/api/tenant-api';
@@ -51,10 +52,12 @@ export default async function TransactionsPage({
   const path = `/t/${tenantSlug}/transactions`;
   const now = new Date();
   const source = transfersSource();
+  // Set by the open panel's refresh just before each re-read (OQ-81); only meaningful for that transfer.
+  const background = openId !== null && (await cookies()).get(BACKGROUND_COOKIE)?.value === openId;
   const chipFilters: TransferFilter[] = ['ALL', ...FILTERS];
   const [detail, page, tally] = await Promise.all([
-    openId ? source.get(openId) : Promise.resolve(null),
-    source.list({ limit: PAGE_SIZE, cursor, filter, q }),
+    openId ? source.get(openId, { background }) : Promise.resolve(null),
+    source.list({ limit: PAGE_SIZE, cursor, filter, q, background }),
     // One call for all chips; only the list above is an audited search.
     source.counts(q),
   ]);
@@ -137,7 +140,9 @@ export default async function TransactionsPage({
               : undefined
           }
         >
-          {detail ? <PanelRefresh active={!FINISHED.has(detail.staffStatus.group)} /> : null}
+          {detail ? (
+            <PanelRefresh active={!FINISHED.has(detail.staffStatus.group)} transferId={detail.id} />
+          ) : null}
           {detail ? (
             <TransferDetail
               detail={detail}

@@ -34,7 +34,7 @@ describe('TransferDetail (T3-02)', () => {
     expect(screen.getByText('£2.40')).toBeTruthy();
     expect(screen.getByText('£302.40')).toBeTruthy();
     expect(screen.getByText('1 GBP = 1,937.12 NGN')).toBeTruthy();
-    expect(screen.getByText('Your margin (40 bps)')).toBeTruthy();
+    expect(screen.getByText('Your revenue')).toBeTruthy();
     expect(screen.getByText('£1.20')).toBeTruthy();
     expect(screen.queryByText('Platform margin')).toBeNull(); // showClientMargin off
     expect(screen.getByText(/Access Bank · ••••3456 · name checked/)).toBeTruthy();

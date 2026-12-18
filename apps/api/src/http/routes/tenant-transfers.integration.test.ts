@@ -444,6 +444,34 @@ describe('GET /v1/tenant/transfers/{id} (T3-02)', () => {
     ]);
   });
 
+  it('OQ-81: a background re-read repeats nothing already in the log; first and unmarked reads are always audited', async () => {
+    const path = `/v1/tenant/transfers/${ids.unpaid}`;
+    const mine = async () =>
+      (await views(ids.unpaid)).filter((v) => v.actor_id === ADMIN_A.account);
+    const background = () =>
+      app.request(path, {
+        headers: { authorization: `Bearer a.${ADMIN_A.auth}.b`, 'x-background-refresh': '1' },
+      });
+    const before = (await mine()).length;
+    // The marker alone does not skip anything: there is no earlier audited view of this transfer.
+    expect((await background()).status).toBe(200);
+    expect(await mine()).toHaveLength(before + 1);
+    // Now it is a repeat within the minute: three ticks write nothing.
+    for (let i = 0; i < 3; i++) expect((await background()).status).toBe(200);
+    expect(await mine()).toHaveLength(before + 1);
+    // Without the marker every read is audited, as before.
+    expect((await get(ADMIN_A, path)).status).toBe(200);
+    expect(await mine()).toHaveLength(before + 2);
+    // Another staff member's background read is not covered by this one's earlier view.
+    const other = await app.request(path, {
+      headers: { authorization: `Bearer a.${SUPPORT_A.auth}.b`, 'x-background-refresh': '1' },
+    });
+    expect(other.status).toBe(200);
+    expect(
+      (await views(ids.unpaid)).filter((v) => v.actor_id === SUPPORT_A.account).length,
+    ).toBeGreaterThan(0);
+  });
+
   it('another tenant’s transfer is 404, like an unknown id, and leaves no audit event', async () => {
     const other = await get(ADMIN_B, `/v1/tenant/transfers/${ids.held}`);
     const unknown = await get(SUPPORT_A, `/v1/tenant/transfers/${randomUUID()}`);
@@ -472,6 +500,40 @@ describe('search and damaged data (T3-01 review)', () => {
     const event = now.at(-1);
     expect(event?.after).toEqual({ count: 1 });
     expect(JSON.stringify(event)).not.toMatch(/chioma/i);
+  });
+
+  it('OQ-81: a background repeat of the same search is not audited again', async () => {
+    const before = (await searches()).length;
+    const search = (marker: boolean) =>
+      app.request('/v1/tenant/transfers?q=femi', {
+        headers: {
+          authorization: `Bearer a.${SUPPORT_A.auth}.b`,
+          ...(marker ? { 'x-background-refresh': '1' } : {}),
+        },
+      });
+    expect((await search(true)).status).toBe(200);
+    expect(await searches()).toHaveLength(before + 1);
+    expect((await search(true)).status).toBe(200);
+    expect(await searches()).toHaveLength(before + 1);
+    expect((await search(false)).status).toBe(200);
+    expect(await searches()).toHaveLength(before + 2);
+  });
+
+  it('OQ-81: the background marker never hides another page or size of a search', async () => {
+    const before = (await searches()).length;
+    const page = (query: string) =>
+      app.request(`/v1/tenant/transfers?${query}`, {
+        headers: { authorization: `Bearer a.${SUPPORT_A.auth}.b`, 'x-background-refresh': '1' },
+      });
+    expect((await page('q=ada&limit=1')).status).toBe(200);
+    expect(await searches()).toHaveLength(before + 1);
+    // A different size, and any page after the first, are looks of their own: audited under the marker.
+    expect((await page('q=ada&limit=2')).status).toBe(200);
+    expect(await searches()).toHaveLength(before + 2);
+    expect((await page(`q=ada&limit=1&cursor=${ids.unpaid}`)).status).toBe(200);
+    expect(await searches()).toHaveLength(before + 3);
+    expect((await page(`q=ada&limit=1&cursor=${ids.unpaid}`)).status).toBe(200);
+    expect(await searches()).toHaveLength(before + 4);
   });
 
   it('a search looks at the newest rows only (the scan cap)', async () => {
