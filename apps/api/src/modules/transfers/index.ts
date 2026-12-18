@@ -37,3 +37,12 @@ export {
   type PayoutPollEvent,
   type PayoutPollRef,
 } from './pay-out-transfer';
+export {
+  TENANT_TRANSFER_FILTERS,
+  getTenantTransfer,
+  listTenantTransfers,
+  type TenantTransfer,
+  type TenantTransferDetail,
+  type TenantTransferFilter,
+  type TenantTransferQuery,
+} from './tenant-queries';

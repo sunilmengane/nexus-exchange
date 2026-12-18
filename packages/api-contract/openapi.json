@@ -525,6 +525,467 @@
           }
         ]
       },
+      "TenantTransferPage": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TenantTransfer"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "data",
+          "nextCursor"
+        ]
+      },
+      "TenantTransfer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ref": {
+            "type": "string",
+            "example": "NX-261203-7KQ2MZ"
+          },
+          "customer": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "country": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 2
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "country"
+            ]
+          },
+          "recipient": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "country": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 2
+              },
+              "bankName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "country",
+              "bankName"
+            ]
+          },
+          "send": {
+            "type": "object",
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^-?\\d+$"
+              },
+              "currency": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 3
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ]
+          },
+          "receive": {
+            "type": "object",
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^-?\\d+$"
+              },
+              "currency": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 3
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ]
+          },
+          "payInMethod": {
+            "type": "string",
+            "enum": [
+              "OPEN_BANKING",
+              "CARD",
+              "BANK_TRANSFER",
+              "WALLET"
+            ]
+          },
+          "staffStatus": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "tone": {
+                "type": "string",
+                "enum": [
+                  "success",
+                  "info",
+                  "danger",
+                  "warning",
+                  "neutral"
+                ]
+              },
+              "group": {
+                "type": "string",
+                "enum": [
+                  "IN_PROGRESS",
+                  "ON_HOLD",
+                  "NEEDS_ACTION",
+                  "DELIVERED",
+                  "REFUNDED",
+                  "CLOSED"
+                ]
+              }
+            },
+            "required": [
+              "label",
+              "tone",
+              "group"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "customer",
+          "recipient",
+          "send",
+          "receive",
+          "payInMethod",
+          "staffStatus",
+          "createdAt"
+        ]
+      },
+      "TenantTransferDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TenantTransfer"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "recipient": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "country": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 2
+                  },
+                  "bankName": {
+                    "type": "string"
+                  },
+                  "accountMasked": {
+                    "type": "string",
+                    "example": "••••6785"
+                  },
+                  "nameCheck": {
+                    "type": "string",
+                    "enum": [
+                      "MATCHED",
+                      "NOT_CHECKED"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "country",
+                  "bankName",
+                  "accountMasked",
+                  "nameCheck"
+                ]
+              },
+              "quote": {
+                "type": "object",
+                "properties": {
+                  "fee": {
+                    "type": "object",
+                    "properties": {
+                      "amountMinor": {
+                        "type": "string",
+                        "pattern": "^-?\\d+$"
+                      },
+                      "currency": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 3
+                      }
+                    },
+                    "required": [
+                      "amountMinor",
+                      "currency"
+                    ]
+                  },
+                  "total": {
+                    "type": "object",
+                    "properties": {
+                      "amountMinor": {
+                        "type": "string",
+                        "pattern": "^-?\\d+$"
+                      },
+                      "currency": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 3
+                      }
+                    },
+                    "required": [
+                      "amountMinor",
+                      "currency"
+                    ]
+                  },
+                  "customerRate": {
+                    "type": "string"
+                  },
+                  "tenantMarginBps": {
+                    "type": "integer"
+                  },
+                  "tenantRevenue": {
+                    "type": "object",
+                    "properties": {
+                      "amountMinor": {
+                        "type": "string",
+                        "pattern": "^-?\\d+$"
+                      },
+                      "currency": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 3
+                      }
+                    },
+                    "required": [
+                      "amountMinor",
+                      "currency"
+                    ]
+                  },
+                  "clientRevenue": {
+                    "type": "object",
+                    "properties": {
+                      "amountMinor": {
+                        "type": "string",
+                        "pattern": "^-?\\d+$"
+                      },
+                      "currency": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 3
+                      }
+                    },
+                    "required": [
+                      "amountMinor",
+                      "currency"
+                    ],
+                    "description": "Only with tenant.showClientMargin; not sent yet."
+                  }
+                },
+                "required": [
+                  "fee",
+                  "total",
+                  "customerRate",
+                  "tenantMarginBps",
+                  "tenantRevenue"
+                ]
+              },
+              "payment": {
+                "type": "object",
+                "properties": {
+                  "instrument": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "example": "Visa ••4410"
+                  }
+                },
+                "required": [
+                  "instrument"
+                ]
+              },
+              "timeline": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "event": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "DONE",
+                        "CURRENT",
+                        "FAILED"
+                      ]
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "actor": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "CUSTOMER",
+                            "STAFF",
+                            "SYSTEM",
+                            "PARTNER"
+                          ]
+                        },
+                        "name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "name"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "event",
+                    "state",
+                    "at",
+                    "actor"
+                  ]
+                }
+              },
+              "payoutAttempts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "attempt": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0
+                    },
+                    "partner": {
+                      "type": "string"
+                    },
+                    "partnerRef": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "SUBMITTED",
+                        "ACCEPTED",
+                        "REJECTED"
+                      ]
+                    },
+                    "partnerMessage": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "attempt",
+                    "partner",
+                    "partnerRef",
+                    "result",
+                    "partnerMessage",
+                    "at"
+                  ]
+                }
+              },
+              "compliance": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "NOT_CHECKED",
+                      "CHECKING",
+                      "IN_REVIEW",
+                      "CLEARED",
+                      "CLOSED"
+                    ]
+                  },
+                  "caseRef": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "status",
+                  "caseRef"
+                ]
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Staff actions accepted now (rule 14). None yet."
+              }
+            },
+            "required": [
+              "quote",
+              "payment",
+              "timeline",
+              "payoutAttempts",
+              "compliance",
+              "actions"
+            ]
+          }
+        ]
+      },
       "CustomerRecipient": {
         "type": "object",
         "properties": {
@@ -2211,6 +2672,198 @@
           },
           "404": {
             "description": "Unknown customer, or another tenant’s (never 403: existence does not leak)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenant/transfers": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Transfers of the signed-in staff member’s tenant (T02)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL",
+                "IN_PROGRESS",
+                "ON_HOLD",
+                "NEEDS_ACTION",
+                "DELIVERED",
+                "REFUNDED",
+                "CLOSED"
+              ],
+              "default": "ALL"
+            },
+            "required": false,
+            "name": "filter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 60,
+              "default": "",
+              "description": "Reference, customer name, recipient name or amount sent. Names are encrypted, so a search compares only the newest 2,000 transfers. Each search is audited (count only)."
+            },
+            "required": false,
+            "description": "Reference, customer name, recipient name or amount sent. Names are encrypted, so a search compares only the newest 2,000 transfers. Each search is audited (count only).",
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "customerId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of transfers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantTransferPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenant/transfers/{id}": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "One transfer, masked (T02 panel). Audited.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transfer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantTransferDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown transfer, or another tenant’s (never 403: existence does not leak)",
             "content": {
               "application/problem+json": {
                 "schema": {
