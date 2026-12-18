@@ -12,10 +12,11 @@ create temporary view perms as
   from identity.role r join identity.role_permission rp on rp.role_id = r.id where r.tenant_id is null;
 grant select on perms to app_user;
 
-select is((select count(*)::int from identity.permission where scope = 'TENANT'), 22, '22 tenant permissions (02 §4.2)');
+select is((select count(*)::int from identity.permission where scope = 'TENANT'), 27,
+  '27 tenant permissions (02 §4.2 + kyb review/approve and document read/view/download, T4-07, T16)');
 select is((select count(*)::int from identity.permission where scope = 'PLATFORM'), 25,
   '25 platform permissions (02 §4.3 + platform.settings.approve, 25 BR-ST-02 / P21-03)');
-select is((select count(*)::int from perms where role = 'TENANT_ADMIN'), 22, 'tenant admin has every tenant permission');
+select is((select count(*)::int from perms where role = 'TENANT_ADMIN'), 27, 'tenant admin has every tenant permission');
 select ok(exists (select from perms where role = 'TENANT_SUPPORT' and perm = 'tenant.customer.mfa.reset'),
   'support can reset MFA');
 select ok(not exists (select from perms where role = 'TENANT_VIEWER' and perm = 'tenant.customer.pii.read'),

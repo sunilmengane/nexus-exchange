@@ -8,7 +8,7 @@ import { PAY_IN_METHODS, PURPOSE_CODES } from '../api/schemas';
 export const REFERENCE_MAX = 18; // C7-06: partner limit for the recipient reference
 export const PURPOSE_DETAIL_MAX = 140;
 
-export function buildSendFormSchema(context: { remaining: Money }) {
+export function buildSendFormSchema(context: { remaining: Money | null }) {
   return z
     .object({
       recipientId: z.string().min(1, t('send.error.recipient')),
@@ -21,10 +21,10 @@ export function buildSendFormSchema(context: { remaining: Money }) {
       payInMethod: z.union([z.enum(PAY_IN_METHODS), z.literal('')]),
     })
     .superRefine((values, ctx) => {
-      const minor = parseAmountInput(values.amountText, context.remaining.currency);
+      const minor = parseAmountInput(values.amountText, context.remaining?.currency ?? 'GBP');
       if (minor === null || minor <= 0n) {
         ctx.addIssue({ code: 'custom', path: ['amountText'], message: t('quote.amountInvalid') });
-      } else if (minor > context.remaining.minor) {
+      } else if (context.remaining && minor > context.remaining.minor) {
         ctx.addIssue({
           code: 'custom',
           path: ['amountText'],

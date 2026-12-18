@@ -8,8 +8,8 @@ import { Download, Search } from 'lucide-react';
 import type { Metadata } from 'next';
 import NextLink from 'next/link';
 import { TransferTable } from '../../../components/transfers/transfer-table';
-import { getCustomerApi } from '../../../lib/api/customer-api';
 import type { TransferFilter } from '../../../lib/api/customer-api-contract';
+import { listTransfers } from '../../../lib/api/transfers-source';
 import { activityHref, parseActivityParams, TRANSFER_FILTERS } from '../../../lib/transfers/params';
 
 export const metadata: Metadata = { title: t('customer.nav.activity') };
@@ -30,14 +30,13 @@ export default async function ActivityPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { filter, q, cursor } = parseActivityParams(await searchParams);
-  const api = getCustomerApi();
   const now = new Date();
   const [page, ...counts] = await Promise.all([
-    api.listTransfers({ limit: PAGE_SIZE, cursor, filter, q }),
-    // Chip counts for the current search. The mock counts by listing; the real API should return
+    listTransfers({ limit: PAGE_SIZE, cursor, filter, q }),
+    // Chip counts for the current search, by listing (up to 200 each); the API should return
     // counts with the list (P19-02) rather than four calls.
     ...TRANSFER_FILTERS.map((f) =>
-      api.listTransfers({ limit: 200, filter: f, q }).then((p) => p.data.length),
+      listTransfers({ limit: 200, filter: f, q }).then((p) => p.data.length),
     ),
   ]);
   const exportHref = `/api/transfers/export${activityHref({ filter, q }).replace('/transfers', '')}`;

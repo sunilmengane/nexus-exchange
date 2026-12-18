@@ -56,7 +56,8 @@ export function createAuthMiddleware({
         ? response
         : redirectTo(`${twoStepPath}?next=${encodeURIComponent(next)}`);
     }
-    if (path.startsWith(loginPath)) {
+    // ?ended: the API refused this session, so sending them on again would loop.
+    if (path.startsWith(loginPath) && !request.nextUrl.searchParams.has('ended')) {
       return redirectTo(safeNext(request.nextUrl.searchParams.get('next')));
     }
     return response;

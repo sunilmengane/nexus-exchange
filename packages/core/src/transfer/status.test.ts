@@ -22,7 +22,12 @@ describe('customer status view (07 §1.1)', () => {
     expect(customerStatusView('ON_HOLD')).toEqual(customerStatusView('FROZEN'));
     expect(customerStatusView('ON_HOLD').label).toBe('underReview');
     expect(customerStatusView('REJECTED').label).toBe('cancelled');
-    expect(customerStatusView('REJECTED').tone).toBe(customerStatusView('CANCELLED').tone);
+  });
+
+  it('rule 12: a rejected transfer cannot be told apart from a cancelled one', () => {
+    // Any difference (tone, flag, the W04 chip it sits under) would tell the customer that
+    // compliance refused it, so the whole view is the same, `terminal` included.
+    expect(customerStatusView('REJECTED')).toEqual(customerStatusView('CANCELLED'));
   });
 
   it('flags the states where the customer must act', () => {
@@ -36,9 +41,9 @@ describe('customer status view (07 §1.1)', () => {
     ]);
   });
 
-  it('marks exactly the 07 terminal states as terminal', () => {
+  it('marks the 07 terminal states as terminal, and REJECTED as its CANCELLED twin', () => {
     const terminal = TRANSFER_STATUSES.filter((s) => customerStatusView(s).terminal);
-    expect(terminal).toEqual(['COMPLETED', 'REFUNDED', 'CANCELLED', 'EXPIRED']);
+    expect(terminal).toEqual(['COMPLETED', 'REFUNDED', 'CANCELLED', 'EXPIRED', 'REJECTED']);
   });
 
   it('recognises valid states only', () => {

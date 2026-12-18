@@ -36,6 +36,14 @@ test.describe('customer web (signed in)', () => {
     await expect(page.getByText('Recent transfers')).toBeVisible();
   });
 
+  test('P5-02: the calculator prices live from the API (deck example rate)', async ({ page }) => {
+    await page.goto(WEB);
+    // Local seed: M 2000, Rp 1994, c 50, t 40 → 1 GBP = 1,976.00 NGN; £300 → ₦592,800.00, fee £3.00.
+    await expect(page.getByText('1 GBP = 1,976.00 NGN').first()).toBeVisible();
+    await expect(page.getByRole('status').getByText('592,800.00')).toBeVisible();
+    await expect(page.getByText(/fee £3\.00/)).toBeVisible();
+  });
+
   test('recipients are real data: the customer’s own, last four digits only', async ({ page }) => {
     await page.goto(`${WEB}/recipients`);
     const rows = page.getByRole('row');
@@ -63,6 +71,23 @@ test.describe('customer web (signed in)', () => {
   test('send money opens', async ({ page }) => {
     await page.goto(`${WEB}/send`);
     await expect(page.getByRole('heading', { name: 'Send money' })).toBeVisible();
+  });
+
+  test('C7-07: confirming Send money locks the price and creates the transfer', async ({
+    page,
+  }) => {
+    await page.goto(`${WEB}/send?amount=300`);
+    await page.getByText('Mama Adebayo', { exact: true }).click();
+    await page.getByLabel('Reason for sending').selectOption('FAMILY_SUPPORT');
+    await page.getByText('Pay by bank', { exact: true }).click();
+    // Local seed pricing: £300 + £3.00 fee.
+    await page.getByRole('button', { name: /Confirm and pay · £303\.00/ }).click();
+    await expect(page.getByText(/NX-\d{6}-[0-9A-Z]{6}/)).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Continue to your bank · £303.00' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel transfer' }).click();
+    await expect(page.getByRole('button', { name: 'Start a new transfer' })).toBeVisible();
   });
 });
 

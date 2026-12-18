@@ -96,7 +96,8 @@ const maskedText = z.string().refine((v) => !/\d{5,}/.test(v), 'must be masked')
  */
 export const tenantTransferDetailSchema = tenantTransferSchema.extend({
   recipient: tenantTransferSchema.shape.recipient.extend({
-    accountMasked: z.string().regex(/^•+\d{4}$/),
+    // '••••' alone: the API could not read the account (it degrades the row rather than failing).
+    accountMasked: z.string().regex(/^•+\d{0,4}$/),
     nameCheck: z.enum(['MATCHED', 'NOT_CHECKED']),
   }),
   quote: z.object({
@@ -140,6 +141,8 @@ export const tenantTransferDetailSchema = tenantTransferSchema.extend({
       .regex(/^CASE-\d+$/)
       .nullable(),
   }),
+  /** Staff actions accepted now (rule 14): buttons render from this and nothing else. */
+  actions: z.array(z.enum(['RELEASE'])).default([]),
 });
 
 export const tenantCustomerSchema = z.object({
@@ -223,7 +226,8 @@ export const tenantCustomerDetailSchema = tenantCustomerSchema.extend({
       name: z.string().min(1),
       country: z.string().length(2),
       bankName: z.string().min(1),
-      accountMasked: z.string().regex(/^•+\d{4}$/),
+      // '••••' alone: the API could not read the account (it degrades the row rather than failing).
+      accountMasked: z.string().regex(/^•+\d{0,4}$/),
       nameCheck: z.enum(['MATCHED', 'NOT_CHECKED']),
       transferCount: z.number().int().positive(),
       lastPayoutFailedAt: isoInstant.nullable(),

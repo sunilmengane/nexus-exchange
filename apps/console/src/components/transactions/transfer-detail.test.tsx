@@ -34,7 +34,7 @@ describe('TransferDetail (T3-02)', () => {
     expect(screen.getByText('£2.40')).toBeTruthy();
     expect(screen.getByText('£302.40')).toBeTruthy();
     expect(screen.getByText('1 GBP = 1,937.12 NGN')).toBeTruthy();
-    expect(screen.getByText('Your margin (40 bps)')).toBeTruthy();
+    expect(screen.getByText('Your revenue')).toBeTruthy();
     expect(screen.getByText('£1.20')).toBeTruthy();
     expect(screen.queryByText('Platform margin')).toBeNull(); // showClientMargin off
     expect(screen.getByText(/Access Bank · ••••3456 · name checked/)).toBeTruthy();
@@ -74,5 +74,44 @@ describe('TransferDetail (T3-02)', () => {
   it('reads an unknown event from a newer API as a neutral step', () => {
     expect(eventText('payoutUnconfirmed')).toBe('Payout not confirmed');
     expect(eventText('somethingNew')).toBe('Processing');
+  });
+});
+
+describe('TransferDetail: release and degraded data (T3-03)', () => {
+  const release = async () => ({ error: null });
+
+  it('renders the Release form only when the API offers RELEASE and a handler is given', async () => {
+    const held = { ...(await detailOf('48208C')), actions: ['RELEASE' as const] };
+    const { rerender } = render(<TransferDetail detail={held} now={NOW} release={release} />);
+    expect(screen.getByRole('button', { name: 'Release transfer' })).toBeTruthy();
+    expect(screen.getByLabelText('Reason for releasing')).toBeTruthy();
+    rerender(<TransferDetail detail={{ ...held, actions: [] }} now={NOW} release={release} />);
+    expect(screen.queryByRole('button', { name: 'Release transfer' })).toBeNull();
+    rerender(<TransferDetail detail={held} now={NOW} />);
+    expect(screen.queryByRole('button', { name: 'Release transfer' })).toBeNull();
+  });
+
+  it('hides an unknown (ZZ) country and names an unnamed staff actor', async () => {
+    const d = await detailOf('48211B');
+    const degraded = {
+      ...d,
+      customer: { ...d.customer, country: 'ZZ' },
+      timeline: d.timeline.map((s) => ({ ...s, actor: { type: 'STAFF' as const, name: null } })),
+    };
+    const { container } = render(<TransferDetail detail={degraded} now={NOW} />);
+    expect(container.textContent).not.toContain('(ZZ)');
+    expect(container.textContent).toContain('by staff');
+    expect(container.textContent).not.toMatch(/by\s*$/m);
+  });
+
+  it('accepts a degraded account mask from the API', async () => {
+    const { tenantTransferDetailSchema } = await import('../../lib/api/schemas');
+    expect(
+      tenantTransferDetailSchema.shape.recipient.shape.accountMasked.safeParse('••••').success,
+    ).toBe(true);
+    expect(
+      tenantTransferDetailSchema.shape.recipient.shape.accountMasked.safeParse('0123456785')
+        .success,
+    ).toBe(false);
   });
 });

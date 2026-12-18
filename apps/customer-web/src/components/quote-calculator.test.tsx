@@ -68,7 +68,9 @@ describe('QuoteCalculator (W01)', () => {
 
   it('warns when the amount is over what is left this month', async () => {
     renderCalculator('5000');
-    expect(await screen.findByText('You can send up to £4,700.00 more this month.')).toBeTruthy();
+    expect(
+      await screen.findByText('You can send up to £4,700.00 more under your 30-day limit.'),
+    ).toBeTruthy();
   });
 
   it('sends no request for an invalid amount', async () => {

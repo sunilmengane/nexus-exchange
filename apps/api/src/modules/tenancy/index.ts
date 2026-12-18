@@ -7,3 +7,5 @@ export {
   type TenantFeatureDb,
   type TenantFeatureReader,
 } from './tenant-features';
+export { tenantCorridor, type TenantCorridor } from './tenant-corridor';
+export { tenantComplianceMode, type ComplianceMode } from './compliance-mode';

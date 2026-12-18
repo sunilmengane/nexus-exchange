@@ -21,6 +21,7 @@ import {
   quoteSchema,
   recipientSchema,
   tenantConfigSchema,
+  transferDetailSchema,
   walletSchema,
   type CreatedTransfer,
   type CreateTransferRequest,
@@ -201,6 +202,20 @@ export function createMockCustomerApi(options: { now?: () => Date } = {}): Custo
       const last = slice.at(-1);
       const nextCursor = last && start + size < ordered.length ? last.id : null;
       return pageSchema(customerTransferSchema).parse({ data: slice.map(serialise), nextCursor });
+    },
+
+    async getTransfer(id) {
+      const record = records.find((r) => r.id === id);
+      if (!record) return null;
+      const t = serialise(record);
+      return transferDetailSchema.parse({
+        ...t,
+        total: moneyToWire({
+          minor: record.send.minor + BigInt(fx.SAMPLE_FEE_GBP_MINOR),
+          currency: 'GBP',
+        }),
+        timeline: [{ label: t.customerStatus.label, at: t.createdAt }],
+      });
     },
 
     async createIndicativeQuote({ send, to }) {
