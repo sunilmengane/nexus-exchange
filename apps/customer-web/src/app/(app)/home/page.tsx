@@ -19,35 +19,48 @@ import type { Metadata } from 'next';
 import NextLink from 'next/link';
 import { QuoteCalculator } from '../../../components/quote-calculator';
 import { TransferTable } from '../../../components/transfers/transfer-table';
-import { getCustomerApi } from '../../../lib/api/customer-api';
+import { getLimits, getProfile, listWallets } from '../../../lib/api/account-source';
 import { indicativeQuote } from '../../../lib/api/quotes-source';
 import type { CustomerTransfer } from '../../../lib/api/schemas';
+import { listTransfers } from '../../../lib/api/transfers-source';
 import { formatLongDate, greetingKey } from '../../../lib/format';
 
 export const metadata: Metadata = { title: t('customer.nav.home') };
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
-  const api = getCustomerApi();
   const now = new Date();
-  const [profile, limits, wallets, recent, rate] = await Promise.all([
-    api.getProfile(),
-    api.getLimits(),
-    api.listWallets(),
-    api.listTransfers({ limit: 4 }),
+  const [profile, limits, wallets, recent, needing, rate] = await Promise.all([
+    getProfile(),
+    getLimits(),
+    listWallets(),
+    listTransfers({ limit: 4 }),
+    listTransfers({ limit: 2, filter: 'NEEDS_YOU' }),
     // P5-02: today's rate is a live quote; when rates are unavailable the card says so.
     indicativeQuote({ minor: 10000n, currency: 'GBP' }, 'NGN').catch(() => null),
   ]);
-  const needsYou = recent.data.filter((tr) => tr.customerStatus.needsCustomer).slice(0, 2);
+  const needsYou = needing.data;
+  const name = profile.firstName ?? profile.displayName;
   const gbp = wallets.find((w) => w.currency === 'GBP');
   const others = wallets.filter((w) => w.currency !== 'GBP');
-  const usedPercent =
-    limits.limit.minor > 0n ? Number((limits.used.minor * 1000n) / limits.limit.minor) / 10 : 0;
+  // No bar when the limit is set per approval (tier 3): there is no number to measure against.
+  const allowance = limits.limit
+    ? {
+        text: t('home.limit.value', {
+          used: formatMoney(limits.used),
+          limit: formatMoney(limits.limit),
+        }),
+        percent:
+          limits.limit.minor > 0n
+            ? Math.min(100, Number((limits.used.minor * 1000n) / limits.limit.minor) / 10)
+            : 0,
+      }
+    : null;
 
   return (
     <>
       <PageHeader
-        title={t(greetingKey(now), { name: profile.firstName })}
+        title={name ? t(greetingKey(now), { name }) : t('customer.nav.home')}
         description={formatLongDate(now)}
       />
 
@@ -66,7 +79,7 @@ export default async function HomePage() {
                 {needsYouDetail(tr)}
               </p>
               <NextLink
-                href="/transfers?filter=NEEDS_YOU"
+                href={`/transfers/${tr.id}`}
                 className="bg-card text-foreground ml-auto shrink-0 rounded-[10px] border px-3 py-1.5 text-[13px] font-semibold"
               >
                 {t('home.needsYou.action')}
@@ -109,31 +122,28 @@ export default async function HomePage() {
             </NextLink>
           </div>
 
-          <div className="mt-5 rounded-lg bg-white/15 p-3">
-            <div className="flex justify-between text-[13px]">
-              <span id="limit-label">{t('home.limit.label')}</span>
-              <span className="font-semibold">
-                {t('home.limit.value', {
-                  used: formatMoney(limits.used),
-                  limit: formatMoney(limits.limit),
-                })}
-              </span>
+          {allowance ? (
+            <div className="mt-5 rounded-lg bg-white/15 p-3">
+              <div className="flex justify-between text-[13px]">
+                <span id="limit-label">{t('home.limit.label')}</span>
+                <span className="font-semibold">{allowance.text}</span>
+              </div>
+              <div
+                role="progressbar"
+                aria-labelledby="limit-label"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={allowance.percent}
+                aria-valuetext={allowance.text}
+                className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/30"
+              >
+                <div
+                  className="h-full rounded-full bg-white"
+                  style={{ width: `${allowance.percent}%` }}
+                />
+              </div>
             </div>
-            <div
-              role="progressbar"
-              aria-labelledby="limit-label"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={usedPercent}
-              aria-valuetext={t('home.limit.value', {
-                used: formatMoney(limits.used),
-                limit: formatMoney(limits.limit),
-              })}
-              className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/30"
-            >
-              <div className="h-full rounded-full bg-white" style={{ width: `${usedPercent}%` }} />
-            </div>
-          </div>
+          ) : null}
 
           <div className="mt-3 rounded-lg bg-white/15 p-3">
             <p className="text-[13px] opacity-90">{t('home.rate.title')}</p>
@@ -181,7 +191,7 @@ function firstName(name: string): string {
 /** What to tell the customer, chosen from the server's actions (never from raw state, 11 §5). */
 function needsYouDetail(tr: CustomerTransfer): string {
   if (tr.actions.includes('CORRECT_RECIPIENT'))
-    return t('home.needsYou.payoutFailed', { bank: tr.recipient.bankName });
+    return t('home.needsYou.payoutFailed', { bank: tr.recipient.bankName ?? '' });
   if (tr.actions.includes('PAY')) return t('home.needsYou.awaitingPayment');
   if (tr.actions.includes('ACCEPT_REQUOTE')) return t('home.needsYou.requote');
   if (tr.actions.includes('TOP_UP')) return t('home.needsYou.topUp');

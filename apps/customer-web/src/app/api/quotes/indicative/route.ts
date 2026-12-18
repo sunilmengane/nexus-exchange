@@ -6,13 +6,7 @@ import { QuoteProblem, indicativeQuote } from '../../../../lib/api/quotes-source
 import { moneySchema } from '../../../../lib/api/schemas';
 import { problem, quoteToWire } from '../../../../lib/api/wire';
 
-// `live`: priced by the API (Home calculator, P5-02); Send money stays on the mock until transfers
-// come from the API too.
-const requestSchema = z.object({
-  send: moneySchema,
-  to: z.literal('NGN'),
-  live: z.boolean().optional(),
-});
+const requestSchema = z.object({ send: moneySchema, to: z.literal('NGN') });
 
 export async function POST(request: Request) {
   let body: unknown;
@@ -26,11 +20,7 @@ export async function POST(request: Request) {
     return problem(422, 'INVALID_AMOUNT', 'Send amount must be a positive GBP amount');
   }
   try {
-    const quote = await indicativeQuote(
-      parsed.data.send,
-      parsed.data.to,
-      parsed.data.live ?? false,
-    );
+    const quote = await indicativeQuote(parsed.data.send, parsed.data.to);
     return Response.json(quoteToWire(quote), { headers: { 'cache-control': 'no-store' } });
   } catch (error) {
     if (error instanceof QuoteProblem) return problem(error.status, error.code, 'Quote refused');

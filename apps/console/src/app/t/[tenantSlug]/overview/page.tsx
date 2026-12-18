@@ -59,6 +59,9 @@ export default async function OverviewPage({
 
   return (
     <>
+      <p className="text-muted-foreground mb-2 text-xs font-semibold">
+        {t('console.overview.sampleFigures')}
+      </p>
       <PageHeader
         title={t(greetingKey(now), { name: firstName })}
         description={t('console.overview.subtitle', {

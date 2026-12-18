@@ -1,15 +1,16 @@
 // story: T3-02 · screen: T02 drawer (docs/mockups/tenant-console.html, txDrawer) · rules 1, 11, 12
 // The body of the transfer panel: who, the quote snapshot, the staff timeline, payout attempts and
 // compliance status. Everything shown comes from the API's staff view: no raw states, no compliance
-// reasons (rule 12), masked account and instrument (rule 11). Action buttons arrive with T3-03 and
-// will render from the API `actions` array; notes with the transfer notes story.
+// reasons (rule 12), masked account and instrument (rule 11). Action buttons render from the API
+// `actions` array (T3-03: RELEASE for a screening hold); notes with the transfer notes story.
 import { formatWhen, hasMessage, t, type MessageKey } from '@nexus/i18n';
 import { Alert, Card, InitialsAvatar, MoneyText, RateDisplay, StatusChip, cn } from '@nexus/ui';
 import { Check, CircleAlert, X } from 'lucide-react';
 import NextLink from 'next/link';
 import type { ReactNode } from 'react';
 import type { TenantTransferDetail } from '../../lib/api/schemas';
-import { PAY_IN } from './transactions-table';
+import { CountryTag, PAY_IN } from './transactions-table';
+import { ReleaseHold, type ReleaseAction } from './release-hold';
 
 type Step = TenantTransferDetail['timeline'][number];
 type Attempt = TenantTransferDetail['payoutAttempts'][number];
@@ -39,6 +40,15 @@ const COMPLIANCE_TONE = {
   CLOSED: 'neutral',
 } as const;
 
+/** "by Grace Hopper"; "by staff" when the API has no display name for a staff member. */
+export function actorText(actor: Step['actor']): string {
+  if (actor.name === null && actor.type === 'STAFF') return t('console.txd.actor.STAFF_UNNAMED');
+  if (actor.name === null && actor.type === 'CUSTOMER') {
+    return t('console.txd.actor.CUSTOMER_UNNAMED');
+  }
+  return t(ACTOR[actor.type], { name: actor.name ?? '' });
+}
+
 /** Unknown event names from a newer API read as a neutral step rather than breaking the panel. */
 export function eventText(event: string): string {
   const key = `staff.transfer.event.${event}`;
@@ -67,8 +77,11 @@ export function TransferDetail({
   detail,
   now,
   customerHref,
+  release,
 }: {
   detail: TenantTransferDetail;
+  /** The server action behind the Release button; without it no action button renders. */
+  release?: ReleaseAction;
   now: Date;
   /** Customer 360 link (T2-02); without it the name is plain text. */
   customerHref?: string;
@@ -77,6 +90,9 @@ export function TransferDetail({
   const rejected = detail.payoutAttempts.find((a) => a.result === 'REJECTED');
   return (
     <>
+      {release && detail.actions.includes('RELEASE') ? (
+        <ReleaseHold transferId={detail.id} action={release} />
+      ) : null}
       {rejected && detail.staffStatus.group === 'NEEDS_ACTION' ? (
         <Alert tone="danger" className="mb-4">
           <CircleAlert aria-hidden="true" />
@@ -103,18 +119,13 @@ export function TransferDetail({
             ) : (
               <b>{detail.customer.name}</b>
             )}
-            <span className="text-muted-foreground text-xs font-semibold">
-              ({detail.customer.country})
-            </span>
+            <CountryTag code={detail.customer.country} />
           </div>
         </Card>
         <Card className="gap-1 p-3">
           <small className="text-muted-foreground">{t('console.txd.recipient')}</small>
           <div>
-            <b>{recipient.name}</b>{' '}
-            <span className="text-muted-foreground text-xs font-semibold">
-              ({recipient.country})
-            </span>
+            <b>{recipient.name}</b> <CountryTag code={recipient.country} />
             <br />
             <small className="text-muted-foreground">
               {recipient.bankName} · {recipient.accountMasked} ·{' '}
@@ -153,7 +164,7 @@ export function TransferDetail({
                 }
               </RateDisplay>
             </Row>
-            <Row label={t('console.txd.tenantMargin', { bps: String(quote.tenantMarginBps) })}>
+            <Row label={t('console.txd.tenantRevenue')}>
               <MoneyText
                 minor={quote.tenantRevenue.minor}
                 currency={quote.tenantRevenue.currency}
@@ -196,8 +207,7 @@ export function TransferDetail({
                 <span className="min-w-0">
                   <b className="block text-[13.5px]">{eventText(step.event)}</b>
                   <small className="text-muted-foreground">
-                    {formatWhen(step.at, now)} ·{' '}
-                    {t(ACTOR[step.actor.type], { name: step.actor.name ?? '' })}
+                    {formatWhen(step.at, now)} · {actorText(step.actor)}
                   </small>
                 </span>
               </li>

@@ -108,6 +108,7 @@ export const SETTINGS = {
   'kyc.auto': bool(true),
   'kyc.tier1': gbp(100_000n),
   'kyc.tier2': gbp(1_500_000n),
+  'kyc.kyb_decision_days': whole('int', 2, { min: 1, max: 20 }),
   // 2.6 Limits and pricing
   'limits.min': gbp(200n),
   'limits.max': gbp(2_500_000n),

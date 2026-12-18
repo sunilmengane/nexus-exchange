@@ -85,13 +85,42 @@ describe('OpenAPI contract (P19-02)', () => {
       '/v1/tenant/customers',
       '/v1/tenant/customers/counts',
       '/v1/tenant/customers/{id}',
+      '/v1/tenant/transfers',
+      '/v1/tenant/transfers/counts',
+      '/v1/tenant/transfers/{id}',
+      '/v1/tenant/transfers/{id}/release',
       '/v1/customer/recipients',
       '/v1/customer/banks',
       '/v1/customer/recipients/name-enquiry',
+      '/v1/customer/wallets',
+      '/v1/customer/businesses',
+      '/v1/customer/business/registry-search',
+      '/v1/customer/business',
+      '/v1/me/business/{businessId}/application',
+      '/v1/me/business/{businessId}/details',
+      '/v1/me/business/{businessId}/people',
+      '/v1/me/business/{businessId}/people/{personId}',
+      '/v1/me/business/{businessId}/people/{personId}/invite',
+      '/v1/me/business/{businessId}/documents',
+      '/v1/me/business/{businessId}/documents/{documentId}/complete',
+      '/v1/me/business/{businessId}/submit',
+      '/v1/me/business/{businessId}/todos',
       '/v1/me/login',
+      '/v1/me/profile',
+      '/v1/me/limits',
       '/v1/customer/quotes/indicative',
+      '/v1/customer/transfers',
+      '/v1/customer/transfers/{id}',
+      '/v1/customer/transfers/{id}/cancel',
+      '/v1/customer/transfers/{id}/payment',
+      '/v1/customer/cards/config',
+      '/v1/customer/cards',
+      '/v1/customer/cards/{id}',
     ]);
     expect(doc.components?.securitySchemes).toHaveProperty('bearer');
     expect(doc.components?.schemas).toHaveProperty('Problem');
+    // C11-01: the timeline can only carry customer labels (rule 12), and the contract lists them.
+    const detail = JSON.stringify(doc.components?.schemas?.CustomerTransferDetail);
+    expect(detail).toContain('"enum":["draft","awaitingApproval"');
   });
 });

@@ -41,7 +41,7 @@ export function transfersToCsv(transfers: readonly CustomerTransfer[]): string {
     tr.ref,
     tr.createdAt,
     tr.recipient.name,
-    tr.recipient.bankName,
+    tr.recipient.bankName ?? '',
     toDecimalString(tr.send),
     tr.send.currency,
     toDecimalString(tr.receive),

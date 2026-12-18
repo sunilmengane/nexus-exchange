@@ -15,6 +15,9 @@ export default defineConfig({
   forbidOnly: CI,
   retries: CI ? 1 : 0,
   reporter: CI ? [['list'], ['html', { open: 'never' }]] : 'list',
+  // The demo journey (P22-05) needs the worker on and the sample data, so the plain run leaves it
+  // out; `pnpm test:e2e:journey` (scripts/e2e-journey.mjs) sets E2E_JOURNEY and runs only it.
+  ...(process.env.E2E_JOURNEY ? {} : { grepInvert: /@journey/ }),
   use: { trace: 'retain-on-failure', screenshot: 'only-on-failure' },
   projects: [
     // Signs the sample staff member and customer in once (e2e/auth.setup.ts) for the other tests.

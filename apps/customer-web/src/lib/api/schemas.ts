@@ -21,23 +21,27 @@ const isoInstant = z.iso.datetime({ offset: true });
 
 export const profileSchema = z.object({
   id: z.uuid(),
-  firstName: z.string().min(1),
-  lastName: z.string().min(1),
   customerType: z.enum(['PERSONAL', 'BUSINESS']),
+  /** null for a business, and for a person whose name is not collected yet. */
+  firstName: z.string().min(1).nullable(),
+  displayName: z.string().min(1).nullable(),
 });
 
-/** GET /v1/me/limits: "Tier, used, remaining" (11 §3.2). */
+/** GET /v1/me/limits: "Tier, used, remaining" (11 §3.2), over a rolling 30 days (06 §6.1). */
 export const limitsSchema = z.object({
-  tier: z.string(),
-  period: z.enum(['MONTH']),
-  limit: moneySchema,
+  tier: z.string().nullable(),
+  period: z.literal('ROLLING_30_DAYS'),
+  /** limit and remaining are null when the limit is set per approval (tier 3). */
+  limit: moneySchema.nullable(),
   used: moneySchema,
-  remaining: moneySchema,
+  remaining: moneySchema.nullable(),
 });
 
 export const walletSchema = z.object({
   currency: z.string().refine(isCurrencyCode),
   balance: moneySchema,
+  /** What can be sent now: the balance less money reserved for transfers (BR-WL-03). */
+  available: moneySchema,
 });
 
 export const RELATIONSHIPS = ['FAMILY', 'FRIEND', 'BUSINESS', 'SELF', 'OTHER'] as const;
@@ -91,11 +95,14 @@ export const customerTransferSchema = z.object({
   id: z.uuid(),
   ref: z.string().regex(/^NX-\d{6}-[A-Z0-9]{6}$/),
   customerStatus: customerStatusSchema,
-  recipient: recipientSchema.pick({
-    name: true,
-    country: true,
-    bankName: true,
-    accountLast4: true,
+  recipient: z.object({
+    name: z.string().min(1),
+    country: z.string().length(2),
+    bankName: z.string().min(1).nullable(),
+    accountLast4: z
+      .string()
+      .regex(/^\d{4}$/)
+      .nullable(),
   }),
   send: moneySchema,
   receive: moneySchema,
@@ -112,6 +119,12 @@ export const customerTransferSchema = z.object({
       'REJECT',
     ]),
   ),
+});
+
+/** GET /v1/customer/transfers/{id}: the transfer, what was paid and its history (rule 12). */
+export const transferDetailSchema = customerTransferSchema.extend({
+  total: moneySchema,
+  timeline: z.array(z.object({ label: z.string(), at: isoInstant })),
 });
 
 export const pageSchema = <T extends z.ZodType>(item: T) =>
@@ -171,6 +184,7 @@ export type Wallet = z.infer<typeof walletSchema>;
 export type Recipient = z.infer<typeof recipientSchema>;
 export type Quote = z.infer<typeof quoteSchema>;
 export type CustomerTransfer = z.infer<typeof customerTransferSchema>;
+export type TransferDetail = z.infer<typeof transferDetailSchema>;
 export type TransferAction = CustomerTransfer['actions'][number];
 export type Purpose = z.infer<typeof purposeSchema>;
 export type PayInMethod = z.infer<typeof payInMethodSchema>;

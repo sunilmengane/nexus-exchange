@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { ConsoleShell } from '../../../components/console-shell';
 import type { StaffProfile } from '../../../lib/api/schemas';
 import { getTenantApi } from '../../../lib/api/tenant-api';
+import { apiConnected, transfersSource } from '../../../lib/api/transfers-source';
 
 const ROLE: Record<StaffProfile['role'], MessageKey> = {
   ADMIN: 'console.role.ADMIN',
@@ -28,7 +29,7 @@ export default async function TenantLayout({
     params,
     api.getTenant(),
     api.getStaffProfile(),
-    api.listTransfers({ limit: 200, filter: 'NEEDS_ACTION' }),
+    transfersSource().list({ limit: 200, filter: 'NEEDS_ACTION', q: '', cursor: null }),
   ]);
   if (tenantSlug !== tenant.slug) notFound();
   const initials = staff.name
@@ -43,6 +44,7 @@ export default async function TenantLayout({
       brandName={tenant.brandName}
       person={{ name: staff.name, initials, role: t(ROLE[staff.role]) }}
       needsActionCount={needsAction.data.length}
+      dataNote={apiConnected() ? t('console.footer.liveData') : t('common.sampleData')}
     >
       {children}
     </ConsoleShell>

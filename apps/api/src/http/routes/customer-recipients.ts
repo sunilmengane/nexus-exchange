@@ -7,7 +7,13 @@ import { AppError, customerRecipientView } from '@nexus/core';
 import { withTenant, type Kysely } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
-import type { NameEnquiryPort } from '../../modules/integrations';
+import type { InviteDeps } from '../../modules/customers';
+import type {
+  CompanyRegistryPort,
+  DocumentPorts,
+  NameEnquiryPort,
+} from '../../modules/integrations';
+import type { SettingsService } from '../../modules/platform-settings';
 import type { IdempotencyStore } from '../../modules/jobs';
 import {
   RELATIONSHIPS,
@@ -30,6 +36,14 @@ export interface CustomerRouteDeps {
   /** C6-02: the bank account name check (mock until the payout provider adapters land). Without it
    *  adding a recipient answers 503 PROVIDER_UNAVAILABLE. */
   nameEnquiry?: NameEnquiryPort;
+  /** C4-01: the company registry (mock until P9-03); without it the business routes answer 503. */
+  registry?: CompanyRegistryPort;
+  /** C4-12: object storage and malware scan (mocks until P10-01-T2 / P10-02); else 503. */
+  documents?: DocumentPorts;
+  /** C4-11: email port and website URL for each person's own ID link; else invites answer 503. */
+  invites?: InviteDeps;
+  /** Platform settings (kyc.kyb_decision_days); the spec default 2 without them. */
+  settings?: Pick<SettingsService, 'get'>;
   /** Idempotency-Key records (rule 5); without it POST /v1/customer/recipients answers 503. */
   idempotency?: IdempotencyStore;
 }

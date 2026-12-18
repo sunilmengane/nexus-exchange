@@ -9,9 +9,11 @@ alter role app_readonly with password 'local_app_readonly_only';
 
 -- P2-01: the sample house tenant the console mock already shows (slug "nexus"), served locally on
 -- localhost and nexus.localhost. Fixed id so tests and fixtures can refer to it.
-insert into tenancy.tenant (id, slug, legal_name, brand_name, country, status, is_house, is_demo, go_live_at)
+-- T3-03: FIRST_LINE, so the sample staff member (TENANT_ADMIN, who holds tenant.compliance.review) can
+-- release a held transfer in the console demo. The default for real tenants stays STATUS_ONLY.
+insert into tenancy.tenant (id, slug, legal_name, brand_name, country, status, is_house, is_demo, go_live_at, compliance_mode)
 values ('10000000-0000-4000-8000-000000000001', 'nexus', 'Nexus Exchange Ltd (sample)', 'Nexus Exchange',
-        'GB', 'LIVE', true, true, now())
+        'GB', 'LIVE', true, true, now(), 'FIRST_LINE')
 on conflict (id) do nothing;
 insert into tenancy.tenant_domain (tenant_id, hostname, type, status, verified_at)
 values ('10000000-0000-4000-8000-000000000001', 'localhost', 'SUBDOMAIN', 'VERIFIED', now()),
@@ -100,3 +102,11 @@ insert into recipient.bank_directory (country, bank_code, name, aliases) values
   ('NG', '035', 'Wema Bank', '{Wema,ALAT}'),
   ('NG', '057', 'Zenith Bank', '{Zenith}')
 on conflict (country, bank_code) do nothing;
+
+-- P22-03: the worker poke (jobs.poke_drain) on the local stack. The database runs in Docker, so it
+-- reaches the API on the host. The token secret is FAKE and local only, the same value as
+-- JOB_TOKEN_SECRET in .env.example. Hosted environments set both by the runbook (ADR-017).
+select vault.create_secret('http://host.docker.internal:3002/internal/jobs/drain', 'jobs_drain_url')
+where not exists (select 1 from vault.secrets where name = 'jobs_drain_url');
+select vault.create_secret('local-only-fake-job-token-secret-0000', 'jobs_token_secret')
+where not exists (select 1 from vault.secrets where name = 'jobs_token_secret');

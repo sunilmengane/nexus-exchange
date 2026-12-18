@@ -2,7 +2,7 @@
 # passed on a push to main, `supabase db push` runs against nexus-staging (GitHub Environment
 # `staging`). A manual run from main with reset=true rebuilds staging's schemas from migrations
 # (15 §8). It never runs seed.sql, which holds local-only role passwords and a published staff login
-# (OQ-70). Until SET-13 (Environment `staging` + secrets) and SET-15 (project nexus-staging) are done,
+# (OQ-82). Until SET-13 (Environment `staging` + secrets) and SET-15 (project nexus-staging) are done,
 # every run ends at the first step with a notice, so main stays green.
 # Vercel still deploys staging from Git on its own, not after this job (issue #115).
 name: deploy-staging

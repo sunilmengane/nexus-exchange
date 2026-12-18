@@ -3,7 +3,12 @@ export {
   RECIPIENT_FIELD,
   RELATIONSHIPS,
   listRecipients,
+  pinnedRecipient,
+  pinnedRecipients,
+  recipientForTransfer,
   type CustomerRecipient,
+  type PinnedRecipient,
+  type RecipientForTransfer,
   type Relationship,
 } from './list-recipients';
 export {
@@ -15,3 +20,6 @@ export {
   type Bank,
   type NewRecipient,
 } from './add-recipient';
+export { recipientScreeningSubject } from './screening-subject';
+export { recipientPayoutDetails } from './payout-details';
+export { recipientNameChecked } from './name-check';

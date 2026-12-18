@@ -1,7 +1,8 @@
 // story: P22-03-T2/T3 · 08 §5.1–5.2 · 09 §14 · EC-RT-01, EC-RT-03 · CLAUDE.md rule 6
 // Drains the pgmq queues as app_platform. For each message, every consumer subscribed to its event
 // type runs in its own transaction together with a jobs.processed_event row, so a message seen
-// again (after a crash or timeout, EC-RT-01) is a no-op for consumers that already handled it.
+// again (after a crash or timeout, EC-RT-01) is a no-op for consumers that already handled it. A
+// consumer that calls a provider owns its transactions instead (RunConsumer).
 // A handled message is archived (kept in the queue's archive table); one that fails stays and
 // reappears after the visibility timeout; after 5 reads it moves to q_dead with an alert
 // (EC-RT-03). Work stops at the time budget so the function ends inside Vercel's limit.
@@ -27,14 +28,33 @@ export interface OutboxMessage {
   readonly created_at: string;
 }
 
-export interface Consumer<DB = unknown> {
+interface Subscription {
   /** Stable name; part of the dedupe key, so never rename a live consumer. */
   readonly name: string;
   readonly queue: string;
   readonly eventTypes: readonly string[];
+}
+
+/** The default: all of the work is database work, done in one transaction. */
+export interface HandleConsumer<DB = unknown> extends Subscription {
   /** Runs inside the transaction that also records the event as processed. Must be idempotent. */
   handle(event: OutboxMessage, trx: Transaction<DB>): Promise<void>;
+  readonly run?: never;
 }
+
+/** For work that calls a provider (07 §0: record intent and commit, call, record the result). */
+export interface RunConsumer<DB = unknown> extends Subscription {
+  /**
+   * Opens its own transactions on the app_platform pool. It is recorded as processed only after it
+   * returns, so after a crash or an error it runs again, and two runs can overlap: every
+   * transaction must lock and check the current state first, and a provider call must carry a
+   * deterministic reference.
+   */
+  run(event: OutboxMessage, db: Kysely<DB>): Promise<void>;
+  readonly handle?: never;
+}
+
+export type Consumer<DB = unknown> = HandleConsumer<DB> | RunConsumer<DB>;
 
 export interface DrainOptions {
   consumers: readonly Consumer[];
@@ -150,6 +170,10 @@ async function handleMessage(
       throw new Error(event ? `no consumer for ${event.event_type}` : 'malformed message');
     }
     for (const consumer of subscribed) {
+      if (consumer.run) {
+        await runOwnTransactions(db, consumer, event);
+        continue;
+      }
       await withPlatform(db, SYSTEM, async (trx) => {
         const first = await sql<{ event_id: string }>`
           insert into jobs.processed_event (consumer, event_id)
@@ -167,6 +191,20 @@ async function handleMessage(
     await finishRun(db, runId, 'FAILED', errorLabel(error));
     return false;
   }
+}
+
+async function runOwnTransactions(
+  db: Kysely<unknown>,
+  consumer: RunConsumer,
+  event: OutboxMessage,
+): Promise<void> {
+  const done = await sql`
+    select 1 from jobs.processed_event
+    where consumer = ${consumer.name} and event_id = ${event.event_id}`.execute(db);
+  if (done.rows.length > 0) return; // already handled (EC-RT-01)
+  await consumer.run(event, db);
+  await sql`insert into jobs.processed_event (consumer, event_id)
+    values (${consumer.name}, ${event.event_id}) on conflict do nothing`.execute(db);
 }
 
 async function deadLetter(

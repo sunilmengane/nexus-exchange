@@ -54,9 +54,12 @@ const sections: NavSection[] = [
 
 export function CustomerShell({
   person,
+  sample,
   children,
 }: {
   person: { name: string; initials: string; role: string };
+  /** True when the pages show sample data (no API configured). */
+  sample: boolean;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -82,7 +85,7 @@ export function CustomerShell({
       footer={
         <>
           <p>{t('customer.shell.footer')}</p>
-          <p>{t('common.sampleData')}</p>
+          {sample ? <p>{t('common.sampleData')}</p> : null}
         </>
       }
       topbar={

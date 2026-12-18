@@ -5,6 +5,8 @@
 // Emails use the reserved .test domain. Re-running changes nothing.
 import { createDatabase, sql, type Kysely } from '@nexus/db';
 import { loginAlias } from '../src/modules/identity';
+import { MOCK_PAYOUT_PARTNER } from '../src/modules/integrations';
+import { LedgerService } from '../src/modules/ledger';
 import {
   encryptField,
   ensureTenantDataKey,
@@ -21,6 +23,8 @@ export const SAMPLE_CUSTOMER_LOGIN = {
 } as const;
 
 const TENANT = '10000000-0000-4000-8000-000000000001';
+/** FAKE opening float at the mock payout partner: NGN 500,000,000.00. */
+const OPENING_PREFUND_NGN = 50_000_000_000n;
 
 function env(name: string): string {
   const value = process.env[name];
@@ -156,7 +160,39 @@ async function seed(admin: Kysely<unknown>) {
   const aliasKey = env('LOGIN_ALIAS_KEY');
   const platformDomain = env('PLATFORM_DOMAIN');
   await admin.transaction().execute(async (trx) => {
+    // P4-01: currency delivered to the mock partner's prefund (10 §3 P-04), so payouts can be paid.
+    // The idempotency key makes re-running post nothing.
+    const account = (template: 'PAYOUT_PREFUND' | 'FX_PROVIDER') =>
+      LedgerService.resolvePlatformAccount(trx, template, {
+        currency: 'NGN',
+        ...(template === 'PAYOUT_PREFUND' ? { partner: MOCK_PAYOUT_PARTNER } : {}),
+      });
+    await LedgerService.postPlatform(trx, {
+      idempotencyKey: 'TREASURY_PREFUND:local-opening',
+      eventType: 'TREASURY_PREFUND',
+      tenantId: null,
+      reference: { type: 'treasury', id: 'local-opening' },
+      lines: [
+        {
+          account: await account('PAYOUT_PREFUND'),
+          side: 'DEBIT',
+          amountMinor: OPENING_PREFUND_NGN,
+          currency: 'NGN',
+        },
+        {
+          account: await account('FX_PROVIDER'),
+          side: 'CREDIT',
+          amountMinor: OPENING_PREFUND_NGN,
+          currency: 'NGN',
+        },
+      ],
+    });
+
     await ensureTenantDataKey(trx, provider, TENANT);
+    // T3-03: the demo tenant reviews its own holds, so sample staff can release one in the console.
+    await sql`update tenancy.tenant set compliance_mode = 'FIRST_LINE' where id = ${TENANT}`.execute(
+      trx,
+    );
     const { rows } = await sql<{ wrapped_key: string }>`
       select wrapped_key from platform.tenant_data_key where tenant_id = ${TENANT}`.execute(trx);
     const keys = tenantKeys(TENANT, await provider.unwrap(rows[0]?.wrapped_key ?? ''));
@@ -225,6 +261,10 @@ async function seed(admin: Kysely<unknown>) {
       [1, 'Mama', 'Adebayo', '058', 'GTBank', '0123456785', 'FAMILY', true],
       [2, 'Kunle', 'Adebayo', '044', 'Access Bank', '0987654326', 'FAMILY', false],
       [3, 'Ngozi', 'Eze', '057', 'Zenith Bank', '1122334457', 'FRIEND', false],
+      // P22-05 demo: the mock screening holds any transfer whose recipient surname is "Sanction"
+      // (mocks/screening.ts) and the mock name enquiry cannot return that name, so the demo's held
+      // transfer uses this recipient, saved as verified. FAKE name and account number.
+      [4, 'Test', 'Sanction', '058', 'GTBank', '0001234515', 'OTHER', false],
     ] as const;
     for (const [
       n,
@@ -252,6 +292,12 @@ async function seed(admin: Kysely<unknown>) {
           ${bankName}, ${encryptField(keys, 'recipient_account_number', account)},
           ${account.slice(-4)}, 'VERIFIED')`.execute(trx);
     }
+
+    // P22-05 demo: the console shows a residence country, so active individuals get one (FAKE data,
+    // UK senders); nothing is changed once a country is on file.
+    await sql`update customer.customer set residence_country = 'GB'
+              where tenant_id = ${TENANT} and type = 'INDIVIDUAL' and status = 'ACTIVE'
+                and residence_country is null`.execute(trx);
 
     // Tunde can sign in on the customer website (C2-03): password and an authenticator (TOTP)
     // factor whose secret is published here. FAKE and local only, like the staff member in seed.sql.
