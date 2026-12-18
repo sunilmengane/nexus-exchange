@@ -9,6 +9,8 @@ export class PayError extends Error {
     readonly code: string,
     readonly status: number,
     readonly retryAfter: string | null = null,
+    /** P1-03: set with STEP_UP_REQUIRED, the challenge to answer. */
+    readonly challengeId: string | null = null,
   ) {
     super(code);
     this.name = 'PayError';
@@ -16,11 +18,16 @@ export class PayError extends Error {
 }
 
 async function problemOf(res: Response): Promise<PayError> {
-  const body = (await res.json().catch(() => ({}))) as { code?: unknown; retryAfter?: unknown };
+  const body = (await res.json().catch(() => ({}))) as {
+    code?: unknown;
+    retryAfter?: unknown;
+    challengeId?: unknown;
+  };
   return new PayError(
     typeof body.code === 'string' ? body.code : 'UNKNOWN',
     res.status,
     typeof body.retryAfter === 'string' ? body.retryAfter : null,
+    typeof body.challengeId === 'string' ? body.challengeId : null,
   );
 }
 
@@ -56,10 +63,16 @@ export async function payByCard(
   card: CardChoice,
   returnUrl: string,
   idempotencyKey: string,
+  /** The token from a completed step-up (OQ-72), on the repeat after STEP_UP_REQUIRED. */
+  stepUpToken?: string,
 ): Promise<PayOutcome> {
   const res = await fetch(`/api/transfers/${encodeURIComponent(transferId)}/payment`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'idempotency-key': idempotencyKey },
+    headers: {
+      'content-type': 'application/json',
+      'idempotency-key': idempotencyKey,
+      ...(stepUpToken ? { 'x-step-up-token': stepUpToken } : {}),
+    },
     body: JSON.stringify({ method: 'CARD', card, returnUrl }),
   });
   if (!res.ok) throw await problemOf(res);

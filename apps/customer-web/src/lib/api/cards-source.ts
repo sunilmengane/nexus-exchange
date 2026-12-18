@@ -61,12 +61,14 @@ export async function payTransfer(
   id: string,
   body: unknown,
   idempotencyKey: string,
+  stepUpToken?: string,
 ): Promise<Response> {
   return relay(
     await callApi(`/v1/customer/transfers/${encodeURIComponent(id)}/payment`, {
       method: 'POST',
       body,
       idempotencyKey,
+      ...(stepUpToken ? { stepUpToken } : {}),
     }),
   );
 }

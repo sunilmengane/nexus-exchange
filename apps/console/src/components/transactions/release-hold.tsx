@@ -2,26 +2,51 @@
 // story: T3-03 · screen: T02 drawer · 04b T4-03 · rules 12, 14 · The Release button and its reason
 // field for a screening hold. Rendered only when the API's `actions` array offers RELEASE. The reason
 // goes to the audit log, never to the customer. The Idempotency-Key is made once when the form
-// appears, so a double click or a retried submit releases once.
+// appears, so a double click or a retried submit releases once. A release is a 🔐 action (OQ-80): the
+// first try is answered with a code that was emailed to the staff member; they enter it here and the
+// release is repeated once with the step-up token.
 import { t } from '@nexus/i18n';
 import { Alert, Button, Card, FieldError, FieldHint, Input, Label } from '@nexus/ui';
-import { useActionState, useEffect, useId, useState } from 'react';
+import { StepUpForm, type StepUpResult } from '@nexus/web-auth/step-up';
+import { startTransition, useActionState, useEffect, useId, useState } from 'react';
 
 export interface ReleaseState {
   /** i18n key of what went wrong; null before the first try. */
   /** True once the API accepted the release. */
   released?: boolean;
-  error: 'reason' | 'notFirstLine' | 'notAllowed' | 'notReleasable' | 'generic' | null;
+  error: 'reason' | 'notFirstLine' | 'notAllowed' | 'notReleasable' | 'generic' | 'stepUp' | null;
+  /** With error 'stepUp': the challenge the emailed code answers. */
+  challengeId?: string;
 }
 export type ReleaseAction = (state: ReleaseState, form: FormData) => Promise<ReleaseState>;
+export type ReleaseVerify = (challengeId: string, code: string) => Promise<StepUpResult>;
 
-export function ReleaseHold({ transferId, action }: { transferId: string; action: ReleaseAction }) {
+export function ReleaseHold({
+  transferId,
+  action,
+  verifyCode,
+}: {
+  transferId: string;
+  action: ReleaseAction;
+  verifyCode?: ReleaseVerify | undefined;
+}) {
   const id = useId();
   const newKey = () => `console-release-${crypto.randomUUID()}`;
   const [key, setKey] = useState(newKey);
   // Controlled, so a failed attempt does not wipe what the reviewer wrote (forms reset after an action).
   const [reason, setReason] = useState('');
   const [state, submit, pending] = useActionState(action, { error: null });
+  // The staff member can back out of the code step; any new answer from the server shows again.
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => setDismissed(false), [state]);
+  const send = (stepUpToken?: string) => {
+    const form = new FormData();
+    form.set('transferId', transferId);
+    form.set('idempotencyKey', key);
+    form.set('reason', reason);
+    if (stepUpToken) form.set('stepUpToken', stepUpToken);
+    startTransition(() => submit(form));
+  };
   // A failed attempt may have been stored under its key; a retry is a new request, so it gets a
   // new key. (A successful one keeps its key: a resubmit of the same form replays it.)
   useEffect(() => {
@@ -32,6 +57,19 @@ export function ReleaseHold({ transferId, action }: { transferId: string; action
       <Alert tone="success" className="mb-4" role="status">
         {t('console.txd.release.done')}
       </Alert>
+    );
+  }
+  if (state.error === 'stepUp' && state.challengeId && verifyCode && !dismissed) {
+    const challengeId = state.challengeId;
+    return (
+      <div className="mb-4">
+        <StepUpForm
+          verify={(code) => verifyCode(challengeId, code)}
+          onVerified={(token) => send(token)}
+          onRestart={() => send()}
+          onCancel={() => setDismissed(true)}
+        />
+      </div>
     );
   }
   return (
@@ -61,8 +99,10 @@ export function ReleaseHold({ transferId, action }: { transferId: string; action
         </div>
         {state.error === 'reason' ? (
           <FieldError>{t('console.txd.release.error.reason')}</FieldError>
-        ) : state.error ? (
-          <Alert tone="danger">{t(`console.txd.release.error.${state.error}`)}</Alert>
+        ) : state.error && !dismissed ? (
+          <Alert tone="danger">
+            {t(`console.txd.release.error.${state.error === 'stepUp' ? 'generic' : state.error}`)}
+          </Alert>
         ) : null}
         <div>
           <Button type="submit" disabled={pending}>

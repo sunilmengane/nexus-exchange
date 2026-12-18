@@ -5,6 +5,7 @@
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { createSupabaseServer } from '@nexus/web-auth/server';
+import { challengeOf, stepUpResultOf, type StepUpResult } from '@nexus/web-auth/step-up';
 import {
   pageSchema,
   tenantTransferDetailSchema,
@@ -17,7 +18,9 @@ import { getTenantApi, type TransferFilter } from './tenant-api';
 
 export type ReleaseOutcome =
   | { ok: true }
-  | { ok: false; error: 'reason' | 'notFirstLine' | 'notAllowed' | 'notReleasable' | 'generic' };
+  | { ok: false; error: 'reason' | 'notFirstLine' | 'notAllowed' | 'notReleasable' | 'generic' }
+  /** 🔐 (OQ-80): a code was emailed to the staff member; answer it, then release again with the token. */
+  | { ok: false; error: 'stepUp'; challengeId: string };
 
 export interface TransfersSource {
   list(params: {
@@ -33,7 +36,14 @@ export interface TransfersSource {
   counts(q: string): Promise<{ counts: Record<TransferFilter, number>; cap: number }>;
   /** Null when unknown or another tenant's (404). */
   get(id: string, options?: { background?: boolean }): Promise<TenantTransferDetail | null>;
-  release(id: string, reason: string, idempotencyKey: string): Promise<ReleaseOutcome>;
+  release(
+    id: string,
+    reason: string,
+    idempotencyKey: string,
+    stepUpToken?: string,
+  ): Promise<ReleaseOutcome>;
+  /** Checks the emailed step-up code (POST /v1/me/step-up/{id}/verify). */
+  verifyStepUp(challengeId: string, code: string): Promise<StepUpResult>;
 }
 
 async function accessToken(): Promise<string> {
@@ -83,20 +93,35 @@ function httpSource(baseUrl: string): TransfersSource {
       if (!res.ok) throw new Error(`API /v1/tenant/transfers/{id} answered ${res.status}`);
       return tenantTransferDetailSchema.parse(await res.json());
     },
-    release: async (id, reason, idempotencyKey) => {
+    release: async (id, reason, idempotencyKey, stepUpToken) => {
       const res = await request(`/v1/tenant/transfers/${encodeURIComponent(id)}/release`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'idempotency-key': idempotencyKey },
+        headers: {
+          'content-type': 'application/json',
+          'idempotency-key': idempotencyKey,
+          ...(stepUpToken ? { 'x-step-up-token': stepUpToken } : {}),
+        },
         body: JSON.stringify({ reason }),
       });
       if (res.ok) return { ok: true };
-      const code = z.object({ code: z.string() }).safeParse(await res.json().catch(() => null));
+      const problem: unknown = await res.json().catch(() => null);
+      const challengeId = challengeOf(res.status, problem);
+      if (challengeId) return { ok: false, error: 'stepUp', challengeId };
+      const code = z.object({ code: z.string() }).safeParse(problem);
       const name = code.success ? code.data.code : '';
       if (res.status === 400) return { ok: false, error: 'reason' };
       if (name === 'FEATURE_NOT_ENABLED') return { ok: false, error: 'notFirstLine' };
       if (res.status === 403) return { ok: false, error: 'notAllowed' };
       if (res.status === 404 || res.status === 409) return { ok: false, error: 'notReleasable' };
       return { ok: false, error: 'generic' };
+    },
+    verifyStepUp: async (challengeId, code) => {
+      const res = await request(`/v1/me/step-up/${encodeURIComponent(challengeId)}/verify`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      return stepUpResultOf(res.status, await res.json().catch(() => null));
     },
   };
 }
@@ -135,6 +160,7 @@ function mockSource(): TransfersSource {
     },
     get: (id) => api.getTransfer(id),
     release: async () => ({ ok: false, error: 'notAllowed' }),
+    verifyStepUp: async () => ({ kind: 'error' }),
   };
 }
 

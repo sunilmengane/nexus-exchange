@@ -11,6 +11,7 @@
 import { formatMoney, toMinor } from '@nexus/core';
 import { t, type MessageKey } from '@nexus/i18n';
 import { Alert, Button, Card, Input, Label, MoneyText } from '@nexus/ui';
+import { StepUpForm } from '@nexus/web-auth/step-up';
 import { Check, CreditCard, Lock } from 'lucide-react';
 import NextLink from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -24,11 +25,14 @@ import {
   tokeniseCard,
   type CardChoice,
 } from '../../lib/pay/card-client';
+import { verifyStepUpCode } from '../../lib/step-up/client';
 import { CardDeclined, brandName } from './card-declined';
 
 type Phase =
   | { kind: 'form' }
   | { kind: 'paying' }
+  // P1-03 (OQ-72): the API asked for a code that was emailed to the customer before it takes the money.
+  | { kind: 'stepUp'; challengeId: string }
   | { kind: 'done'; status: 'CAPTURED' | 'PROCESSING' }
   | {
       kind: 'declined';
@@ -79,6 +83,11 @@ export function CardPaymentForm(props: Props) {
   const [phase, setPhase] = useState<Phase>({ kind: 'form' });
   // Rule 5: one Idempotency-Key per payment attempt; a retried tap reuses it.
   const attempt = useRef<{ body: string; key: string } | null>(null);
+  // The payment that is waiting for the step-up code: repeated with the same key and the token.
+  const pending = useRef<{
+    card: CardChoice;
+    shown: { brand: string; last4: string } | null;
+  } | null>(null);
 
   const keyFor = (body: unknown) => {
     const text = JSON.stringify(body);
@@ -136,10 +145,19 @@ export function CardPaymentForm(props: Props) {
         return;
       }
     }
+    await submitPayment(card, shown);
+  }
+
+  /** Sends the payment; `stepUpToken` is set on the one repeat after the customer entered the code. */
+  async function submitPayment(
+    card: CardChoice,
+    shown: { brand: string; last4: string } | null,
+    stepUpToken?: string,
+  ) {
     setPhase({ kind: 'paying' });
     const returnUrl = new URL(props.doneHref, window.location.origin).toString();
     try {
-      const outcome = await payByCard(props.transferId, card, returnUrl, keyFor(card));
+      const outcome = await payByCard(props.transferId, card, returnUrl, keyFor(card), stepUpToken);
       if (outcome.status === 'REQUIRES_ACTION' && outcome.redirectUrl) {
         window.location.assign(outcome.redirectUrl);
         return;
@@ -158,6 +176,11 @@ export function CardPaymentForm(props: Props) {
         return;
       }
       const code = error instanceof PayError ? error.code : 'UNKNOWN';
+      if (code === 'STEP_UP_REQUIRED' && error instanceof PayError && error.challengeId) {
+        pending.current = { card, shown };
+        setPhase({ kind: 'stepUp', challengeId: error.challengeId });
+        return;
+      }
       if (code === 'CARD_DECLINED' || code === 'CARD_TEMPORARILY_BLOCKED') {
         setPhase({
           kind: 'declined',
@@ -196,6 +219,23 @@ export function CardPaymentForm(props: Props) {
           </Button>
         ) : null}
       </Card>
+    );
+  }
+
+  if (phase.kind === 'stepUp') {
+    const { challengeId } = phase;
+    const waiting = pending.current;
+    return (
+      <StepUpForm
+        verify={(code) => verifyStepUpCode(challengeId, code)}
+        onVerified={(token) => {
+          if (waiting) void submitPayment(waiting.card, waiting.shown, token);
+        }}
+        onRestart={() => {
+          if (waiting) void submitPayment(waiting.card, waiting.shown);
+        }}
+        onCancel={() => setPhase({ kind: 'form' })}
+      />
     );
   }
 
