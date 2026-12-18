@@ -15,6 +15,7 @@ import {
   type TenantTransfer,
 } from './schemas';
 import { getTenantApi, type CustomerFilter } from './tenant-api';
+import { transfersSource } from './transfers-source';
 
 export const CUSTOMER_CHIPS = [
   'ALL',
@@ -84,8 +85,8 @@ function httpSource(baseUrl: string): CustomersSource {
         '/v1/tenant/customers/counts',
       ),
     get: (id) => call(`/v1/tenant/customers/${encodeURIComponent(id)}`, tenantCustomerDetailSchema),
-    // Transfers arrive with P4 (no /v1/tenant/transfers yet): a real customer has none to show.
-    transfersOf: async () => ({ data: [], nextCursor: null }),
+    transfersOf: (customerId) =>
+      transfersSource().list({ customerId, filter: 'ALL', q: '', cursor: null, limit: 50 }),
   };
 }
 

@@ -27,6 +27,7 @@ export function ConsoleShell({
   brandName,
   person,
   needsActionCount,
+  dataNote,
   children,
 }: {
   tenantSlug: string;
@@ -34,6 +35,8 @@ export function ConsoleShell({
   person: { name: string; initials: string; role: string };
   /** Transfers that need a person (T02 "Needs action"), shown as the nav badge. */
   needsActionCount: number;
+  /** What in the console is still sample data (the footer note). */
+  dataNote: string;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -88,7 +91,7 @@ export function ConsoleShell({
       footer={
         <>
           <p>{t('console.footer')}</p>
-          <p>{t('common.sampleData')}</p>
+          <p>{dataNote}</p>
         </>
       }
       topbar={

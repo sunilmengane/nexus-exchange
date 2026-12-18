@@ -14,6 +14,7 @@ import {
   tenantKeyring,
   tenantKeys,
 } from '../../security';
+import { createIdempotencyStore, type IdempotencyDb } from '../../modules/jobs';
 import { listTenantTransfers } from '../../modules/transfers';
 import { databaseActorResolver } from '../auth';
 
@@ -235,6 +236,7 @@ beforeAll(async () => {
     tenant: {
       db,
       keyring: tenantKeyring(provider),
+      idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
       auth: {
         // The bearer token is the auth user id here; real signature checks are in auth.test.ts.
         verifyToken: async (token) => ({ authUserId: token.split('.')[1] ?? '', aal }),
@@ -525,5 +527,216 @@ describe('search and damaged data (T3-01 review)', () => {
                 where id = ${version.id}::uuid`.execute(admin);
       logged.mockRestore();
     }
+  });
+});
+
+describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
+  const REASON = 'Checked: a different person';
+  let n = 0;
+
+  const mode = (tenant: string, value: 'FIRST_LINE' | 'STATUS_ONLY') =>
+    sql`update tenancy.tenant set compliance_mode = ${value} where id = ${tenant}`.execute(admin);
+
+  /** A transfer ON_HOLD with a complete potential match, as screening leaves it. */
+  async function held(
+    check: 'OPEN' | 'INCOMPLETE' | 'DECIDED' | 'CLEAR' | 'NONE' = 'OPEN',
+  ): Promise<string> {
+    const id = randomUUID();
+    const { rows } = await sql<{ wrapped_key: string }>`
+      select wrapped_key from platform.tenant_data_key where tenant_id = ${TENANT_A}`.execute(
+      admin,
+    );
+    const keys = tenantKeys(TENANT_A, await provider.unwrap(rows[0]?.wrapped_key ?? ''));
+    await seedTransfer(id, TENANT_A, CUSTOMER_A, keys, { minutesAgo: 1, last: 'Sanction' });
+    for (const [event, to] of HELD_PATH) await move(id, event, to);
+    if (check === 'CLEAR') {
+      await sql`insert into compliance.transfer_check (tenant_id, transfer_id, outcome)
+                values (${TENANT_A}, ${id}, 'CLEAR')`.execute(admin);
+    } else if (check !== 'NONE') {
+      await sql`insert into compliance.transfer_check (tenant_id, transfer_id, outcome, complete)
+                values (${TENANT_A}, ${id}, 'POTENTIAL_MATCH', ${check !== 'INCOMPLETE'})`.execute(
+        admin,
+      );
+    }
+    if (check === 'DECIDED') {
+      await sql`update compliance.transfer_check set decided_by = ${ADMIN_A.account},
+                decision_reason = 'Earlier decision' where transfer_id = ${id}`.execute(admin);
+    }
+    return id;
+  }
+  const release = (
+    who: { auth: string },
+    id: string,
+    body: unknown = { reason: REASON },
+    key: string | null = `rel-${++n}-${randomUUID()}`,
+  ) =>
+    app.request(`/v1/tenant/transfers/${id}/release`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer a.${who.auth}.b`,
+        'content-type': 'application/json',
+        ...(key ? { 'idempotency-key': key } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+  const statusOf = async (id: string) =>
+    (
+      await sql<{ status: string }>`select status from transfer.transfer where id = ${id}`.execute(
+        admin,
+      )
+    ).rows[0]?.status;
+  const actionsOf = async (who: { auth: string }, id: string) =>
+    ((await json(await get(who, `/v1/tenant/transfers/${id}`))).actions ?? null) as string[] | null;
+
+  beforeAll(async () => {
+    await mode(TENANT_A, 'FIRST_LINE');
+  });
+  afterAll(async () => {
+    await mode(TENANT_A, 'STATUS_ONLY');
+  });
+
+  it('release moves ON_HOLD to READY_FOR_FX, audits the reason and queues the next step', async () => {
+    const id = await held();
+    expect(await actionsOf(ADMIN_A, id)).toEqual(['RELEASE']);
+    const res = await release(ADMIN_A, id);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id, actions: [] });
+    expect(await statusOf(id)).toBe('READY_FOR_FX');
+    const audit = await sql<{ reason: string; actor_id: string }>`
+      select reason, actor_id from audit.audit_event
+      where target_id = ${id} and action = 'transfer.release'`.execute(admin);
+    expect(audit.rows).toEqual([{ reason: REASON, actor_id: ADMIN_A.account }]);
+    const queued = await sql`select 1 from jobs.outbox_event
+      where aggregate_id = ${id} and event_type = 'transfer.release'`.execute(admin);
+    expect(queued.rows).toHaveLength(1);
+  });
+
+  it('without permission 403 and no action offered', async () => {
+    const id = await held();
+    expect(await actionsOf(SUPPORT_A, id)).toEqual([]);
+    const res = await release(SUPPORT_A, id);
+    expect(res.status).toBe(403);
+    expect(await statusOf(id)).toBe('ON_HOLD');
+  });
+
+  it('a tenant that is not first-line offers no release and refuses it', async () => {
+    const id = await held();
+    await mode(TENANT_A, 'STATUS_ONLY');
+    try {
+      expect(await actionsOf(ADMIN_A, id)).toEqual([]);
+      const res = await release(ADMIN_A, id);
+      expect(res.status).toBe(403);
+      expect((await json(res)).code).toBe('FEATURE_NOT_ENABLED');
+    } finally {
+      await mode(TENANT_A, 'FIRST_LINE');
+    }
+    expect(await statusOf(id)).toBe('ON_HOLD');
+  });
+
+  it('releasing a transfer that is not held is refused', async () => {
+    const res = await release(ADMIN_A, ids.delivered);
+    expect(res.status).toBe(409);
+    expect((await json(res)).code).toBe('INVALID_STATE_TRANSITION');
+    // A frozen transfer reads as a hold but is not a screening hold (BR-TR-20): not releasable here.
+    expect((await release(ADMIN_A, ids.frozen)).status).toBe(409);
+    expect(await actionsOf(ADMIN_A, ids.frozen)).toEqual([]);
+    expect(await actionsOf(ADMIN_A, ids.delivered)).toEqual([]);
+    expect(await statusOf(ids.frozen)).toBe('FROZEN');
+  });
+
+  it('another tenant’s transfer is 404', async () => {
+    await mode(TENANT_B, 'FIRST_LINE');
+    try {
+      const id = await held();
+      const res = await release(ADMIN_B, id);
+      expect(res.status).toBe(404);
+      expect(await statusOf(id)).toBe('ON_HOLD');
+    } finally {
+      await mode(TENANT_B, 'STATUS_ONLY');
+    }
+  });
+
+  it('needs an Idempotency-Key and a reason of at least 10 characters', async () => {
+    const id = await held();
+    expect((await release(ADMIN_A, id, { reason: REASON }, null)).status).toBe(400);
+    expect((await release(ADMIN_A, id, { reason: 'too short' })).status).toBe(400);
+    expect((await release(ADMIN_A, id, {})).status).toBe(400);
+    expect(await statusOf(id)).toBe('ON_HOLD');
+  });
+
+  it('refuses an AAL1 session', async () => {
+    const id = await held();
+    aal = 'aal1';
+    try {
+      expect((await json(await release(ADMIN_A, id))).code).toBe('MFA_REQUIRED');
+    } finally {
+      aal = 'aal2';
+    }
+    expect(await statusOf(id)).toBe('ON_HOLD');
+  });
+
+  it('the same Idempotency-Key releases once', async () => {
+    const id = await held();
+    const key = `same-${randomUUID()}`;
+    const first = await release(ADMIN_A, id, { reason: REASON }, key);
+    const again = await release(ADMIN_A, id, { reason: REASON }, key);
+    expect(first.status).toBe(200);
+    expect(again.status).toBe(200);
+    expect(again.headers.get('idempotent-replayed')).toBe('true');
+    const audit = await sql`select 1 from audit.audit_event
+      where target_id = ${id} and action = 'transfer.release'`.execute(admin);
+    expect(audit.rows).toHaveLength(1);
+    const queued = await sql`select 1 from jobs.outbox_event
+      where aggregate_id = ${id} and event_type = 'transfer.release'`.execute(admin);
+    expect(queued.rows).toHaveLength(1);
+  });
+
+  it.each(['INCOMPLETE', 'DECIDED', 'CLEAR', 'NONE'] as const)(
+    'a hold nobody can decide (%s) offers no RELEASE and a POST is 409',
+    async (check) => {
+      const id = await held(check);
+      expect(await actionsOf(ADMIN_A, id)).toEqual([]);
+      const res = await release(ADMIN_A, id);
+      expect(res.status).toBe(409);
+      expect((await json(res)).code).toBe('INVALID_STATE_TRANSITION');
+      expect(await statusOf(id)).toBe('ON_HOLD');
+    },
+  );
+
+  it('two releases with different keys at once: one wins, the other is 409', async () => {
+    const id = await held();
+    const [a, b] = await Promise.all([release(ADMIN_A, id), release(ADMIN_A, id)]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(await statusOf(id)).toBe('READY_FOR_FX');
+    const audit = await sql`select 1 from audit.audit_event
+      where target_id = ${id} and action = 'transfer.release'`.execute(admin);
+    expect(audit.rows).toHaveLength(1);
+  });
+});
+
+describe('GET /v1/tenant/transfers/counts (T3-02)', () => {
+  const searches = async () =>
+    (
+      await sql`select 1 from audit.audit_event where action = 'transfer.search'
+                and actor_id = ${SUPPORT_A.account}`.execute(admin)
+    ).rows.length;
+
+  it('counts every chip in one call and writes no search audit', async () => {
+    const before = await searches();
+    const res = await get(SUPPORT_A, '/v1/tenant/transfers/counts?q=sanction');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { counts: Record<string, number>; cap: number };
+    expect(body.cap).toBe(200);
+    expect(body.counts.ALL).toBeGreaterThanOrEqual(1);
+    expect(body.counts.ON_HOLD).toBeGreaterThanOrEqual(1);
+    expect(body.counts.ALL).toBeGreaterThanOrEqual(body.counts.ON_HOLD ?? 0);
+    expect(await searches()).toBe(before);
+    // The list call itself is the one audited search.
+    await get(SUPPORT_A, '/v1/tenant/transfers?q=sanction');
+    expect(await searches()).toBe(before + 1);
+  });
+
+  it('403 without the permission', async () => {
+    expect((await get(MARKETING_A, '/v1/tenant/transfers/counts')).status).toBe(403);
   });
 });

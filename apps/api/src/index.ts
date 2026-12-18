@@ -234,6 +234,7 @@ const app = createApp({
           },
           keyring,
           ...(settings ? { settings } : {}),
+          idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
         },
         // C6-01: the customer's own routes, same pool, verifier and keyring.
         customer: {

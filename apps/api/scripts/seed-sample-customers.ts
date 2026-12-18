@@ -189,6 +189,10 @@ async function seed(admin: Kysely<unknown>) {
     });
 
     await ensureTenantDataKey(trx, provider, TENANT);
+    // T3-03: the demo tenant reviews its own holds, so sample staff can release one in the console.
+    await sql`update tenancy.tenant set compliance_mode = 'FIRST_LINE' where id = ${TENANT}`.execute(
+      trx,
+    );
     const { rows } = await sql<{ wrapped_key: string }>`
       select wrapped_key from platform.tenant_data_key where tenant_id = ${TENANT}`.execute(trx);
     const keys = tenantKeys(TENANT, await provider.unwrap(rows[0]?.wrapped_key ?? ''));

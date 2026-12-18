@@ -11,6 +11,8 @@ export interface Chip {
   value: string;
   label: string;
   count: number;
+  /** The count stopped at a cap: shown as "200+". */
+  capped?: boolean;
 }
 
 export function ListToolbar({
@@ -47,6 +49,7 @@ export function ListToolbar({
                   {chip.label}
                   <span className={active ? 'opacity-75' : 'text-muted-foreground'}>
                     {chip.count.toLocaleString('en-GB')}
+                    {chip.capped ? '+' : ''}
                   </span>
                 </NextLink>
               </li>
