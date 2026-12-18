@@ -6,7 +6,7 @@
 //      can be paid, pay-in method on), the quote locked as a new snapshot (BR-QT-02), the transfer
 //      created AWAITING_PAYMENT through the state machine with its NX reference, the recipient
 //      version pinned (BR-RC-05), an outbox event and an audit event.
-// Paying (pay-in) is the next step; the 24 h payment timeout job arrives with the timers (P4-03).
+// Paying (pay-in) is the next step; the payment timeout is set from the create event (P4-03).
 import {
   AppError,
   customerStatusView,
@@ -39,9 +39,6 @@ export const PURPOSES = [
 ] as const;
 export const PAY_IN_METHODS = ['OPEN_BANKING', 'CARD', 'WALLET'] as const;
 export type PayInMethod = (typeof PAY_IN_METHODS)[number];
-
-/** 07 §1.3: no payment within 24 h -> EXPIRED. */
-export const PAYMENT_TIMEOUT_HOURS = 24;
 
 const PAY_IN_SETTING = {
   OPEN_BANKING: 'payin.ob',
@@ -200,6 +197,8 @@ export async function createTransfer(
     throw new AppError('PAYMENT_METHOD_UNAVAILABLE');
   }
   const now = deps.now?.() ?? new Date();
+  // 07 §1.3, BR-TR-10: no payment within this time -> EXPIRED (the timer is set from the create event).
+  const paymentTimeoutHours = await deps.settings.get('transfer.payment_timeout_hours');
   const lock = await prepareQuoteLock(
     { rates: deps.rates, settings: deps.settings, now: () => now },
     ctx,
@@ -244,7 +243,7 @@ export async function createTransfer(
         ${snapshot.total.minor.toString()}, ${snapshot.receive.minor.toString()},
         ${snapshot.receive.currency}, ${snapshot.customerRate}, ${recipient.id},
         ${recipient.versionId}, ${input.payInMethod}, ${ctx.actorId},
-        ${new Date(now.getTime() + PAYMENT_TIMEOUT_HOURS * 3_600_000)}, ${input.channel}, ${now})
+        ${new Date(now.getTime() + paymentTimeoutHours * 3_600_000)}, ${input.channel}, ${now})
       returning id`.execute(trx);
     const id = rows[0]?.id;
     if (!id) throw new AppError('INTERNAL_ERROR');

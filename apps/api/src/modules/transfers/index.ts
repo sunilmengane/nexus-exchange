@@ -1,6 +1,5 @@
 // story: P4-01 · The transfers module (08 §4: transfer.*): what other modules and routes may use.
 export {
-  PAYMENT_TIMEOUT_HOURS,
   PAY_IN_METHODS,
   PURPOSES,
   cancelTransfer,
@@ -46,3 +45,5 @@ export {
   type TenantTransferFilter,
   type TenantTransferQuery,
 } from './tenant-queries';
+export { onTransferTimer } from './transfer-timer';
+export { scheduleTransferTimers, type HoursSetting, type TimerEvent } from './schedule-timers';

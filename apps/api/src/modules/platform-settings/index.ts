@@ -29,3 +29,4 @@ export {
   type FlagContext,
   type TenantSwitchReader,
 } from './switch-resolver';
+export { readSetting } from './read-setting';
