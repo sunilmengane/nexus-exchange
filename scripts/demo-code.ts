@@ -4,7 +4,7 @@
 // person (step-up). In the demo the email is in the mock outbox; this prints the newest one:
 //   pnpm demo:code stepup customer      pnpm demo:code stepup staff
 // The secrets are the fake, local-only ones published in supabase/seed.sql and the sample seed.
-import { latestStepUpCode } from '../e2e/mock-outbox';
+import { newestStepUpCode } from '../e2e/mock-outbox';
 import { LOCAL_CUSTOMER, LOCAL_STAFF, totp } from '../e2e/totp';
 
 const stepUp = process.argv[2] === 'stepup';
@@ -15,13 +15,14 @@ if (!account) {
   process.exit(1);
 }
 if (stepUp) {
-  // The code works for the action it was asked for, for as long as the step-up life (5 minutes).
-  const code = latestStepUpCode(account.email, Date.now() - 5 * 60_000);
-  if (!code) {
-    console.error('No step-up code in the last 5 minutes: start the payment or release first.');
+  // The code works for the action it was asked for, for the life the email itself states (the
+  // setting security.stepup_ttl_seconds, rounded up to whole minutes).
+  const found = newestStepUpCode(account.email);
+  if (!found || Date.now() - found.sentAt > found.minutes * 60_000) {
+    console.error('No live step-up code: start the payment or release first.');
     process.exit(1);
   }
-  console.log(`${code}  (${account.email}; emailed code for the action just started)`);
+  console.log(`${found.code}  (${account.email}; emailed code for the action just started)`);
   process.exit(0);
 }
 const left = 30 - Math.floor((Date.now() / 1000) % 30);

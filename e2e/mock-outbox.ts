@@ -52,6 +52,32 @@ export function latestStepUpCode(email: string, since: number, dir = outboxDir()
   return null;
 }
 
+/**
+ * The newest step-up email to `email` with how long its code lives: the API writes the real life
+ * (setting security.stepup_ttl_seconds) into the message, so nothing here is hard-coded.
+ */
+export function newestStepUpCode(
+  email: string,
+  dir = outboxDir(),
+): { code: string; sentAt: number; minutes: number } | null {
+  const file = join(dir, 'email.jsonl');
+  if (!existsSync(file)) return null;
+  for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean).reverse()) {
+    let mail: OutboxEmail;
+    try {
+      mail = JSON.parse(line) as OutboxEmail;
+    } catch {
+      continue;
+    }
+    if (mail.tag !== 'auth.stepup' || mail.to !== email) continue;
+    const code = /\b(\d{6})\b/.exec(mail.text ?? '')?.[1];
+    const minutes = Number(/works for (\d+) minutes/.exec(mail.text ?? '')?.[1]);
+    if (!code || !Number.isFinite(minutes)) return null;
+    return { code, sentAt: Date.parse(mail.at ?? ''), minutes };
+  }
+  return null;
+}
+
 /** Waits for the step-up email to arrive (the API sends it while answering the request). */
 export async function waitForStepUpCode(
   email: string,

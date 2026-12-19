@@ -60,7 +60,7 @@ held transfer each ask for one more thing: a 6-digit code that the product email
 ("Confirm it is you"). In the demo nothing is really emailed; the message lands in the mock outbox
 (`MOCK_OUTBOX_DIR`, default the temp folder's `nexus-mock-outbox`). Print the newest code with
 `pnpm demo:code stepup customer` (Tunde) or `pnpm demo:code stepup staff` (Grace), right after the page
-asks for it. The code is for that one action, works once, and lasts 5 minutes; five wrong codes end it
+asks for it. The code is for that one action, works once, and lasts 5 minutes by default (setting `security.stepup_ttl_seconds`); five wrong codes end it
 (the page then offers a new code). It needs `CONNECTOR_MODE=mock` (already in the env file above).
 
 **Warm up** (development servers compile each page the first time, which takes 5 to 10 seconds):
