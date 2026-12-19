@@ -1,13 +1,19 @@
 // story: P4-01 · rule 3 · The database guard on transfer.transfer lists the 07 §1.2 moves as
 // 'event:FROM>TO'; this test fails if it and packages/core/src/state-machines/transfer.ts drift apart.
 import { TRANSFER_EVENTS, TRANSFER_STATUSES, canTransitionTransfer } from '@nexus/core';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-const MIGRATION = fileURLToPath(
-  new URL('../../../../../supabase/migrations/20261203142607_transfer_tables.sql', import.meta.url),
-);
+const MIGRATIONS = fileURLToPath(new URL('../../../../../supabase/migrations/', import.meta.url));
+
+/** The newest migration that defines the guard (a later one may replace the function). */
+const MIGRATION = `${MIGRATIONS}${readdirSync(MIGRATIONS)
+  .filter((f) =>
+    /function transfer\.transfer_guard\(\)/.test(readFileSync(`${MIGRATIONS}${f}`, 'utf8')),
+  )
+  .sort()
+  .at(-1)}`;
 
 describe('transfer guard (rule 3)', () => {
   it('allows in the database exactly the moves the state machine allows', () => {

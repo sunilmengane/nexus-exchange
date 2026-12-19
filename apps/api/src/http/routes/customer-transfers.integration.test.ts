@@ -5,7 +5,7 @@
 import { createDatabase, sql, type Kysely } from '@nexus/db';
 import type { Money } from '@nexus/core';
 import { randomBytes } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
 import { mockCard, mockCardTokenise, type CardPort } from '../../modules/integrations';
 import { createIdempotencyStore, type IdempotencyDb } from '../../modules/jobs';
@@ -73,6 +73,8 @@ let app: ReturnType<typeof createApp>;
 let stepUpSent: ReturnType<typeof recordedStepUp>['sent'];
 /** False in the tests that look at the raw 🔐 refusal; otherwise a refusal is answered like the website does. */
 let autoStepUp = true;
+/** What the rate port answers; tests move it to push a transfer past the late-funds tolerance. */
+const ratesNow = { provider: '1500', mid: '1510' };
 
 /** The mock acquirer, slowed so that a second request arrives while the first is at the acquirer. */
 const acquirer = mockCard({
@@ -174,7 +176,10 @@ beforeAll(async () => {
   const rates = {
     rates: async () => {
       const fetchedAt = new Date();
-      return { provider: { rate: '1500', fetchedAt }, mid: { rate: '1510', fetchedAt } };
+      return {
+        provider: { rate: ratesNow.provider, fetchedAt },
+        mid: { rate: ratesNow.mid, fetchedAt },
+      };
     },
   };
   const settings = { get: (async (key: string) => SETTINGS[key]) as never };
@@ -197,6 +202,7 @@ beforeAll(async () => {
       settings,
       stepUp: recorded.stepUp,
       card,
+      connectorMode: 'mock',
       keyring: tenantKeyring(provider),
       idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
     },
@@ -691,6 +697,228 @@ describe('POST /v1/customer/transfers/{id}/payment (C8-02)', () => {
     const res = await pay(id);
     expect([res.status, await codeOf(res)]).toEqual([409, 'QUOTE_EXPIRED']);
     expect(await intents(id)).toEqual([]);
+  });
+});
+
+describe('requote after late funds (C7-09, C11-04)', () => {
+  const tunde = PEOPLE.tunde[0];
+  const zed = PEOPLE.zed[0];
+  beforeAll(() => {
+    SETTINGS['payin.card'] = true;
+    SETTINGS['kyc.tier2'] = usd(10_000_000n);
+  });
+  afterEach(() => {
+    ratesNow.provider = '1500';
+    ratesNow.mid = '1510';
+  });
+
+  /** A $10 card transfer whose money arrived after the lock and whose rate moved too far. */
+  async function waitingForRate(): Promise<string> {
+    const res = await post(
+      tunde,
+      '/v1/customer/transfers',
+      order(await indicative('1000'), { payInMethod: 'CARD' }),
+      key(),
+    );
+    const id = ((await res.json()) as { id: string }).id;
+    await sql`update transfer.transfer set status = 'PAYMENT_PROCESSING', last_event = 'payInInitiated',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+    await sql`update transfer.transfer set status = 'REQUOTE_REQUIRED', last_event = 'fundsSettled',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+    return id;
+  }
+  const row = async (id: string) =>
+    (
+      await sql<{
+        status: string;
+        quote_id: string;
+        receive_minor: string;
+        customer_rate: string;
+        send_minor: string;
+      }>`select status, quote_id, receive_minor::text, customer_rate::text, send_minor::text
+         from transfer.transfer where id = ${id}::uuid`.execute(admin)
+    ).rows[0];
+
+  it('C11-04 the customer is offered the new rate or a refund, from the API actions', async () => {
+    const id = await waitingForRate();
+    const res = await app.request(`/v1/customer/transfers/${id}`, {
+      headers: { authorization: `Bearer x.${tunde}.y` },
+    });
+    expect(await res.json()).toMatchObject({
+      customerStatus: { label: 'confirmNewRate', needsCustomer: true },
+      actions: ['ACCEPT_REQUOTE', 'REFUND'],
+    });
+    ratesNow.provider = '1400';
+    ratesNow.mid = '1410';
+    const offer = await post(tunde, `/v1/customer/transfers/${id}/requote`);
+    expect(offer.status).toBe(200);
+    // Rc 1486.41 -> 1387.31 (1400 - 1410 x 90 / 10 000): $10.00 is now N13,873.10.
+    expect(await offer.json()).toEqual({
+      send: { amountMinor: '1000', currency: 'USD' },
+      currentReceive: { amountMinor: '1486410', currency: 'NGN' },
+      currentRate: '1486.41',
+      newReceive: { amountMinor: '1387310', currency: 'NGN' },
+      newRate: '1387.31',
+    });
+    // Looking changes nothing.
+    expect((await row(id))?.status).toBe('REQUOTE_REQUIRED');
+  });
+
+  it('BR-TR-12 requote accepted moves on with a new snapshot', async () => {
+    const id = await waitingForRate();
+    const before = await row(id);
+    ratesNow.provider = '1400';
+    ratesNow.mid = '1410';
+    const k = key();
+    const res = await post(tunde, `/v1/customer/transfers/${id}/requote/accept`, undefined, k);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      receive: { amountMinor: '1387310', currency: 'NGN' },
+      actions: [],
+    });
+    const after = await row(id);
+    expect(after).toMatchObject({
+      status: 'FUNDS_RECEIVED',
+      receive_minor: '1387310',
+      customer_rate: '1387.310000000000',
+      send_minor: before?.send_minor,
+    });
+    expect(after?.quote_id).not.toBe(before?.quote_id);
+    // The new quote is its own immutable snapshot, locked; the old one is untouched.
+    const quotes = await sql<{ id: string; type: string; receive_minor: string }>`
+      select id, type, receive_minor::text from pricing.quote
+      where id in (${before?.quote_id}::uuid, ${after?.quote_id}::uuid) order by created_at`.execute(
+      admin,
+    );
+    expect(quotes.rows.map((q) => [q.type, q.receive_minor])).toEqual([
+      ['LOCKED', '1486410'],
+      ['LOCKED', '1387310'],
+    ]);
+    const events = await sql<{ event_type: string }>`
+      select event_type from jobs.outbox_event where aggregate_id = ${id}
+      order by created_at, event_type`.execute(admin);
+    expect(events.rows.map((e) => e.event_type)).toContain('transfer.requote_accepted');
+    // The same key replays; a new key finds nothing left to answer.
+    const again = await post(tunde, `/v1/customer/transfers/${id}/requote/accept`, undefined, k);
+    expect(again.status).toBe(200);
+    const late = await post(tunde, `/v1/customer/transfers/${id}/requote/accept`, undefined, key());
+    expect([late.status, await codeOf(late)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
+  });
+
+  it('BR-TR-12 requote refund moves to REFUND_PENDING', async () => {
+    const id = await waitingForRate();
+    const res = await post(tunde, `/v1/customer/transfers/${id}/requote/refund`, undefined, key());
+    expect(res.status).toBe(200);
+    expect((await row(id))?.status).toBe('REFUND_PENDING');
+    // The refund itself is Task 5's: here the choice is recorded for it.
+    const events = await sql<{ event_type: string }>`
+      select event_type from jobs.outbox_event where aggregate_id = ${id}`.execute(admin);
+    expect(events.rows.map((e) => e.event_type)).toContain('transfer.customer_chose_refund');
+    const late = await post(tunde, `/v1/customer/transfers/${id}/requote/accept`, undefined, key());
+    expect([late.status, await codeOf(late)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
+  });
+
+  it('another customer’s transfer is 404, for the offer, the accept and the refund', async () => {
+    const id = await waitingForRate();
+    for (const path of ['requote', 'requote/accept', 'requote/refund']) {
+      const res = await post(zed, `/v1/customer/transfers/${id}/${path}`, undefined, key());
+      expect([res.status, await codeOf(res)]).toEqual([404, 'NOT_FOUND']);
+    }
+    expect((await row(id))?.status).toBe('REQUOTE_REQUIRED');
+  });
+
+  it('a transfer that is not waiting for an answer has nothing to accept, and a key is required', async () => {
+    const res = await post(
+      tunde,
+      '/v1/customer/transfers',
+      order(await indicative('1000'), { payInMethod: 'CARD' }),
+      key(),
+    );
+    const id = ((await res.json()) as { id: string }).id;
+    const accept = await post(
+      tunde,
+      `/v1/customer/transfers/${id}/requote/accept`,
+      undefined,
+      key(),
+    );
+    expect([accept.status, await codeOf(accept)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
+    const waiting = await waitingForRate();
+    expect((await post(tunde, `/v1/customer/transfers/${waiting}/requote/refund`)).status).toBe(
+      400,
+    );
+    expect((await row(waiting))?.status).toBe('REQUOTE_REQUIRED');
+  });
+});
+
+describe('card return URLs (OQ-73)', () => {
+  const tunde = PEOPLE.tunde[0];
+  beforeAll(() => {
+    SETTINGS['payin.card'] = true;
+    SETTINGS['payin.credit'] = false;
+    SETTINGS['limits.card_declines_block'] = 10;
+    SETTINGS['kyc.tier2'] = usd(10_000_000n);
+  });
+  afterEach(async () => {
+    await sql`delete from tenancy.tenant_domain where tenant_id = ${TENANT}`.execute(admin);
+  });
+
+  async function transfer(): Promise<string> {
+    const res = await post(
+      tunde,
+      '/v1/customer/transfers',
+      order(await indicative('1000'), { payInMethod: 'CARD' }),
+      key(),
+    );
+    return ((await res.json()) as { id: string }).id;
+  }
+  const payTo = (id: string, returnUrl: string) =>
+    post(
+      tunde,
+      `/v1/customer/transfers/${id}/payment`,
+      {
+        method: 'CARD',
+        card: {
+          token: mockCardTokenise({
+            pan: '4242424242424242',
+            expMonth: 12,
+            expYear: 2030,
+            cvc: '123',
+            cardholderName: 'Tunde Adebayo',
+          }),
+          save: false,
+        },
+        returnUrl,
+      },
+      key(),
+    );
+  const intentCount = async (id: string) =>
+    (
+      await sql<{ n: number }>`select count(*)::int as n from payment.payment_intent
+        where purpose_id = ${id}::uuid`.execute(admin)
+    ).rows[0]?.n;
+
+  it('OQ-73 returnUrl outside the tenant verified domains is refused, and nothing is charged', async () => {
+    await sql`insert into tenancy.tenant_domain (tenant_id, hostname, type, status, verified_at)
+      values (${TENANT}, 'app.brand.test', 'CUSTOM', 'VERIFIED', now()),
+             (${TENANT}, 'pending.brand.test', 'CUSTOM', 'PENDING', null)`.execute(admin);
+    const id = await transfer();
+    for (const url of [
+      'https://evil.example/phish',
+      'https://pending.brand.test/x',
+      'http://localhost:3000/x',
+      'http://app.brand.test/x',
+    ]) {
+      const res = await payTo(id, url);
+      expect([res.status, await codeOf(res)], url).toEqual([400, 'VALIDATION_FAILED']);
+    }
+    expect(await intentCount(id)).toBe(0);
+    expect((await payTo(id, 'https://app.brand.test/transfers/x')).status).toBe(200);
+  });
+
+  it('OQ-73 a tenant with no verified domains may return to localhost only while the connectors are mock', async () => {
+    const id = await transfer();
+    expect((await payTo(id, 'https://evil.example/')).status).toBe(400);
+    expect((await payTo(id, 'http://localhost:3000/transfers/x')).status).toBe(200);
   });
 });
 

@@ -1,6 +1,8 @@
 // story: P4-01 · BR-TR-11, BR-TR-12 · When a quote's price lock ends (rule 13: other modules never
 // read pricing.quote themselves). Workers run as app_platform: always pass the tenant.
+import { customerRate, usableRates } from '@nexus/core';
 import { sql, type Transaction } from '@nexus/db';
+import type { FxRates } from '../integrations';
 
 export async function quoteLockExpiresAt(
   trx: Transaction<unknown>,
@@ -72,4 +74,68 @@ export async function releaseQuote(
     where id = ${quoteId}::uuid and tenant_id = ${tenantId}::uuid and status = 'ACTIVE'`.execute(
     trx,
   );
+}
+
+/** What is needed to price a locked quote again at today's rates (C7-09, BR-TR-12). */
+export interface RepriceBasis {
+  readonly from: string;
+  readonly to: string;
+  readonly lockedRate: string;
+  readonly clientMarginBps: number;
+  readonly tenantMarginBps: number;
+  readonly staleAfterSeconds: number;
+  readonly sanityBandBps: number;
+}
+
+export async function repriceBasis(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  quoteId: string,
+): Promise<RepriceBasis | null> {
+  const { rows } = await sql<{
+    send_currency: string;
+    receive_currency: string;
+    customer_rate: string;
+    client_margin_bps: number;
+    tenant_margin_bps: number;
+    stale_after_s: number | null;
+    sanity_band_bps: number | null;
+  }>`
+    select q.send_currency, q.receive_currency, q.customer_rate::text as customer_rate,
+           q.client_margin_bps, q.tenant_margin_bps, c.stale_after_s, c.sanity_band_bps
+    from pricing.quote q
+    left join pricing.rate_source_config c on c.pair = q.send_currency || '/' || q.receive_currency
+    where q.id = ${quoteId}::uuid and q.tenant_id = ${tenantId}::uuid`.execute(trx);
+  const q = rows[0];
+  // No rate safety configured for the pair: the rates cannot be trusted, so there is no basis.
+  if (!q || q.stale_after_s === null || q.sanity_band_bps === null) return null;
+  return {
+    from: q.send_currency,
+    to: q.receive_currency,
+    lockedRate: q.customer_rate,
+    clientMarginBps: q.client_margin_bps,
+    tenantMarginBps: q.tenant_margin_bps,
+    staleAfterSeconds: q.stale_after_s,
+    sanityBandBps: q.sanity_band_bps,
+  };
+}
+
+/**
+ * The customer rate (Rc, BR-FX-01) the same margins would give from today's rates. Throws
+ * RATES_UNAVAILABLE for a stale or implausible provider rate (BR-FX-07, BR-FX-09): the caller must
+ * never guess.
+ */
+export function currentCustomerRate(basis: RepriceBasis, rates: FxRates, now: Date): string {
+  const usable = usableRates(
+    rates.provider,
+    rates.mid,
+    { staleAfterSeconds: basis.staleAfterSeconds, sanityBandBps: basis.sanityBandBps },
+    now,
+  );
+  return customerRate({
+    mid: usable.mid,
+    providerRate: usable.providerRate,
+    clientMarginBps: basis.clientMarginBps,
+    tenantMarginBps: basis.tenantMarginBps,
+  });
 }

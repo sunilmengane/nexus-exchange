@@ -112,6 +112,7 @@ const pay = (transferId: string, pan: string) =>
         save: false,
       },
       returnUrl: 'http://localhost:3000/send/pay/card',
+      returnUrlPolicy: { domains: [], localDevelopment: true },
     },
     { creditAllowed: false, declinesBeforeBlock: 10 },
     (fn) => run(customer)(fn),
@@ -479,6 +480,19 @@ describe('timer wiring from the transfer outbox events (07 §1.3)', () => {
     expect(timers).toHaveLength(1);
     expect(timers[0]).toMatchObject({ kind: 'DECISION_TIMEOUT', status: 'REQUOTE_REQUIRED' });
     near(timers[0]?.seconds, 48);
+  });
+
+  it('accepting a new rate gives a TAKING_LONGER, as funds received does (C11-04)', async () => {
+    const { id } = await newTransfer();
+    await move(id, 'payInInitiated', 'PAYMENT_PROCESSING');
+    await move(id, 'fundsSettled', 'REQUOTE_REQUIRED');
+    await move(id, 'requoteAccepted', 'FUNDS_RECEIVED');
+    await wire();
+    expect(await stuck()).toBe(0);
+    expect((await timersOf(id)).map((t) => t.kind).sort()).toEqual([
+      'DECISION_TIMEOUT',
+      'TAKING_LONGER',
+    ]);
   });
 
   it('funds received gives one TAKING_LONGER, also when the message is delivered again, and follows the setting', async () => {

@@ -1,7 +1,7 @@
 // story: P4-03 · 07 §1.3 · BR-TR-10, BR-TR-13 · rule 3 · Sets the timers of a transfer from its own
 // outbox events, so each timer is queued only if the change that needs it committed:
 //   create (awaiting payment)          -> PAYMENT_TIMEOUT at the transfer's expiry time
-//   funds settled / wallet debited     -> TAKING_LONGER, `transfer.taking_longer_hours` later
+//   funds settled / wallet debited / new rate accepted -> TAKING_LONGER, `transfer.taking_longer_hours` later
 //   funds settled into REQUOTE_REQUIRED, funds short -> DECISION_TIMEOUT, `transfer.decision_timeout_hours` later
 // Each timer is set for the state it expects; the handler checks it (transfer-timer.ts).
 import type { SettingKey } from '@nexus/core';
@@ -51,6 +51,7 @@ export async function scheduleTransferTimers(
       return;
     }
     case 'transfer.funds_settled':
+    case 'transfer.requote_accepted': // BR-TR-12: the customer took the new rate, funds are now received
     case 'transfer.wallet_debited': {
       if (to === 'REQUOTE_REQUIRED') {
         return scheduleTimer(trx, {

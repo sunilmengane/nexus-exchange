@@ -20,10 +20,23 @@ import {
   type TenantKeys,
 } from '../../security';
 import { drain, type Consumer, type OutboxMessage } from '../../worker';
-import { paymentConsumer } from '../../worker/consumers';
-import { mockCard, mockCardTokenise, type CardPort } from '../integrations';
+import {
+  cardCheckConsumer,
+  cardCheckSchedulerConsumer,
+  cardWebhookConsumer,
+  paymentConsumer,
+} from '../../worker/consumers';
+import {
+  ingestProviderEvents,
+  mockCard,
+  mockCardTokenise,
+  signMockCardWebhook,
+  type CardPort,
+  type CardPaymentStatus,
+  type FxRatePort,
+} from '../integrations';
 import { hasLivePayment, startCardPayment } from '../payments';
-import { cancelTransfer } from './index';
+import { cancelTransfer, payTransferByCard } from './index';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -50,7 +63,14 @@ const system: TenantContext = { tenantId: T, actorType: 'SYSTEM', actorId: null 
 const meta = { requestId: 'req-on-payment-it', ip: null, userAgent: null };
 const keyProvider = envKeyProvider(randomBytes(32).toString('base64'));
 const settings = { creditAllowed: false, declinesBeforeBlock: 10 };
-const mock = paymentConsumer(() => 'mock');
+/** The deck rates (06 §2.2: M 2000, Rp 1994 -> Rc 1976 with margins 50 + 40), or others. */
+const ratesOf = (provider: string, mid: string): FxRatePort => ({
+  rates: async () => {
+    const fetchedAt = new Date();
+    return { provider: { rate: provider, fetchedAt }, mid: { rate: mid, fetchedAt } };
+  },
+});
+const mock = paymentConsumer({ rates: () => ratesOf('1994', '2000') });
 
 let admin: Kysely<unknown>;
 let db: Kysely<unknown>;
@@ -112,6 +132,7 @@ async function pay(
       amount: { minor: opts.amount ?? TOTAL, currency: 'GBP' },
       card: { token, save: false },
       returnUrl: 'http://localhost:3000/send/pay/card',
+      returnUrlPolicy: { domains: [], localDevelopment: true },
     },
     settings,
     (fn) => run(who)(fn),
@@ -209,8 +230,11 @@ beforeAll(async () => {
   await sql`insert into recipient.recipient_version (id, tenant_id, recipient_id, version,
       recipient_type, first_name, last_name, country, currency, payout_method, bank_code, bank_name,
       account_number, account_last4)
-    values (${VERSION}, ${T}, ${RECIPIENT}, 1, 'INDIVIDUAL', ${enc}, ${enc}, 'NG', 'NGN', 'BANK',
-      '058', 'GTBank', ${enc}, '6785')`.execute(admin);
+    values (${VERSION}, ${T}, ${RECIPIENT}, 1, 'INDIVIDUAL', ${enc},
+      ${encryptField(keys, 'recipient_last_name', 'Adebayo')}, 'NG', 'NGN', 'BANK',
+      '058', 'GTBank', ${encryptField(keys, 'recipient_account_number', '0123456785')}, '6785')`.execute(
+    admin,
+  );
   await sql`insert into pricing.corridor (id, code, source_country, source_currency, dest_country,
       dest_currency, payout_method, status, min_minor, max_minor)
     values (${CORRIDOR}, 'CH-CHF_NG-NGN_BANK', 'CH', 'CHF', 'NG', 'NGN', 'BANK', 'DISABLED', 100,
@@ -273,7 +297,7 @@ describe('transfer.on-payment (C8-02)', () => {
     // Redelivered on the queue (EC-RT-01), and handled again without the processed_event guard.
     await sql`select pgmq.send('q_transfer_steps', ${JSON.stringify(event)}::jsonb)`.execute(admin);
     expect((await work()).failed).toBe(0);
-    await platform.transaction().execute((trx) => mock.handle(event, trx));
+    await mock.run(event, platform);
     expect(await journals(id)).toHaveLength(2);
     expect(await history(id)).toEqual(['create', 'payInInitiated', 'fundsSettled']);
     expect(alerts()).not.toContain('transfer.duplicate_capture');
@@ -339,18 +363,54 @@ describe('transfer.on-payment (C8-02)', () => {
     alertFor('transfer.payment_mismatch', id);
   });
 
-  it('BR-TR-12: settled after the lock, mock mode continues with an alert', async () => {
+  it('BR-TR-12 funds after lock expiry within tolerance continue at the locked rate', async () => {
     const id = await newTransfer({ lockExpired: true });
     await pay(id);
-    await work();
+    // Rc is now 1972 (Rp 1990, M 2000): 20 bps below the locked 1976, inside the 50 bps tolerance.
+    await work(paymentConsumer({ rates: () => ratesOf('1990', '2000') }));
     expect((await transfer(id))?.status).toBe('FUNDS_RECEIVED');
     alertFor('transfer.settled_after_lock', id);
+    const { rows } = await sql<{ receive_minor: string; customer_rate: string }>`
+      select receive_minor::text, customer_rate::text from transfer.transfer
+      where id = ${id}::uuid`.execute(admin);
+    expect(rows[0]).toEqual({ receive_minor: '98800000', customer_rate: '1976.000000000000' });
+    expect(await journals(id)).toHaveLength(2);
   });
 
-  it('BR-TR-12: settled after the lock outside mock mode is left for Ops (message retried)', async () => {
+  it('BR-TR-12 beyond tolerance go to REQUOTE_REQUIRED and the pay-in is posted (P-01)', async () => {
+    const id = await newTransfer({ lockExpired: true });
+    const r = await pay(id);
+    // Rc is now 1882.8 (Rp 1900, M 1906): about 5% below the locked rate.
+    const worse = paymentConsumer({ rates: () => ratesOf('1900', '1906') });
+    await work(worse);
+    expect(await transfer(id)).toMatchObject({
+      status: 'REQUOTE_REQUIRED',
+      payment_intent_id: r.paymentIntentId,
+    });
+    expect(await history(id)).toEqual(['create', 'payInInitiated', 'fundsSettled']);
+    const key = `PAYIN_SETTLED:${id}`;
+    expect(await journals(id)).toEqual([
+      { key, side: 'DEBIT', code: 'PAYIN_CLEARING:MOCK_CARD:GBP', amount: '50300' },
+      { key, side: 'CREDIT', code: `TRANSFER_PAYABLE:${T}:GBP`, amount: '50300' },
+    ]);
+    alertFor('transfer.settled_after_lock', id);
+    // The event that sets the decision timer says where the transfer went (Task 1 wiring).
+    const { rows } = await sql<{ to: string }>`
+      select payload->>'to' as to from jobs.outbox_event
+      where aggregate_id = ${id} and event_type = 'transfer.funds_settled'`.execute(admin);
+    expect(rows).toEqual([{ to: 'REQUOTE_REQUIRED' }]);
+    // The same message again: still one pay-in, still one move.
+    const event = await message(r.paymentIntentId, 'payment.captured');
+    await worse.run(event, platform);
+    expect(await journals(id)).toHaveLength(2);
+    expect(await history(id)).toEqual(['create', 'payInInitiated', 'fundsSettled']);
+  });
+
+  it('BR-TR-12 with no usable current rate nothing moves and the message is retried (Ops decides)', async () => {
     const id = await newTransfer({ lockExpired: true });
     await pay(id);
-    const result = await work(paymentConsumer(() => 'live'));
+    const none: FxRatePort = { rates: async () => ({ provider: null, mid: null }) };
+    const result = await work(paymentConsumer({ rates: () => none }));
     expect(result.failed).toBe(1);
     expect(await transfer(id)).toMatchObject({ status: 'AWAITING_PAYMENT', version: 0 });
     expect(await journals(id)).toEqual([]);
@@ -434,5 +494,282 @@ describe('transfer.on-payment (C8-02)', () => {
     expect((await transfer(id))?.status).toBe('AWAITING_PAYMENT');
     await work();
     expect((await transfer(id))?.status).toBe('FUNDS_RECEIVED');
+  });
+});
+
+// EC-PI-08, OQ-71: payments that are never confirmed, and the card webhook intake.
+describe('unconfirmed card payments (C7-09)', () => {
+  const SECRET = 'local-mock-card-secret-it-02';
+  beforeAll(async () => {
+    // Earlier tests left payments that were never confirmed; their messages are not under test.
+    for (const q of ['q_q_payment_events', 'q_q_transfer_steps']) {
+      await sql`delete from ${sql.table(`pgmq.${q}`)} where message->>'tenant_id' = ${T}`.execute(
+        admin,
+      );
+    }
+    await sql`update payment.payment_intent set status = 'CANCELLED', version = version + 1
+      where tenant_id = ${T} and status in ('CREATED', 'REQUIRES_ACTION')`.execute(admin);
+  });
+  const intentStatus = async (id: string) =>
+    (
+      await sql<{
+        status: string;
+      }>`select status from payment.payment_intent where id = ${id}::uuid`.execute(admin)
+    ).rows[0]?.status;
+  const intentOf = async (transferId: string) =>
+    (
+      await sql<{ id: string }>`select id from payment.payment_intent
+        where purpose_id = ${transferId}::uuid order by created_at`.execute(admin)
+    ).rows.map((r) => r.id);
+
+  /** The acquirer did not answer the charge (a timeout), and later answers the status question. */
+  const asked: string[] = [];
+  function acquirer(
+    answer: CardPaymentStatus | 'THROW',
+    charges: { n: number } = { n: 0 },
+  ): CardPort {
+    return {
+      ...port,
+      createPayment: async (req) => {
+        charges.n += 1;
+        if (answer === 'THROW' || answer === 'NOT_FOUND') throw new Error('timeout');
+        return port.createPayment(req);
+      },
+      getPayment: async (reference) => {
+        asked.push(reference);
+        if (answer === 'THROW') throw new Error('no answer');
+        return answer;
+      },
+    };
+  }
+  /** The customer's own pay step (the route's service): refuses a second attempt, resumes 3-D Secure. */
+  const payRoute = (transferId: string, pan = '4242424242424242') =>
+    payTransferByCard(
+      {
+        card: port,
+        connectorMode: 'mock',
+        settings: {
+          get: (async (key: string) =>
+            ({ 'payin.card': true, 'payin.credit': false, 'limits.card_declines_block': 10 })[
+              key as 'payin.card'
+            ]) as never,
+        },
+      },
+      customer,
+      meta,
+      {
+        transferId,
+        card: {
+          token: mockCardTokenise({
+            pan,
+            expMonth: 12,
+            expYear: 2030,
+            cvc: '123',
+            cardholderName: 'Tunde Adebayo',
+          }),
+          save: false,
+        },
+        returnUrl: 'http://localhost:3000/send/pay/card',
+        stepUp: async () => {},
+      },
+      run(customer),
+    );
+  const withPort = async <R>(p: CardPort, fn: () => Promise<R>): Promise<R> => {
+    const before = port;
+    port = p;
+    try {
+      return await fn();
+    } finally {
+      port = before;
+    }
+  };
+
+  /** Runs the scheduler, makes the delayed check due now, then runs the check and what it caused. */
+  async function checkNow(p: CardPort, lockNow?: Date) {
+    const consumers: Consumer[] = [
+      cardCheckSchedulerConsumer(),
+      cardCheckConsumer({ card: () => p, ...(lockNow ? { now: () => lockNow } : {}) }),
+      paymentConsumer({ rates: () => ratesOf('1994', '2000') }),
+      nextStep,
+    ];
+    await drain(platform, { consumers });
+    await sql`update pgmq.q_q_payment_events set vt = now()
+      where message->>'event_type' = 'payment.card_check' and message->>'tenant_id' = ${T}`.execute(
+      admin,
+    );
+    return drain(platform, { consumers });
+  }
+  const cleanQueues = async () => {
+    for (const q of ['q_q_payment_events', 'q_q_transfer_steps']) {
+      await sql`delete from ${sql.table(`pgmq.${q}`)} where message->>'tenant_id' = ${T}`.execute(
+        admin,
+      );
+    }
+  };
+
+  it('EC-PI-08 a CREATED intent after an acquirer timeout is resolved by asking the acquirer by our reference (paid)', async () => {
+    const id = await newTransfer();
+    const charges = { n: 0 };
+    const answering = acquirer('CAPTURED', charges);
+    // The acquirer did capture, but its answer to our charge never arrived.
+    const lost = {
+      ...answering,
+      createPayment: async () => {
+        charges.n += 1;
+        throw new Error('timeout');
+      },
+    };
+    const r = await withPort(lost, () => pay(id));
+    expect(r.status).toBe('PROCESSING');
+    expect(await intentStatus(r.paymentIntentId)).toBe('CREATED');
+    asked.length = 0;
+    const result = await checkNow(answering);
+    expect(result.failed).toBe(0);
+    expect(asked).toEqual([r.paymentIntentId]);
+    expect(await intentStatus(r.paymentIntentId)).toBe('CAPTURED');
+    // The capture is the payment consumer's to apply: the transfer is funded once, one pay-in.
+    expect((await transfer(id))?.status).toBe('FUNDS_RECEIVED');
+    expect(await journals(id)).toHaveLength(2);
+    expect(charges.n).toBe(1);
+    await cleanQueues();
+  });
+
+  it('EC-PI-08 a CREATED intent the acquirer declined fails, and the customer can pay again once', async () => {
+    const id = await newTransfer();
+    const r = await withPort(acquirer('NOT_FOUND'), () => pay(id));
+    expect(r.status).toBe('PROCESSING');
+    // While it is unresolved there is no second attempt (no double charge).
+    await expect(payRoute(id)).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
+    await checkNow(acquirer('DECLINED'));
+    expect(await intentStatus(r.paymentIntentId)).toBe('FAILED');
+    expect(await live(T, id)).toBe(false);
+    expect(await transfer(id)).toMatchObject({ status: 'AWAITING_PAYMENT' });
+    const again = await payRoute(id);
+    expect(again.status).toBe('CAPTURED');
+    await work();
+    expect(await intentOf(id)).toHaveLength(2);
+    expect((await transfer(id))?.status).toBe('FUNDS_RECEIVED');
+    expect(await journals(id)).toHaveLength(2);
+    await cleanQueues();
+  });
+
+  it('EC-PI-08 an unknown answer never moves the intent (not found, or no answer)', async () => {
+    for (const answer of ['NOT_FOUND', 'THROW'] as const) {
+      const id = await newTransfer();
+      const r = await withPort(acquirer('NOT_FOUND'), () => pay(id));
+      const result = await checkNow(acquirer(answer));
+      expect(result.failed).toBe(1);
+      expect(await intentStatus(r.paymentIntentId)).toBe('CREATED');
+      expect(await live(T, id)).toBe(true);
+      expect(alerts()).toContain('payment.unconfirmed_unknown');
+      await cleanQueues();
+    }
+  });
+
+  it('EC-PI-08 an abandoned 3-D Secure intent expires after the quote lock and the transfer can be cancelled', async () => {
+    const id = await newTransfer();
+    const charges = { n: 0 };
+    const real = port;
+    const challenge = {
+      ...port,
+      createPayment: async (req: Parameters<CardPort['createPayment']>[0]) => {
+        charges.n += 1;
+        return real.createPayment(req);
+      },
+    };
+    const r = await withPort(challenge, () => pay(id, { pan: '4000000000003220' }));
+    expect(r.status).toBe('REQUIRES_ACTION');
+    // Still inside the lock: the same page is resumed, there is no second charge, and the check
+    // only looks again later.
+    expect((await withPort(challenge, () => payRoute(id))).status).toBe('REQUIRES_ACTION');
+    expect(charges.n).toBe(1);
+    await checkNow(acquirer('REQUIRES_ACTION'), new Date());
+    expect(await intentStatus(r.paymentIntentId)).toBe('REQUIRES_ACTION');
+    const { rows: again } = await sql`select 1 from pgmq.q_q_payment_events
+      where message->>'event_type' = 'payment.card_check' and message->>'tenant_id' = ${T}`.execute(
+      admin,
+    );
+    expect(again).toHaveLength(1);
+
+    // An hour later, the lock has ended: the intent expires and the transfer can be cancelled.
+    await checkNow(acquirer('REQUIRES_ACTION'), new Date(Date.now() + 3_600_000));
+    expect(await intentStatus(r.paymentIntentId)).toBe('EXPIRED');
+    expect(await live(T, id)).toBe(false);
+    expect((await cancelTransfer(customer, meta, id, run(customer))).customerStatus.terminal).toBe(
+      true,
+    );
+    expect(charges.n).toBe(1);
+    await cleanQueues();
+  });
+
+  describe('card webhook intake (OQ-71)', () => {
+    const capturedBy = (reference: string) =>
+      signMockCardWebhook(SECRET, [
+        {
+          type: 'payment.captured',
+          eventId: `mockevt_it_${reference.slice(0, 8)}`,
+          providerPaymentId: 'mockpay_it',
+          reference,
+        },
+      ]);
+
+    it('a card webhook is stored, applied and funds the transfer; a replayed one is deduped', async () => {
+      const id = await newTransfer();
+      const lost = {
+        ...port,
+        createPayment: async () => {
+          throw new Error('timeout');
+        },
+      };
+      const r = await withPort(lost, () => pay(id));
+      const hook = capturedBy(r.paymentIntentId);
+      const events = port.parseWebhook(hook.headers, hook.body);
+      expect(await ingestProviderEvents(platform, port.provider, events)).toEqual({
+        stored: 1,
+        duplicates: 0,
+      });
+      // The provider resends the very same event.
+      expect(
+        await ingestProviderEvents(
+          platform,
+          port.provider,
+          port.parseWebhook(hook.headers, hook.body),
+        ),
+      ).toEqual({ stored: 0, duplicates: 1 });
+      const consumers: Consumer[] = [
+        cardCheckSchedulerConsumer(),
+        cardWebhookConsumer({ card: () => port }),
+        paymentConsumer({ rates: () => ratesOf('1994', '2000') }),
+        nextStep,
+      ];
+      const drained = await drain(platform, { consumers });
+      expect(drained.failed).toBe(0);
+      expect(await intentStatus(r.paymentIntentId)).toBe('CAPTURED');
+      expect((await transfer(id))?.status).toBe('FUNDS_RECEIVED');
+      expect(await journals(id)).toHaveLength(2);
+      const stored = await sql<{ processed_at: Date | null; process_error: string | null }>`
+        select processed_at, process_error from integration.provider_event
+        where event_id = ${events[0]?.eventId ?? ''}`.execute(admin);
+      expect(stored.rows[0]?.processed_at).not.toBeNull();
+      expect(stored.rows[0]?.process_error).toBeNull();
+      // Even if the same stored event is announced again, nothing is applied twice.
+      expect(await history(id)).toEqual(['create', 'payInInitiated', 'fundsSettled']);
+      await cleanQueues();
+    });
+
+    it('a webhook for a payment we do not know is stored and marked, never applied', async () => {
+      const reference = randomUUID();
+      const hook = capturedBy(reference);
+      await ingestProviderEvents(
+        platform,
+        port.provider,
+        port.parseWebhook(hook.headers, hook.body),
+      );
+      await drain(platform, { consumers: [cardWebhookConsumer({ card: () => port })] });
+      const stored = await sql<{ process_error: string | null }>`
+        select process_error from integration.provider_event
+        where event_id = ${`mockevt_it_${reference.slice(0, 8)}`}`.execute(admin);
+      expect(stored.rows[0]?.process_error).toBe('unknown payment intent');
+    });
   });
 });

@@ -15,10 +15,13 @@ import {
   PAY_IN_METHODS,
   PURPOSES,
   TRANSFER_FILTERS,
+  acceptRequote,
   cancelTransfer,
+  chooseRequoteRefund,
   createTransfer,
   getCustomerTransfer,
   listCustomerTransfers,
+  offerRequote,
   payTransferByCard,
 } from '../../modules/transfers';
 import type { TenantKeyring, TenantKeys } from '../../security';
@@ -40,6 +43,8 @@ export interface TransferRouteDeps {
   idempotency: IdempotencyStore;
   /** The card acquirer; without it paying by card answers PAYMENT_METHOD_UNAVAILABLE. */
   card?: CardPort;
+  /** CONNECTOR_MODE, for the local-development return URLs only (OQ-73). */
+  connectorMode?: string | undefined;
   /** Step-up (P1-03): paying needs a token; without the service paying answers 503. */
   stepUp?: StepUpService;
 }
@@ -69,7 +74,7 @@ const transferSchema = z
     send: moneySchema,
     receive: moneySchema,
     createdAt: z.iso.datetime(),
-    actions: z.array(z.enum(['PAY', 'CANCEL'])),
+    actions: z.array(z.enum(['PAY', 'CANCEL', 'ACCEPT_REQUOTE', 'REFUND'])),
   })
   .openapi('CustomerTransfer');
 
@@ -129,6 +134,16 @@ const paymentSchema = z
       .openapi({ description: '3-D Secure page, when REQUIRES_ACTION.' }),
   })
   .openapi('TransferPayment');
+
+const offerSchema = z
+  .object({
+    send: moneySchema,
+    currentReceive: moneySchema.openapi({ description: 'What the recipient was to get.' }),
+    currentRate: z.string(),
+    newReceive: moneySchema.openapi({ description: 'What the recipient gets at today’s rate.' }),
+    newRate: z.string(),
+  })
+  .openapi('RequoteOffer');
 
 const problems = (map: Record<number, string>) =>
   Object.fromEntries(
@@ -340,7 +355,7 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
         content: { 'application/json': { schema: paymentSchema } },
       },
       ...problems({
-        400: 'Invalid request or missing Idempotency-Key',
+        400: 'Invalid request (including a returnUrl outside the tenant’s verified domains, OQ-73) or missing Idempotency-Key',
         401: 'Not signed in',
         402: 'CARD_DECLINED: nothing was taken',
         403: 'Not a customer, STEP_UP_REQUIRED (🔐: verify the emailed code, repeat with X-Step-Up-Token), CUSTOMER_NOT_ACTIVE or CUSTOMER_FROZEN',
@@ -369,7 +384,7 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
       `transfer.pay:${transferId}`,
       (check) =>
         payTransferByCard(
-          { card: acquirer, settings: deps.settings },
+          { card: acquirer, settings: deps.settings, connectorMode: deps.connectorMode },
           ctx,
           { requestId, ip, userAgent },
           { transferId, card, returnUrl, stepUp: check },
@@ -405,5 +420,97 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
       },
       200,
     );
+  });
+
+  // C7-09, C11-04: money that arrived after the rate lock, at a rate that moved too far (BR-TR-12).
+  const requoteId = { params: z.object({ id: z.uuid() }) };
+  const requoteProblems = {
+    401: 'Not signed in',
+    403: 'Not a customer',
+    404: 'Not found: unknown transfer, or another customer’s',
+    409: 'INVALID_STATE_TRANSITION (nothing to answer), IDEMPOTENCY_KEY_REUSED or CONFLICT_VERSION',
+  };
+
+  const offerRoute = createRoute({
+    method: 'post',
+    path: '/v1/customer/transfers/{id}/requote',
+    tags: ['customer'],
+    summary: 'Today’s price for money that arrived after the rate lock; nothing is changed (M19)',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer()] as const,
+    request: requoteId,
+    responses: {
+      200: { description: 'The offer', content: { 'application/json': { schema: offerSchema } } },
+      ...problems({ ...requoteProblems, 503: 'RATES_UNAVAILABLE' }),
+    },
+  });
+
+  app.openapi(offerRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const offer = await offerRequote(
+      { rates: deps.rates, settings: deps.settings },
+      ctx,
+      c.req.valid('param').id,
+      (fn) => run(deps, ctx)((trx) => fn(trx)),
+    );
+    return c.json(offer, 200);
+  });
+
+  const answerResponses = {
+    200: {
+      description: 'The transfer after the answer',
+      content: { 'application/json': { schema: detailSchema } },
+    },
+    ...problems({ ...requoteProblems, 400: 'Missing Idempotency-Key', 503: 'RATES_UNAVAILABLE' }),
+  };
+
+  const acceptRoute = createRoute({
+    method: 'post',
+    path: '/v1/customer/transfers/{id}/requote/accept',
+    tags: ['customer'],
+    summary: 'Accept the new rate: a new quote is locked and the transfer goes on (C11-04, M19)',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer(), idem] as const,
+    request: {
+      ...requoteId,
+      headers: z.object({ 'idempotency-key': z.string().min(8).max(128) }),
+    },
+    responses: answerResponses,
+  });
+
+  app.openapi(acceptRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const { id } = c.req.valid('param');
+    await acceptRequote({ rates: deps.rates, settings: deps.settings }, ctx, id, (fn) =>
+      run(deps, ctx)((trx) => fn(trx)),
+    );
+    return c.json(await getCustomerTransfer(reads(deps), ctx, id, run(deps, ctx)), 200);
+  });
+
+  const refundRoute = createRoute({
+    method: 'post',
+    path: '/v1/customer/transfers/{id}/requote/refund',
+    tags: ['customer'],
+    summary: 'Choose a refund instead of the new rate (C11-04, M19)',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer(), idem] as const,
+    request: {
+      ...requoteId,
+      headers: z.object({ 'idempotency-key': z.string().min(8).max(128) }),
+    },
+    responses: answerResponses,
+  });
+
+  app.openapi(refundRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const { id } = c.req.valid('param');
+    await chooseRequoteRefund(ctx, id, (fn) => run(deps, ctx)((trx) => fn(trx)));
+    return c.json(await getCustomerTransfer(reads(deps), ctx, id, run(deps, ctx)), 200);
   });
 }
