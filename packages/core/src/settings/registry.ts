@@ -131,6 +131,10 @@ export const SETTINGS = {
   // P1-03 (11 §3, 13 §2): step-up code and token life, and the wrong codes a challenge survives.
   'security.stepup_ttl_seconds': whole('int', 300, { min: 60, max: 900 }),
   'security.stepup_max_attempts': whole('int', 5, { min: 3, max: 10 }),
+  // P1-03 review: new step-up challenges per person per hour (guessing across challenges), and how
+  // long asking again reuses the open challenge instead of sending a second code.
+  'security.stepup_max_challenges_per_hour': whole('int', 10, { min: 3, max: 30 }),
+  'security.stepup_reuse_window_seconds': whole('int', 60, { min: 10, max: 300 }),
   // 2.8 Notifications
   'notify.email': bool(true),
   'notify.sms': bool(true),
