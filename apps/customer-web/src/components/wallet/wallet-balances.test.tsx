@@ -39,4 +39,38 @@ describe('WalletBalances (W05)', () => {
     expect(screen.getByText('How your money is protected')).toBeTruthy();
     expect(screen.getByText(/isn't covered by the FSCS/)).toBeTruthy();
   });
+
+  it('zero available with money held: shows £0.00 available, the hold and the total', () => {
+    render(
+      <WalletBalances
+        wallets={[
+          { currency: 'GBP', available: gbp(0n), reserved: gbp(5_000n), balance: gbp(5_000n) },
+        ]}
+      />,
+    );
+    const card = screen.getByRole('region');
+    expect(card.textContent).toContain('£0.00');
+    expect(screen.getByText("£50.00 held for a transfer you're paying")).toBeTruthy();
+    expect(screen.getByText('Total balance £50.00')).toBeTruthy();
+  });
+
+  it('groups a large amount', () => {
+    const big = gbp(123_456_789_012n);
+    render(
+      <WalletBalances
+        wallets={[{ currency: 'GBP', available: big, reserved: gbp(0n), balance: big }]}
+      />,
+    );
+    expect(screen.getByRole('region').textContent).toContain('£1,234,567,890.12');
+  });
+
+  it('uses design tokens only, no raw palette colours or faded text', () => {
+    const { container } = render(<WalletBalances wallets={wallets} />);
+    const classes = Array.from(container.querySelectorAll('section')).map((s) => s.className);
+    for (const c of classes) {
+      expect(c).not.toMatch(/\b(?:from|to|bg|text)-(?:sky|indigo|blue|slate|gray|white|black)/);
+      expect(c).not.toContain('opacity');
+    }
+    expect(container.innerHTML).not.toContain('opacity-');
+  });
 });
