@@ -1,7 +1,9 @@
 // W1 hello slice (34 row 18) · e2e-smoke: the API is up, both apps reach it, and the main screens
 // render and respond. Sample data only (the screens still read the mock APIs).
 import { expect, test } from '@playwright/test';
+import { waitForStepUpCode } from './mock-outbox';
 import { CONSOLE, CUSTOMER_SESSION, STAFF_SESSION, WEB } from './sign-in';
+import { LOCAL_CUSTOMER } from './totp';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:3002';
 
@@ -63,7 +65,14 @@ test.describe('customer web (signed in)', () => {
     // A valid NUBAN; the mock name check says CHINEDU NWANKWO holds it (FAKE).
     await page.getByLabel('Account number').fill('3000000018');
     await expect(page.getByText('says this account belongs to CHINEDU NWANKWO')).toBeVisible();
+    const started = Date.now();
     await page.getByRole('button', { name: 'Save and continue' }).click();
+    // P1-03: adding a recipient asks for the code emailed to the customer (mock outbox).
+    await expect(page.getByRole('heading', { name: 'Confirm it is you' })).toBeVisible();
+    await page
+      .getByLabel('6-digit code')
+      .fill(await waitForStepUpCode(LOCAL_CUSTOMER.email, started));
+    await page.getByRole('button', { name: 'Confirm' }).click();
     await expect(page).toHaveURL(/\/recipients$/);
     await expect(page.getByRole('row').filter({ hasText: 'Chinedu Nwankwo' })).toHaveCount(1);
   });
