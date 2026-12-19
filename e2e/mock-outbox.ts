@@ -47,7 +47,7 @@ export function latestStepUpCode(email: string, since: number, dir = outboxDir()
     }
     if (mail.tag !== 'auth.stepup' || mail.to !== email) continue;
     if (Date.parse(mail.at ?? '') < since) return null;
-    return /\b(\d{6})\b/.exec(mail.text ?? '')?.[1] ?? null;
+    return /action is (\d{6})\./.exec(mail.text ?? '')?.[1] ?? null;
   }
   return null;
 }
@@ -70,7 +70,7 @@ export function newestStepUpCode(
       continue;
     }
     if (mail.tag !== 'auth.stepup' || mail.to !== email) continue;
-    const code = /\b(\d{6})\b/.exec(mail.text ?? '')?.[1];
+    const code = /action is (\d{6})\./.exec(mail.text ?? '')?.[1];
     const minutes = Number(/works for (\d+) minutes/.exec(mail.text ?? '')?.[1]);
     if (!code || !Number.isFinite(minutes)) return null;
     return { code, sentAt: Date.parse(mail.at ?? ''), minutes };

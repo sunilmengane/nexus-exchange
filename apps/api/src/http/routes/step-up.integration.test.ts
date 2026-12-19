@@ -190,7 +190,7 @@ interface Answer {
 const json = async (res: Response) => (await res.json()) as Answer;
 
 /** The code the person was emailed for the latest message. */
-const lastCode = () => /\b(\d{6})\b/.exec(outbox.at(-1)?.text ?? '')?.[1] ?? '';
+const lastCode = () => /action is (\d{6})\./.exec(outbox.at(-1)?.text ?? '')?.[1] ?? '';
 
 /** Asks for the action, reads the emailed code, verifies it, and returns the token. */
 async function tokenFor(who: Who, name: string): Promise<string> {

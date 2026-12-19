@@ -18,6 +18,12 @@ export function recordedStepUp(db: Db, now?: () => Date): RecordedStepUp {
   const sent: EmailMessage[] = [];
   const stepUp = createStepUp({
     db,
+    // These suites run dozens of step-ups for one person inside the hour; the cap is tested in
+    // step-up.integration.test.ts.
+    settings: {
+      get: (async (key: string) =>
+        key === 'security.stepup_max_challenges_per_hour' ? 1000 : undefined) as never,
+    },
     ...(now ? { now } : {}),
     email: {
       send: async (msg) => {
@@ -46,7 +52,7 @@ export async function tokenFromRefusal(
   sent: readonly EmailMessage[],
 ): Promise<string> {
   const { challengeId } = (await refused.clone().json()) as { challengeId: string };
-  const code = /\b(\d{6})\b/.exec(sent.at(-1)?.text ?? '')?.[1] ?? '';
+  const code = /action is (\d{6})\./.exec(sent.at(-1)?.text ?? '')?.[1] ?? '';
   const res = await app.request(`/v1/me/step-up/${challengeId}/verify`, {
     method: 'POST',
     headers: { authorization, 'content-type': 'application/json' },
