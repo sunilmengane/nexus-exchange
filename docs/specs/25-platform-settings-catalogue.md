@@ -17,7 +17,7 @@
 
 **Decided 30 Nov 2026 (P21-03, D-21):** two-person setting changes are `platform.approval_request` rows of kind `SETTING_CHANGE` (target = the setting key; payload = from/to; `scheduled_for`), decided through the one approval service (BR-AP-01/02). `platform.setting_change` is not used and is dropped by a later contract migration. Pending requests expire after `platform.approval_ttl_hours` (72).
 
-**Owner** (CLAUDE.md rule 10, decided 30 Nov 2026), by category: `comp`, `kyc` → **MLRO**; `security` → **Tech lead**; `limits`, `payin`, `payout` → **Client (Product/Finance)**; `platform`, `modules`, `notify`, `integ` → **Client (Product/Ops)**. The owner decides a setting's value and confirms Placeholder values (BR-ST-07); stored as `MLRO`, `TECH_LEAD`, `CLIENT_PRODUCT_FINANCE`, `CLIENT_PRODUCT_OPS`. API in [11 §3.6](11-api-spec.md).
+**Owner** (CLAUDE.md rule 10, decided 30 Nov 2026), by category: `comp`, `kyc` → **MLRO**; `security` → **Tech lead**; `limits`, `payin`, `payout` → **Client (Product/Finance)**; `platform`, `modules`, `notify`, `integ`, `transfer`, `payments` → **Client (Product/Ops)**. The owner decides a setting's value and confirms Placeholder values (BR-ST-07); stored as `MLRO`, `TECH_LEAD`, `CLIENT_PRODUCT_FINANCE`, `CLIENT_PRODUCT_OPS`. API in [11 §3.6](11-api-spec.md).
 
 ## 2. Catalogue
 
@@ -89,6 +89,7 @@
 | `limits.biz_monthly` | Business tier monthly limit | int | £60,000 **Placeholder** | Reason + 2nd approver | Business customers | **Added** from change log (OQ-47) |
 | `limits.circuit_breaker_bps` | Corridor circuit breaker (rate move in 5 min) | int | 200 bps | Reason + 2nd approver | All corridors | **Added**: S07 shows 2%; v1 spec said 150 bps. Config, default 200 (CF-20) |
 | `limits.card_declines_block` | Card declines before 24 h block | int | 3 | Confirm | All customers | **Added** from M25 (BR-PI-10) |
+| `limits.requote_tolerance_bps` | Late-funds tolerance: honour the quoted rate if the current rate is worse by no more than this | int (bps, 0 to 500) | 50 bps **Placeholder (DEMO value)** | Reason + 2nd approver | All tenants | **Added** (C7-09): BR-TR-12, OQ-16. The spec default is 25 bps; 50 is a demo value until Finance sets it |
 
 ### 2.7 Security (`security`)
 
@@ -147,6 +148,12 @@
 | `transfer.payment_timeout_hours` | Payment timeout | int (hours, 1 to 72) | 24 | Confirm | All tenants | **Added** (P4-03): BR-TR-10, 07 §1.3 |
 | `transfer.decision_timeout_hours` | Top-up or new-rate decision timeout | int (hours, 1 to 168) | 48 | Confirm | All tenants | **Added** (P4-03): BR-TR-13, 07 §1.3 |
 | `transfer.taking_longer_hours` | "Taking longer" notice after funds received | int (hours, 1 to 168) | 24 | Instant | All customers | **Added** (P4-03): 07 §1.3 |
+
+### 2.12 Card payments (`payments`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `payments.card_unconfirmed_minutes` | Minutes before an unconfirmed card payment is checked with the acquirer | int (minutes, 5 to 120) | 15 | Confirm | All tenants | **Added** (C7-09): EC-PI-08, rule 6. Owner by category: Client (Product/Ops) |
 
 ## 3. Settings that live elsewhere
 - Provider keys, webhooks, sandbox/live, failover order: **S15 Integrations** ([12 §9](12-integrations.md)).

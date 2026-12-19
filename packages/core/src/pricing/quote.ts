@@ -60,6 +60,20 @@ export function customerRate(input: RateInputs): string {
   return rateString(rc);
 }
 
+/**
+ * BR-TR-12: funds that arrive after the lock keep the quoted rate when the customer's current rate
+ * is not worse than the quoted rate by more than the tolerance (whole bps of the quoted rate,
+ * setting limits.requote_tolerance_bps). Both rates are decimal strings; exact arithmetic.
+ */
+export function withinRequoteTolerance(
+  lockedRate: string,
+  currentRate: string,
+  toleranceBps: number,
+): boolean {
+  const floor = parseRate(lockedRate).times(BPS.minus(bps(toleranceBps, 'toleranceBps')));
+  return parseRate(currentRate).times(BPS).gte(floor);
+}
+
 /** One band of a corridor's fee schedule (09 §6 pricing.base_pricing.fee_schedule). */
 export interface FeeBand {
   readonly bandFromMinor: bigint;

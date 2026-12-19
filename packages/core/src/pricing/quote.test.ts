@@ -10,6 +10,7 @@ import {
   priceQuote,
   sendForReceive,
   usableRates,
+  withinRequoteTolerance,
   type FeeBand,
   type PriceInput,
 } from './quote';
@@ -213,5 +214,29 @@ describe('rateDisplay (BR-MN-04)', () => {
     expect(rateDisplay('1976', 'NGN')).toBe('1976.00');
     expect(rateDisplay('1976.054999', 'NGN')).toBe('1976.05');
     expect(rateDisplay('1.168799', 'EUR')).toBe('1.1687');
+  });
+});
+
+describe('withinRequoteTolerance (BR-TR-12)', () => {
+  it('honours a current rate at or above the quoted rate less the tolerance', () => {
+    // 1976 with 50 bps: the floor is 1976 x 0.995 = 1966.12
+    expect(withinRequoteTolerance('1976', '1976', 50)).toBe(true);
+    expect(withinRequoteTolerance('1976', '2000', 50)).toBe(true);
+    expect(withinRequoteTolerance('1976', '1966.12', 50)).toBe(true);
+  });
+
+  it('asks for a new quote when the rate is worse than the tolerance', () => {
+    expect(withinRequoteTolerance('1976', '1966.119999', 50)).toBe(false);
+    expect(withinRequoteTolerance('1976', '1900', 50)).toBe(false);
+  });
+
+  it('with no tolerance only an equal or better rate is honoured', () => {
+    expect(withinRequoteTolerance('1976', '1976', 0)).toBe(true);
+    expect(withinRequoteTolerance('1976', '1975.999999', 0)).toBe(false);
+  });
+
+  it('refuses a tolerance that is not whole bps', () => {
+    expect(() => withinRequoteTolerance('1976', '1976', -1)).toThrow(RangeError);
+    expect(() => withinRequoteTolerance('1976', '1976', 0.5)).toThrow(RangeError);
   });
 });
