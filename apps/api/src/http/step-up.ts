@@ -9,7 +9,7 @@
 import { AppError } from '@nexus/core';
 import type { TenantContext, Transaction } from '@nexus/db';
 import type { Context } from 'hono';
-import type { StepUpService } from '../modules/identity';
+import type { StepUpService, StepUpSummary } from '../modules/identity';
 import type { AppEnv } from './context';
 
 export const STEP_UP_HEADER = 'X-Step-Up-Token';
@@ -35,6 +35,12 @@ export async function requireStepUp<T>(
   ctx: TenantContext,
   action: string,
   work: (check: StepUpCheck) => Promise<T>,
+  /**
+   * What the emailed code says it is for (13 §2 dynamic linking), looked up only when a challenge
+   * is made. If it fails the code is still sent, without the summary: the token stays bound to the
+   * exact action either way.
+   */
+  summarise?: () => Promise<StepUpSummary | undefined>,
 ): Promise<T> {
   if (!service) throw new AppError('PROVIDER_UNAVAILABLE');
   const token = c.req.header(STEP_UP_HEADER);
@@ -46,7 +52,8 @@ export async function requireStepUp<T>(
   } catch (error) {
     if (!(error instanceof StepUpMissing)) throw error;
     // The work's transaction has ended (nothing of it is kept): now there is a connection to spare.
-    const { challengeId, methods } = await service.begin(ctx, action);
+    const summary = await summarise?.().catch(() => undefined);
+    const { challengeId, methods } = await service.begin(ctx, c.get('ctx'), action, summary);
     throw new AppError('STEP_UP_REQUIRED', { extra: { challengeId, methods } });
   }
 }

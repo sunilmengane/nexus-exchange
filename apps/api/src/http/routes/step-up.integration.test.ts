@@ -8,7 +8,7 @@ import { createDatabase, sql, withTenant, type Kysely } from '@nexus/db';
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
-import { createStepUp, type StepUpService } from '../../modules/identity';
+import { createStepUp, type StepUpService, type StepUpSummary } from '../../modules/identity';
 import type { EmailMessage } from '../../modules/integrations';
 import { authenticate, databaseActorResolver, tenantContextOf } from '../auth';
 import { requireStepUp, STEP_UP_HEADER } from '../step-up';
@@ -62,9 +62,13 @@ let stepUp: StepUpService;
 let clock = new Date('2026-12-18T10:00:00Z');
 let outbox: EmailMessage[] = [];
 let failAfterCheck = false;
+let failSend = false;
+let summary: StepUpSummary | undefined;
 const SETTINGS: Record<string, number> = {
   'security.stepup_ttl_seconds': 300,
   'security.stepup_max_attempts': 5,
+  'security.stepup_max_challenges_per_hour': 10,
+  'security.stepup_reuse_window_seconds': 60,
 };
 
 const emailOf = (who: Who) => `${PEOPLE[who][1]}@test.invalid`;
@@ -107,6 +111,7 @@ beforeAll(async () => {
     settings: { get: (async (key: string) => SETTINGS[key]) as never },
     email: {
       send: async (msg) => {
+        if (failSend) throw new Error('mailbox unavailable');
         outbox.push(msg);
         return { providerMessageId: `test-${outbox.length}` };
       },
@@ -119,11 +124,17 @@ beforeAll(async () => {
     const actor = c.get('actor');
     if (!actor) throw new AppError('UNAUTHENTICATED');
     const ctx = tenantContextOf(actor);
-    await requireStepUp(c, stepUp, ctx, `test.${c.req.param('name')}`, (check) =>
-      withTenant(db, ctx, async (trx) => {
-        await check(trx);
-        if (failAfterCheck) throw new AppError('INVALID_STATE_TRANSITION');
-      }),
+    await requireStepUp(
+      c,
+      stepUp,
+      ctx,
+      `test.${c.req.param('name')}`,
+      (check) =>
+        withTenant(db, ctx, async (trx) => {
+          await check(trx);
+          if (failAfterCheck) throw new AppError('INVALID_STATE_TRANSITION');
+        }),
+      async () => summary,
     );
     return c.json({ done: c.req.param('name') });
   });
@@ -153,6 +164,10 @@ beforeEach(() => {
   clock = new Date(Date.parse('2026-12-18T10:00:00Z') + ++tick * 3_600_000);
   outbox = [];
   failAfterCheck = false;
+  failSend = false;
+  summary = undefined;
+  SETTINGS['security.stepup_max_challenges_per_hour'] = 10;
+  SETTINGS['security.stepup_reuse_window_seconds'] = 60;
 });
 
 const guarded = (who: Who, name: string, token?: string) =>
@@ -343,5 +358,136 @@ describe('OQ-72 the step-up challenge', () => {
     expect(anon.status).toBe(401);
     expect((await verify('tunde', challengeId, 'abc')).status).toBe(400);
     expect((await verify('tunde', 'not-a-uuid', '123456')).status).toBe(400);
+  });
+});
+
+/** The audit events written for a challenge, oldest first. */
+async function auditOf(challengeId: string) {
+  const { rows } = await sql<{ action: string; actor_id: string; before: string; after: string }>`
+    select action, actor_id, before::text, after::text from audit.audit_event
+    where target_type = 'step_up_challenge' and target_id = ${challengeId}
+    order by id`.execute(admin);
+  return rows;
+}
+
+describe('P1-03 review: attempts across challenges (I1)', () => {
+  it('the cap on new challenges per hour refuses the next one with 429, dead ones count', async () => {
+    SETTINGS['security.stepup_max_challenges_per_hour'] = 3;
+    const first = await json(await guarded('ada', 'one'));
+    const wrong = lastCode() === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 5; i++) await verify('ada', first.challengeId, wrong);
+    expect((await guarded('ada', 'two')).status).toBe(403);
+    expect((await guarded('ada', 'three')).status).toBe(403);
+    expect(outbox).toHaveLength(3);
+    const refused = await guarded('ada', 'four');
+    expect(refused.status).toBe(429);
+    expect(outbox).toHaveLength(3);
+    // Another person is not affected, and an hour later the window has moved on.
+    expect((await guarded('tunde', 'one')).status).toBe(403);
+    clock = new Date(clock.getTime() + 3_601_000);
+    expect((await guarded('ada', 'four')).status).toBe(403);
+  });
+
+  it('the cap is counted under the lock: a burst makes no more than the cap', async () => {
+    SETTINGS['security.stepup_max_challenges_per_hour'] = 3;
+    const results = await Promise.all(
+      ['a', 'b', 'c', 'd', 'e', 'f'].map((n) => guarded('bola', n)),
+    );
+    expect(results.filter((r) => r.status === 403)).toHaveLength(3);
+    expect(results.filter((r) => r.status === 429)).toHaveLength(3);
+  });
+});
+
+describe('P1-03 review: audit events (I3, rule 11)', () => {
+  it('a challenge, a wrong code and the right code are each audited, with no secret in them', async () => {
+    const { challengeId } = await json(await guarded('tunde', 'pay'));
+    const right = lastCode();
+    const wrong = right === '000000' ? '111111' : '000000';
+    await verify('tunde', challengeId, wrong);
+    const ok = await json(await verify('tunde', challengeId, right));
+    const events = await auditOf(challengeId);
+    expect(events.map((e) => e.action)).toEqual([
+      'auth.stepup.challenge',
+      'auth.stepup.failed',
+      'auth.stepup.verified',
+    ]);
+    expect(events.every((e) => e.actor_id === PEOPLE.tunde[1])).toBe(true);
+    // Only what the event says (the ids around it may hold any digits).
+    const all = JSON.stringify(events.map((e) => [e.before, e.after]));
+    for (const secret of [
+      right,
+      wrong,
+      ok.token ?? '?',
+      createHash('sha256').update(`${challengeId}:${right}`).digest('hex'),
+    ]) {
+      expect(all).not.toContain(secret);
+    }
+    expect(events[0]?.after).toContain('test.pay');
+  });
+
+  it('the fifth wrong code is audited as locked', async () => {
+    const { challengeId } = await json(await guarded('tunde', 'pay'));
+    const wrong = lastCode() === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 5; i++) await verify('tunde', challengeId, wrong);
+    const actions = (await auditOf(challengeId)).map((e) => e.action);
+    expect(actions).toEqual([
+      'auth.stepup.challenge',
+      ...Array(4).fill('auth.stepup.failed'),
+      'auth.stepup.locked',
+    ]);
+  });
+});
+
+describe('P1-03 review: delivery and settings (M2, M3)', () => {
+  it('a challenge whose email could not be sent is dead, and the next ask makes a new one', async () => {
+    failSend = true;
+    const failed = await guarded('tunde', 'pay');
+    expect(failed.status).toBe(503);
+    const { rows } = await sql<{ status: string }>`
+      select status from identity.step_up_challenge
+      where account_id = ${PEOPLE.tunde[1]} and created_at = ${clock}`.execute(admin);
+    expect(rows.map((r) => r.status)).toEqual(['DEAD']);
+    failSend = false;
+    clock = new Date(clock.getTime() + 5_000);
+    const again = await guarded('tunde', 'pay');
+    expect(again.status).toBe(403);
+    expect(outbox).toHaveLength(1);
+  });
+
+  it('the reuse window is the setting', async () => {
+    SETTINGS['security.stepup_reuse_window_seconds'] = 10;
+    const first = await json(await guarded('tunde', 'pay'));
+    clock = new Date(clock.getTime() + 20_000);
+    const second = await json(await guarded('tunde', 'pay'));
+    expect(second.challengeId).not.toBe(first.challengeId);
+  });
+});
+
+describe('P1-03 review: what the person is shown (I2)', () => {
+  it('the emailed message says what the code is for, from the summary', async () => {
+    summary = { kind: 'pay', amount: '£100.00', payee: 'Ada L. ••••4321' };
+    await guarded('tunde', 'pay');
+    const text = outbox.at(-1)?.text ?? '';
+    expect(text).toContain('£100.00');
+    expect(text).toContain('Ada L. ••••4321');
+    summary = { kind: 'release', ref: 'NX-261203-7KQ2MZ' };
+    clock = new Date(clock.getTime() + 61_000);
+    await guarded('grace', 'rel');
+    expect(outbox.at(-1)?.text).toContain('NX-261203-7KQ2MZ');
+    summary = { kind: 'recipient', payee: 'Ada L. ••••4321' };
+    clock = new Date(clock.getTime() + 61_000);
+    await guarded('tunde', 'rec');
+    expect(outbox.at(-1)?.text).toContain('Ada L. ••••4321');
+  });
+});
+
+describe('P1-03 review: one token, two requests (M5)', () => {
+  it('two requests with one token at once: exactly one wins', async () => {
+    const token = await tokenFor('tunde', 'pay');
+    const [a, b] = await Promise.all([
+      guarded('tunde', 'pay', token),
+      guarded('tunde', 'pay', token),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 403]);
   });
 });

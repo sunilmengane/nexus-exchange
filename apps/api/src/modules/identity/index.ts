@@ -14,12 +14,12 @@ export {
   type DeactivatedAccount,
 } from './deactivate-account';
 export {
-  REUSE_WINDOW_MS,
   STEP_UP_METHODS,
   createStepUp,
   type StepUpChallenge,
   type StepUpDeps,
   type StepUpMethod,
   type StepUpService,
+  type StepUpSummary,
   type VerifyOutcome,
 } from './step-up';

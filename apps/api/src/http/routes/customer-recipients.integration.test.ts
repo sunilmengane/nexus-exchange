@@ -374,6 +374,48 @@ describe('adding a recipient (C6-02)', () => {
     }
   });
 
+  it('I2 a token minted for one payee cannot add another, and the email names the payee masked', async () => {
+    const [first = '', ...rest] = titleCase(await holder(account)).split(' ');
+    const bodyFor = (accountNumber: string, name: [string, string]) => ({
+      country: 'NG',
+      bankCode: '058',
+      accountNumber,
+      firstName: name[0],
+      lastName: name[1],
+      relationship: 'FRIEND',
+    });
+    const x = bodyFor(account, [first, rest.join(' ')]);
+    const otherAccount = nuban('058', '200000002');
+    const [yFirst = '', ...yRest] = titleCase(await holder(otherAccount)).split(' ');
+    const y = bodyFor(otherAccount, [yFirst, yRest.join(' ')]);
+    autoStepUp = false;
+    try {
+      const refused = await rawPost(TUNDE, '/v1/customer/recipients', x, 'add-recipient-bind1');
+      expect(refused.status).toBe(403);
+      const text = stepUpSent.at(-1)?.text ?? '';
+      expect(text).toContain(`••••${account.slice(-4)}`);
+      expect(text).not.toContain(account);
+      const token = await tokenFromRefusal(app, `Bearer x.${TUNDE}.y`, refused, stepUpSent);
+      const headers = { [STEP_UP_HEADER]: token };
+      const swapped = await rawPost(
+        TUNDE,
+        '/v1/customer/recipients',
+        y,
+        'add-recipient-bind2',
+        headers,
+      );
+      expect([swapped.status, ((await swapped.json()) as { code: string }).code]).toEqual([
+        403,
+        'STEP_UP_REQUIRED',
+      ]);
+      // The token was not spent by the refusal: it still adds the payee it was made for.
+      const ok = await rawPost(TUNDE, '/v1/customer/recipients', x, 'add-recipient-bind3', headers);
+      expect(ok.status).toBe(201);
+    } finally {
+      autoStepUp = true;
+    }
+  });
+
   it('saves a matching name as verified, through the state machine, with history, outbox and audit', async () => {
     const [first = '', ...rest] = titleCase(await holder(account)).split(' ');
     const body = {

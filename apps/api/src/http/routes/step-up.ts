@@ -72,7 +72,7 @@ export function registerStepUpRoutes(app: OpenAPIHono<AppEnv>, deps?: StepUpRout
     const ctx = tenantContextOf(actor);
     const { challengeId } = c.req.valid('param');
     const { code } = c.req.valid('json');
-    const outcome = await deps.stepUp.verify(ctx, challengeId, code);
+    const outcome = await deps.stepUp.verify(ctx, c.get('ctx'), challengeId, code);
     switch (outcome.kind) {
       case 'ok':
         return c.json({ token: outcome.token, expiresAt: outcome.expiresAt.toISOString() }, 200);

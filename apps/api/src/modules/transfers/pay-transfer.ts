@@ -45,7 +45,7 @@ async function claimForCardPayment(
   ctx: TenantContext,
   transferId: string,
   now: Date,
-  stepUp: StepUp | undefined,
+  stepUp: StepUp,
 ): Promise<Money> {
   const { rows } = await sql<{
     status: string;
@@ -76,7 +76,7 @@ async function claimForCardPayment(
   if (!lockEnds || lockEnds <= now) throw new AppError('QUOTE_EXPIRED');
   // P1-03 (OQ-72): every check has passed, so the step-up token is spent here, in the transaction
   // that creates the payment: a refusal above, or a failure below, leaves the token usable.
-  await stepUp?.(trx);
+  await stepUp(trx);
   if (challenge) throw new ResumeChallenge(challenge);
   return { minor: BigInt(t.total_minor), currency: t.send_currency };
 }
@@ -90,7 +90,7 @@ export async function payTransferByCard(
     readonly card: CardChoice;
     readonly returnUrl: string;
     /** Called once the transfer may be paid; throws when there is no valid step-up token. */
-    readonly stepUp?: StepUp;
+    readonly stepUp: StepUp;
   },
   run: Run,
 ): Promise<CardPaymentOutcome> {

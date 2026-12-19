@@ -488,6 +488,20 @@ describe('POST /v1/customer/transfers/{id}/payment (C8-02)', () => {
     expect(status.rows[0]?.status).toBe('AWAITING_PAYMENT');
   });
 
+  it('I2 the emailed code names the amount and the masked payee, never the whole account number', async () => {
+    const id = await transfer();
+    autoStepUp = false;
+    try {
+      await pay(id);
+    } finally {
+      autoStepUp = true;
+    }
+    const text = stepUpSent.at(-1)?.text ?? '';
+    expect(text).toContain('13.00');
+    expect(text).toMatch(/••••\d{4}/);
+    expect(text).not.toMatch(/\d{10}/);
+  });
+
   it('OQ-72 a token is spent by the payment it was made for, and by nothing else', async () => {
     const id = await transfer();
     const other = await transfer();
@@ -534,8 +548,15 @@ describe('POST /v1/customer/transfers/{id}/payment (C8-02)', () => {
     const k = key();
     const before = charges;
     expect((await pay(id, b, k)).status).toBe(200);
+    const emails = stepUpSent.length;
     const again = await pay(id, b, k);
     expect([again.status, again.headers.get('Idempotent-Replayed')]).toEqual([200, 'true']);
+    // M5: the replay of a paid request asks for no new code and spends no token.
+    expect(stepUpSent).toHaveLength(emails);
+    const spent = await sql<{ n: string }>`
+      select count(*)::text as n from identity.step_up_challenge
+      where action = ${`transfer.pay:${id}`} and used_at is not null`.execute(admin);
+    expect(spent.rows[0]?.n).toBe('1');
     const second = await pay(id);
     expect([second.status, await codeOf(second)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
     expect(charges - before).toBe(1);

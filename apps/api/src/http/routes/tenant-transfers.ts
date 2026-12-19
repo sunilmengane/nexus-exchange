@@ -358,28 +358,40 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
       const { reason } = c.req.valid('json');
       // 🔐 (11 §3, OQ-80): a release is a compliance decision that moves money on; the token is bound
       // to this staff member and this transfer.
-      const released = await requireStepUp(c, deps.stepUp, ctx, `transfer.release:${id}`, (check) =>
-        withTenant(deps.db, ctx, async (trx) => {
-          // A tenant that only sees statuses (STATUS_ONLY) has no first-line review to do.
-          if ((await tenantComplianceMode(trx)) !== 'FIRST_LINE') {
-            throw new AppError('FEATURE_NOT_ENABLED', {
-              detail:
-                'This tenant does not review holds itself (compliance mode is not FIRST_LINE).',
-            });
-          }
-          const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
-          // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
-          if (!(await getTenantTransfer(trx, keys, ctx, id))) throw new AppError('NOT_FOUND');
-          if (!(await screeningDecidable(trx, ctx.tenantId, id))) {
-            throw new AppError('INVALID_STATE_TRANSITION');
-          }
-          // Everything is checked: spend the step-up token (rolled back with the rest on any failure).
-          await check(trx);
-          // Checks the staff actor and reason, decides the screening match, moves the transfer and
-          // writes the history, the outbox event the worker continues from, and the audit event.
-          await releaseHold(trx, ctx, id, reason);
-          return getTenantTransfer(trx, keys, ctx, id, true);
-        }),
+      const released = await requireStepUp(
+        c,
+        deps.stepUp,
+        ctx,
+        `transfer.release:${id}`,
+        (check) =>
+          withTenant(deps.db, ctx, async (trx) => {
+            // A tenant that only sees statuses (STATUS_ONLY) has no first-line review to do.
+            if ((await tenantComplianceMode(trx)) !== 'FIRST_LINE') {
+              throw new AppError('FEATURE_NOT_ENABLED', {
+                detail:
+                  'This tenant does not review holds itself (compliance mode is not FIRST_LINE).',
+              });
+            }
+            const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
+            // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
+            if (!(await getTenantTransfer(trx, keys, ctx, id))) throw new AppError('NOT_FOUND');
+            if (!(await screeningDecidable(trx, ctx.tenantId, id))) {
+              throw new AppError('INVALID_STATE_TRANSITION');
+            }
+            // Everything is checked: spend the step-up token (rolled back with the rest on any failure).
+            await check(trx);
+            // Checks the staff actor and reason, decides the screening match, moves the transfer and
+            // writes the history, the outbox event the worker continues from, and the audit event.
+            await releaseHold(trx, ctx, id, reason);
+            return getTenantTransfer(trx, keys, ctx, id, true);
+          }),
+        // The emailed code names the transfer it releases (13 §2).
+        async () => {
+          const found = await withTenant(deps.db, ctx, async (trx) =>
+            getTenantTransfer(trx, await deps.keyring.forTenant(trx, ctx.tenantId), ctx, id),
+          );
+          return found ? { kind: 'release', ref: found.ref } : undefined;
+        },
       );
       if (!released) throw new AppError('NOT_FOUND');
       return c.json(released, 200);

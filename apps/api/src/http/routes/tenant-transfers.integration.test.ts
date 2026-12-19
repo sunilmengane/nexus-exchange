@@ -699,6 +699,11 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
     const res = await rawRelease(ADMIN_A, id);
     expect(res.status).toBe(403);
     expect(await json(res.clone())).toMatchObject({ code: 'STEP_UP_REQUIRED', methods: ['otp'] });
+    // I2: the code's email names the transfer it is for.
+    const ref = await sql<{
+      ref: string;
+    }>`select ref from transfer.transfer where id = ${id}::uuid`.execute(admin);
+    expect(stepUpSent.at(-1)?.text).toContain(ref.rows[0]?.ref);
     // The staff member answers the challenge now (the code is the latest email).
     const mine = await tokenFromRefusal(app, `Bearer a.${ADMIN_A.auth}.b`, res, stepUpSent);
     expect(await statusOf(id)).toBe('ON_HOLD');

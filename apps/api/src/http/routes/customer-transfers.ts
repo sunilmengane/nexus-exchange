@@ -3,7 +3,7 @@
 // The customer confirms Send money: the quote is locked and the transfer created, waiting for
 // payment; they pay by debit card (POST /{id}/payment, C8-02) or cancel before paying. Customers only; Idempotency-Key required on create (BR-TR-04,
 // rule 5). They list and open their own transfers (C11-01). Without its dependencies (unit tests, contract generation) every request is refused with 401.
-import { AppError, CUSTOMER_STATUS_LABELS } from '@nexus/core';
+import { AppError, CUSTOMER_STATUS_LABELS, formatMoney } from '@nexus/core';
 import { withTenant, type Kysely, type TenantContext, type Transaction } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
@@ -375,6 +375,19 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
           { transferId, card, returnUrl, stepUp: check },
           run(deps, ctx),
         ),
+      // What the emailed code says it is for: the amount and the payee, masked (13 §2).
+      async () => {
+        const t = await getCustomerTransfer(reads(deps), ctx, transferId, run(deps, ctx));
+        const last4 = t.recipient.accountLast4;
+        return {
+          kind: 'pay',
+          amount: formatMoney({
+            minor: BigInt(t.total.amountMinor),
+            currency: t.send.currency as never,
+          }),
+          payee: last4 ? `${t.recipient.name} ••••${last4}` : t.recipient.name,
+        };
+      },
     );
     if (outcome.status === 'DECLINED') {
       // The decline reason never leaves the server (BR-PI-10).

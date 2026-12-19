@@ -16,6 +16,7 @@ import type {
 import type { SettingsService } from '../../modules/platform-settings';
 import type { IdempotencyStore } from '../../modules/jobs';
 import {
+  RECIPIENT_FIELD,
   RELATIONSHIPS,
   addRecipient,
   checkAccount,
@@ -28,6 +29,7 @@ import { authenticate, requireCustomer, tenantContextOf, type AuthDeps } from '.
 import type { AppEnv } from '../context';
 import { idempotency } from '../idempotency';
 import { problemSchema } from '../problem';
+import { searchHash } from '../../security';
 import { requireStepUp } from '../step-up';
 import { STEP_UP_HEADER_SCHEMA } from '../step-up-schema';
 
@@ -289,19 +291,38 @@ export function registerAddRecipientRoutes(app: OpenAPIHono<AppEnv>, deps?: Cust
     if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
     const ctx = tenantContextOf(actor);
     const { requestId, ip, userAgent } = c.get('ctx');
-    // 🔐 (11 §3, 13 §2: adding a recipient is a step-up action, OQ-72).
-    const added = await requireStepUp(c, deps.stepUp, ctx, 'recipient.add', (check) =>
-      addRecipient(
-        need(deps.nameEnquiry),
-        ctx,
-        { requestId, ip, userAgent },
-        c.req.valid('json'),
-        (fn) =>
-          withTenant(deps.db, ctx, async (trx) =>
-            fn(trx, await deps.keyring.forTenant(trx, ctx.tenantId)),
-          ),
-        check,
+    const body = c.req.valid('json');
+    // 🔐 (11 §3, 13 §2: adding a recipient is a step-up action, OQ-72). The token is bound to this
+    // very payee (bank and account number, as a keyed hash: the number itself is never in the
+    // action), so a code approved for one payee cannot add another. The body is already validated.
+    const payeeKey = await withTenant(deps.db, ctx, async (trx) =>
+      searchHash(
+        await deps.keyring.forTenant(trx, ctx.tenantId),
+        RECIPIENT_FIELD.accountNumber,
+        `${body.bankCode}|${body.accountNumber}`,
       ),
+    );
+    const added = await requireStepUp(
+      c,
+      deps.stepUp,
+      ctx,
+      `recipient.add:${payeeKey}`,
+      (check) =>
+        addRecipient(
+          need(deps.nameEnquiry),
+          ctx,
+          { requestId, ip, userAgent },
+          body,
+          (fn) =>
+            withTenant(deps.db, ctx, async (trx) =>
+              fn(trx, await deps.keyring.forTenant(trx, ctx.tenantId)),
+            ),
+          check,
+        ),
+      async () => ({
+        kind: 'recipient',
+        payee: `${body.firstName} ${body.lastName} ••••${body.accountNumber.slice(-4)}`,
+      }),
     );
     return c.json(
       {

@@ -14,14 +14,38 @@ import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import type { EmailPort } from '../integrations';
 import type { SettingsService } from '../platform-settings';
 import { tenantBrandName } from '../tenancy';
+import { recordAudit, type AuditDb, type AuditRequestMeta } from '../audit';
 import { accountEmailForMessage } from './emails';
 
 /** The ways to prove it: only a code sent to the person's email for now (passkey is later). */
 export const STEP_UP_METHODS = ['otp'] as const;
 export type StepUpMethod = (typeof STEP_UP_METHODS)[number];
 
-/** Asking again within this long reuses the open challenge and sends no second code. */
-export const REUSE_WINDOW_MS = 60_000;
+/** What the code is for, shown in the email (13 §2 dynamic linking). Already masked: the whole
+ *  account number is never in it. */
+export type StepUpSummary =
+  | { readonly kind: 'pay'; readonly amount: string; readonly payee: string }
+  | { readonly kind: 'recipient'; readonly payee: string }
+  | { readonly kind: 'release'; readonly ref: string };
+
+type StepUpSetting =
+  | 'security.stepup_ttl_seconds'
+  | 'security.stepup_max_attempts'
+  | 'security.stepup_max_challenges_per_hour'
+  | 'security.stepup_reuse_window_seconds';
+
+const summaryLine = (summary: StepUpSummary | undefined): string => {
+  switch (summary?.kind) {
+    case 'pay':
+      return `${t('auth.email.stepup.summary.pay', { amount: summary.amount, payee: summary.payee })}\n\n`;
+    case 'recipient':
+      return `${t('auth.email.stepup.summary.recipient', { payee: summary.payee })}\n\n`;
+    case 'release':
+      return `${t('auth.email.stepup.summary.release', { ref: summary.ref })}\n\n`;
+    default:
+      return '';
+  }
+};
 
 export interface StepUpDeps {
   /** app_user pool (DATABASE_URL). */
@@ -47,8 +71,18 @@ export type VerifyOutcome =
   | { readonly kind: 'unknown' };
 
 export interface StepUpService {
-  begin(ctx: TenantContext, action: string): Promise<StepUpChallenge>;
-  verify(ctx: TenantContext, challengeId: string, code: string): Promise<VerifyOutcome>;
+  begin(
+    ctx: TenantContext,
+    meta: AuditRequestMeta,
+    action: string,
+    summary?: StepUpSummary,
+  ): Promise<StepUpChallenge>;
+  verify(
+    ctx: TenantContext,
+    meta: AuditRequestMeta,
+    challengeId: string,
+    code: string,
+  ): Promise<VerifyOutcome>;
   /** True when `token` was a live token of this person for this action, now spent. */
   consume(
     trx: Transaction<unknown>,
@@ -63,7 +97,7 @@ const sameHash = (a: string, b: string) => timingSafeEqual(Buffer.from(a), Buffe
 
 export function createStepUp(deps: StepUpDeps): StepUpService {
   const now = deps.now ?? (() => new Date());
-  const number = async (key: 'security.stepup_ttl_seconds' | 'security.stepup_max_attempts') => {
+  const number = async (key: StepUpSetting) => {
     const value = await deps.settings?.get(key);
     return typeof value === 'number' ? value : settingDefault(key);
   };
@@ -73,10 +107,12 @@ export function createStepUp(deps: StepUpDeps): StepUpService {
   };
 
   return {
-    async begin(ctx, action) {
+    async begin(ctx, meta, action, summary) {
       const accountId = actorOf(ctx);
       const at = now();
       const ttlMs = (await number('security.stepup_ttl_seconds')) * 1000;
+      const reuseMs = (await number('security.stepup_reuse_window_seconds')) * 1000;
+      const maxPerHour = await number('security.stepup_max_challenges_per_hour');
       const made = await withTenant(deps.db, ctx, async (trx) => {
         // Two requests for the same action at once (a double tap) share one challenge and one code:
         // the second waits here, then finds the first's open challenge and reuses it.
@@ -87,9 +123,31 @@ export function createStepUp(deps: StepUpDeps): StepUpService {
           select id from identity.step_up_challenge
           where tenant_id = ${ctx.tenantId}::uuid and account_id = ${accountId}::uuid
             and action = ${action} and status = 'PENDING' and expires_at > ${at}
-            and created_at > ${new Date(at.getTime() - REUSE_WINDOW_MS)}
+            and created_at > ${new Date(at.getTime() - reuseMs)}
           order by created_at desc limit 1`.execute(trx);
         if (open.rows[0]) return { id: open.rows[0].id, send: null };
+        // Guessing across challenges: a cap on new challenges per person per hour, counted under a
+        // per-person lock so a burst cannot slip past it. Dead challenges count too.
+        await sql`select pg_advisory_xact_lock(hashtextextended(${`stepup-cap:${accountId}`}, 0))`.execute(
+          trx,
+        );
+        const recent = await sql<{ n: string }>`
+          select count(*)::text as n from identity.step_up_challenge
+          where tenant_id = ${ctx.tenantId}::uuid and account_id = ${accountId}::uuid
+            and created_at > ${new Date(at.getTime() - 3_600_000)}`.execute(trx);
+        if (Number(recent.rows[0]?.n ?? 0) >= maxPerHour) {
+          console.error(
+            JSON.stringify({
+              level: 'error',
+              alert: 'stepup.challenge_cap',
+              msg: 'too many step-up challenges for one account in an hour',
+              accountId,
+              tenantId: ctx.tenantId,
+              requestId: meta.requestId,
+            }),
+          );
+          throw new AppError('RATE_LIMITED');
+        }
         // An older open challenge for the same action is replaced: only the newest code works.
         await sql`update identity.step_up_challenge set status = 'DEAD'
           where tenant_id = ${ctx.tenantId}::uuid and account_id = ${accountId}::uuid
@@ -106,6 +164,13 @@ export function createStepUp(deps: StepUpDeps): StepUpService {
                   ${sha256(`${id}:${code}`)}, ${new Date(at.getTime() + ttlMs)}, ${at})`.execute(
           trx,
         );
+        // Written with the challenge: never a challenge without its event. Never the code or hash.
+        await recordAudit(trx as Transaction<AuditDb>, ctx, meta, {
+          action: 'auth.stepup.challenge',
+          targetType: 'step_up_challenge',
+          targetId: id,
+          after: { action, method: 'OTP' },
+        });
         return { id, send: { to, brand, code, minutes: String(Math.ceil(ttlMs / 60_000)) } };
       });
       if (made.send) {
@@ -115,7 +180,12 @@ export function createStepUp(deps: StepUpDeps): StepUpService {
             to,
             fromName: brand,
             subject: t('auth.email.stepup.subject', { brand }),
-            text: t('auth.email.stepup.text', { brand, code, minutes }),
+            text: t('auth.email.stepup.text', {
+              brand,
+              code,
+              minutes,
+              summary: summaryLine(summary),
+            }),
             tag: 'auth.stepup',
             reference: `stepup-${made.id}`,
           });
@@ -128,13 +198,19 @@ export function createStepUp(deps: StepUpDeps): StepUpService {
               name: error instanceof Error ? error.name : typeof error,
             }),
           );
+          // The code never reached the person, so nobody can answer it: end the challenge, or the
+          // reuse window would hand the same unanswerable one back for a minute.
+          await withTenant(deps.db, ctx, (trx) =>
+            sql`update identity.step_up_challenge set status = 'DEAD'
+              where id = ${made.id}::uuid and status = 'PENDING'`.execute(trx),
+          ).catch(() => undefined);
           throw new AppError('PROVIDER_UNAVAILABLE');
         }
       }
       return { challengeId: made.id, methods: STEP_UP_METHODS };
     },
 
-    async verify(ctx, challengeId, code) {
+    async verify(ctx, meta, challengeId, code) {
       const accountId = actorOf(ctx);
       const at = now();
       const maxAttempts = await number('security.stepup_max_attempts');
@@ -155,6 +231,13 @@ export function createStepUp(deps: StepUpDeps): StepUpService {
         if (!row) return { kind: 'unknown' };
         if (row.status === 'DEAD' && row.attempts >= maxAttempts) return { kind: 'dead' };
         if (row.status !== 'PENDING' || row.expires_at <= at) return { kind: 'unknown' };
+        const audit = (action: string, after?: unknown) =>
+          recordAudit(trx as Transaction<AuditDb>, ctx, meta, {
+            action,
+            targetType: 'step_up_challenge',
+            targetId: challengeId,
+            ...(after ? { after } : {}),
+          });
         if (sameHash(sha256(`${challengeId}:${code}`), row.code_hash)) {
           const token = randomBytes(32).toString('base64url');
           const expiresAt = new Date(at.getTime() + ttlMs);
@@ -162,6 +245,7 @@ export function createStepUp(deps: StepUpDeps): StepUpService {
             set status = 'VERIFIED', verified_at = ${at}, token_hash = ${sha256(token)},
                 token_expires_at = ${expiresAt}
             where id = ${challengeId}::uuid`.execute(trx);
+          await audit('auth.stepup.verified');
           return { kind: 'ok', token, expiresAt };
         }
         const attempts = row.attempts + 1;
@@ -169,6 +253,7 @@ export function createStepUp(deps: StepUpDeps): StepUpService {
         await sql`update identity.step_up_challenge
           set attempts = ${attempts}, status = ${dead ? 'DEAD' : 'PENDING'}
           where id = ${challengeId}::uuid`.execute(trx);
+        await audit(dead ? 'auth.stepup.locked' : 'auth.stepup.failed', { attempts });
         return dead ? { kind: 'dead' } : { kind: 'wrong', remaining: maxAttempts - attempts };
       });
     },
