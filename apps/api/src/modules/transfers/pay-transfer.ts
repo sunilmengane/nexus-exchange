@@ -19,11 +19,14 @@ import {
 } from '../payments';
 import type { SettingsService } from '../platform-settings';
 import { quoteLockExpiresAt } from '../pricing';
+import { listVerifiedDomains } from '../tenancy';
 import type { TenantKeys } from '../../security';
 
 export interface PayTransferDeps {
   readonly card: CardPort;
   readonly settings: Pick<SettingsService, 'get'>;
+  /** CONNECTOR_MODE: `mock` allows the local-development return URLs (OQ-73). */
+  readonly connectorMode?: string | undefined;
   readonly now?: () => Date;
 }
 
@@ -97,6 +100,8 @@ export async function payTransferByCard(
   if (!ctx.customerId) throw new AppError('FORBIDDEN');
   if (!(await deps.settings.get('payin.card'))) throw new AppError('PAYMENT_METHOD_UNAVAILABLE');
   const now = deps.now ?? (() => new Date());
+  // OQ-73: where 3-D Secure may send the customer back to.
+  const domains = await run((trx) => listVerifiedDomains(trx, ctx.tenantId));
   try {
     return await startCardPayment(
       deps.card,
@@ -108,6 +113,7 @@ export async function payTransferByCard(
         amount: (trx) => claimForCardPayment(trx, ctx, input.transferId, now(), input.stepUp),
         card: input.card,
         returnUrl: input.returnUrl,
+        returnUrlPolicy: { domains, localDevelopment: deps.connectorMode === 'mock' },
       },
       {
         creditAllowed: await deps.settings.get('payin.credit'),

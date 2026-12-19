@@ -74,6 +74,7 @@ const pay = (
       amount: { minor: 50300n, currency: 'GBP' },
       card,
       returnUrl: 'http://localhost:3000/send/pay/card',
+      returnUrlPolicy: { domains: [], localDevelopment: true },
     },
     settings,
     (fn) => run(ctx)(fn),
@@ -147,7 +148,7 @@ describe('pay by debit card (C8-02)', () => {
     const row = await intent(r.paymentIntentId);
     expect(row).toMatchObject({ status: 'CAPTURED', payer_name_match: '1.000' });
     expect(row?.provider_payment_id).toMatch(/^mockpay_/);
-    expect(await outbox(r.paymentIntentId)).toEqual(['payment.captured']);
+    expect(await outbox(r.paymentIntentId)).toEqual(['payment.card_started', 'payment.captured']);
     const cards = await run(ctx)((trx) => listCards(trx, 'mock-card'));
     expect(cards).toEqual([
       expect.objectContaining({ brand: 'VISA', last4: '4242', funding: 'DEBIT' }),
@@ -194,6 +195,7 @@ describe('pay by debit card (C8-02)', () => {
       await withTenant(db, system, (trx) => applyCardEvent(trx, system, 'mock-card', must(event))),
     ).toBe('IGNORED');
     expect(await outbox(r.paymentIntentId)).toEqual([
+      'payment.card_started',
       'payment.action_required',
       'payment.captured',
     ]);

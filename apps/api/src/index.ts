@@ -127,6 +127,7 @@ function quotesOrNothing(
             keyring,
             rates,
             settings,
+            connectorMode: env.CONNECTOR_MODE,
             idempotency: createIdempotencyStore(database as unknown as Kysely<IdempotencyDb>),
             ...(stepUp ? { stepUp } : {}),
           },
@@ -332,6 +333,9 @@ const app = createApp({
     : {}),
   // P22-04: Supabase Auth delivers its codes through these hooks (messaging ports).
   ...(db && env.AUTH_HOOK_SECRET && env.CONNECTOR_MODE ? authHooksOrNothing(db) : {}),
+  // C7-09 (OQ-71): the card acquirer's webhooks are verified by its port, stored once and applied
+  // by the worker (POST /v1/webhooks/{provider}, P6-02).
+  ...(platformDb && acquirer.card ? { webhooks: { platformDb, sources: [acquirer.card] } } : {}),
   ...(platformDb && env.JOB_TOKEN_SECRET && env.CRON_SECRET
     ? {
         worker: {

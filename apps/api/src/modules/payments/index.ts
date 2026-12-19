@@ -8,6 +8,7 @@ export {
   type CardPaymentOutcome,
   type CardPaymentSettings,
 } from './card-payment';
+export { assertReturnUrlAllowed, type ReturnUrlPolicy } from './return-url';
 export { applyCardEvent, intentTenant, type CardEventResult } from './card-events';
 export {
   hasLivePayment,
@@ -16,4 +17,17 @@ export {
   pendingChallenge,
   type PaymentFacts,
 } from './queries';
+export {
+  CARD_CHECK_EVENT,
+  CARD_STARTED_EVENT,
+  checkUnconfirmedCardPayment,
+  scheduleCardCheck,
+  type CardCheckDeps,
+  type CardCheckEvent,
+} from './card-check';
+export {
+  processCardProviderEvent,
+  type CardWebhookDeps,
+  type ProviderEventMessage,
+} from './card-webhook';
 export { cancelOpenPayments, type CancelledPayments } from './cancel-payments';
