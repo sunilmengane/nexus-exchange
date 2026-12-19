@@ -108,13 +108,22 @@ describe('account source', () => {
     expect((await getLimits()).remaining).toEqual({ minor: 495000n, currency: 'GBP' });
 
     answer({
-      data: [{ currency: 'GBP', balance: money('500'), available: money('200'), status: 'ACTIVE' }],
+      data: [
+        {
+          currency: 'GBP',
+          balance: money('500'),
+          available: money('200'),
+          reserved: money('300'),
+          status: 'ACTIVE',
+        },
+      ],
     });
     expect(await listWallets()).toEqual([
       {
         currency: 'GBP',
         balance: { minor: 500n, currency: 'GBP' },
         available: { minor: 200n, currency: 'GBP' },
+        reserved: { minor: 300n, currency: 'GBP' },
       },
     ]);
     expect(fetchMock.mock.calls.at(-1)?.[0].toString()).toBe('http://api.test/v1/customer/wallets');
