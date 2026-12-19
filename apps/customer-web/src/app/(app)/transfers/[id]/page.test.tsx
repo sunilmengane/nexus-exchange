@@ -198,6 +198,20 @@ describe('tracking page', () => {
     vi.unstubAllGlobals();
   });
 
+  it('C11-04: a transfer waiting for an answer to a new rate links to the choice, from the actions', async () => {
+    await show(
+      transfer('confirmNewRate', ['waitingForPayment', 'confirmNewRate'], {
+        actions: ['ACCEPT_REQUOTE', 'REFUND'],
+      }),
+    );
+    const link = screen.getByRole('link', { name: 'Review the new rate' });
+    expect(link.getAttribute('href')).toBe(`/send/expired?transfer=${ID}`);
+    expect(screen.queryByRole('button', { name: /Cancel transfer/ })).toBeNull();
+    cleanup();
+    await show(transfer('checking', ['waitingForPayment', 'checking']));
+    expect(screen.queryByRole('link', { name: 'Review the new rate' })).toBeNull();
+  });
+
   it('is not found for an unknown transfer or a malformed id', async () => {
     await expect(show(null)).rejects.toThrow('NOT_FOUND');
     source.getTransfer.mockClear();

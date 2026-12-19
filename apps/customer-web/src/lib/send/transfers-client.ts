@@ -64,3 +64,16 @@ export function idempotencyKeyFor(
   if (memo.current?.body !== body) memo.current = { body, key: crypto.randomUUID() };
   return memo.current.key;
 }
+
+/** C11-04: the customer's answer to a new rate. One key per click, kept for a retry of that click. */
+export async function postRequoteAnswer(
+  id: string,
+  choice: 'accept' | 'refund',
+  idempotencyKey: string,
+): Promise<void> {
+  const response = await fetch(`/api/transfers/${encodeURIComponent(id)}/requote/${choice}`, {
+    method: 'POST',
+    headers: { 'idempotency-key': idempotencyKey },
+  });
+  if (!response.ok) throw await readProblem(response);
+}
