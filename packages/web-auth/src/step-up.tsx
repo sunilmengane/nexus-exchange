@@ -6,7 +6,7 @@
 // are left; a dead challenge offers a new code. The code is never kept after it is sent.
 import { t } from '@nexus/i18n';
 import { Alert, Button, Card, Input, Label } from '@nexus/ui';
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { StepUpResult } from './step-up-result';
 
 export type { StepUpResult } from './step-up-result';
@@ -26,6 +26,7 @@ export function StepUpForm({ verify, onVerified, onCancel, onRestart }: StepUpFo
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<StepUpResult | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const restart = useRef<HTMLButtonElement>(null);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -48,6 +49,11 @@ export function StepUpForm({ verify, onVerified, onCancel, onRestart }: StepUpFo
   }
 
   const dead = problem?.kind === 'dead';
+  // The code field goes away when the challenge dies: keep the keyboard and screen reader user
+  // here by moving focus to the way forward (WCAG 2.2: focus is never lost to the page).
+  useEffect(() => {
+    if (dead) restart.current?.focus();
+  }, [dead]);
   return (
     <Card className="w-full max-w-sm p-6" role="group" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="text-lg font-bold">
@@ -67,7 +73,7 @@ export function StepUpForm({ verify, onVerified, onCancel, onRestart }: StepUpFo
       ) : null}
       {dead ? (
         <div className="flex gap-2">
-          <Button type="button" onClick={onRestart}>
+          <Button type="button" ref={restart} onClick={onRestart}>
             {t('stepUp.restart')}
           </Button>
           <Button type="button" variant="outline" onClick={onCancel}>

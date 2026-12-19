@@ -60,6 +60,14 @@ describe('StepUpForm', () => {
     expect(onRestart).toHaveBeenCalledTimes(1);
   });
 
+  it('M6 when the challenge dies, focus moves to Send a new code (the input it was in is gone)', async () => {
+    const { user } = setup([{ kind: 'dead' }]);
+    await user.type(screen.getByLabelText('6-digit code'), '000000');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    const restart = await screen.findByRole('button', { name: 'Send a new code' });
+    expect(document.activeElement).toBe(restart);
+  });
+
   it('can be cancelled', async () => {
     const { onCancel, user } = setup([]);
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
