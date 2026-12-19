@@ -10,7 +10,16 @@ import {
   type LinkProps,
   type NavSection,
 } from '@nexus/ui';
-import { ArrowLeftRight, ArrowRightLeft, House, LogOut, Send, Users, Zap } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  ArrowRightLeft,
+  House,
+  LogOut,
+  Send,
+  Users,
+  Wallet,
+  Zap,
+} from 'lucide-react';
 import NextLink from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
@@ -48,6 +57,7 @@ const sections: NavSection[] = [
         href: '/transfers',
         icon: <ArrowRightLeft />,
       },
+      { id: 'wallet', label: t('customer.nav.wallet'), href: '/wallet', icon: <Wallet /> },
     ],
   },
 ];

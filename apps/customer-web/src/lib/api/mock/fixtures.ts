@@ -27,11 +27,13 @@ export const wallets = [
     currency: 'GBP',
     balance: { amountMinor: '482055', currency: 'GBP' },
     available: { amountMinor: '482055', currency: 'GBP' },
+    reserved: { amountMinor: '0', currency: 'GBP' },
   },
   {
     currency: 'EUR',
     balance: { amountMinor: '125000', currency: 'EUR' },
     available: { amountMinor: '125000', currency: 'EUR' },
+    reserved: { amountMinor: '0', currency: 'EUR' },
   },
 ] as const;
 

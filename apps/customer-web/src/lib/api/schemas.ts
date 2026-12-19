@@ -37,11 +37,14 @@ export const limitsSchema = z.object({
   remaining: moneySchema.nullable(),
 });
 
+/** GET /v1/customer/wallets (C9-01): available = balance − reserved (BR-WL-03). */
 export const walletSchema = z.object({
   currency: z.string().refine(isCurrencyCode),
   balance: moneySchema,
   /** What can be sent now: the balance less money reserved for transfers (BR-WL-03). */
   available: moneySchema,
+  /** Held for transfers being paid from the wallet (BR-WL-12). */
+  reserved: moneySchema,
 });
 
 export const RELATIONSHIPS = ['FAMILY', 'FRIEND', 'BUSINESS', 'SELF', 'OTHER'] as const;
