@@ -5,7 +5,7 @@ import { t } from '@nexus/i18n';
 import { Card, EmptyState, PageHeader } from '@nexus/ui';
 import type { Metadata } from 'next';
 import { WalletBalances } from '../../../components/wallet/wallet-balances';
-import { listWallets } from '../../../lib/api/wallets-source';
+import { listWallets } from '../../../lib/api/account-source';
 
 export const metadata: Metadata = { title: t('customer.nav.wallet') };
 export const dynamic = 'force-dynamic';

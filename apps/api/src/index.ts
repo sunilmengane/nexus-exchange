@@ -12,11 +12,15 @@ import { supabasePasswordAuth } from './http/routes/me-login';
 import { hookSecretKey } from './http/standard-webhook';
 import {
   MockInProductionError,
+  cardPort,
   fxRatePort,
   companyRegistryPort,
+  documentPorts,
   messagingPorts,
+  type DocumentPorts,
   nameEnquiryPort,
 } from './modules/integrations';
+import type { InviteDeps } from './modules/customers';
 import { createIdempotencyStore, type IdempotencyDb } from './modules/jobs';
 import {
   ALL_ENTITLED,
@@ -116,6 +120,7 @@ function quotesOrNothing(
     ...(keyring
       ? {
           transfers: {
+            ...acquirer,
             db: database,
             auth: quoteAuth,
             keyring,
@@ -138,6 +143,33 @@ function registryOrNothing() {
   }
 }
 
+/**
+ * C4-11, C4-12: object storage and malware scan, and the email port for each person's own ID link
+ * (mocks only so far). API_PUBLIC_URL is where the mock storage's signed URLs point; CUSTOMER_WEB_URL
+ * is the website the ID link opens.
+ */
+function businessPortsOrNothing() {
+  const out: { documents?: DocumentPorts; invites?: InviteDeps } = {};
+  try {
+    out.documents = documentPorts(
+      env.CONNECTOR_MODE,
+      env.API_PUBLIC_URL || 'http://localhost:3002',
+      env.MOCK_STORAGE_DIR || undefined,
+    );
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+  }
+  try {
+    out.invites = {
+      email: messagingPorts(env.CONNECTOR_MODE, env.MOCK_OUTBOX_DIR || undefined).email,
+      webUrl: env.CUSTOMER_WEB_URL || 'http://localhost:3000',
+    };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+  }
+  return out;
+}
+
 /** C6-02: the name enquiry port (mock only so far); without it adding a recipient answers 503. */
 function nameEnquiryOrNothing() {
   try {
@@ -146,6 +178,47 @@ function nameEnquiryOrNothing() {
     if (error instanceof MockInProductionError) throw error;
     return {};
   }
+}
+
+/** C8-02: the card acquirer port (mock only until the acquirer signs, OQ-39). */
+function cardPortOrNothing() {
+  if (!env.CONNECTOR_MODE) return {};
+  try {
+    return {
+      card: cardPort(env.CONNECTOR_MODE, {
+        mockWebhookSecret: env.MOCK_CARD_WEBHOOK_SECRET,
+        mockChallengeUrl: env.MOCK_CARD_CHALLENGE_URL,
+      }),
+    };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    console.error(JSON.stringify({ level: 'error', msg: 'card acquirer not configured' }));
+    return {};
+  }
+}
+
+// Built once: the transfer's pay step and the card routes share it.
+const acquirer = cardPortOrNothing();
+
+/** C8-02: saved cards and the hosted-fields configuration. */
+function cardsOrNothing(
+  database: NonNullable<typeof db>,
+  auth: { verifyToken: NonNullable<typeof verifyToken> },
+) {
+  const { card } = acquirer;
+  if (!settings || !card) return {};
+  return {
+    cards: {
+      db: database,
+      auth: { verifyToken: auth.verifyToken, resolveActor: databaseActorResolver(database) },
+      card,
+      settings,
+    },
+    // Mock only (EC-ST-14: cardPort refuses the mock in production).
+    ...(env.CONNECTOR_MODE === 'mock' && env.MOCK_CARD_WEBHOOK_SECRET
+      ? { mockCard: { db: database, card, webhookSecret: env.MOCK_CARD_WEBHOOK_SECRET } }
+      : {}),
+  };
 }
 
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
@@ -161,6 +234,7 @@ const app = createApp({
           },
           keyring,
           ...(settings ? { settings } : {}),
+          idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
         },
         // C6-01: the customer's own routes, same pool, verifier and keyring.
         customer: {
@@ -172,8 +246,25 @@ const app = createApp({
           keyring,
           ...nameEnquiryOrNothing(),
           ...registryOrNothing(),
+          ...businessPortsOrNothing(),
+          ...(settings ? { settings } : {}),
           idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
         },
+        // C11-01: the customer's name and 30-day allowance (the limits are platform settings).
+        ...(settings
+          ? {
+              account: {
+                db,
+                auth: {
+                  verifyToken:
+                    verifyToken ?? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL }),
+                  resolveActor: databaseActorResolver(db),
+                },
+                keyring,
+                settings,
+              },
+            }
+          : {}),
         // C9-01: wallet balances, behind modules.wallet.
         wallet: {
           db,
@@ -186,6 +277,7 @@ const app = createApp({
       }
     : {}),
   ...(db && verifyToken ? quotesOrNothing(db, { verifyToken }) : {}),
+  ...(db && verifyToken ? cardsOrNothing(db, { verifyToken }) : {}),
   // C2-03: customer sign-in through the API (alias logins, OQ-38).
   ...(db &&
   verifyToken &&

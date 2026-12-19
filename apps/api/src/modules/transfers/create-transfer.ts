@@ -6,7 +6,7 @@
 //      can be paid, pay-in method on), the quote locked as a new snapshot (BR-QT-02), the transfer
 //      created AWAITING_PAYMENT through the state machine with its NX reference, the recipient
 //      version pinned (BR-RC-05), an outbox event and an audit event.
-// Paying (pay-in) is the next step; the 24 h payment timeout job arrives with the timers (P4-03).
+// Paying (pay-in) is the next step; the payment timeout is set from the create event (P4-03).
 import {
   AppError,
   customerStatusView,
@@ -21,6 +21,7 @@ import { randomBytes } from 'node:crypto';
 import { recordAudit, type AuditDb, type AuditRequestMeta } from '../audit';
 import { sendingProfile } from '../customers';
 import type { FxRatePort } from '../integrations';
+import { hasLivePayment } from '../payments';
 import type { SettingsService } from '../platform-settings';
 import { prepareQuoteLock, type QuoteView } from '../pricing';
 import { pinnedRecipient, recipientForTransfer } from '../recipients';
@@ -38,9 +39,6 @@ export const PURPOSES = [
 ] as const;
 export const PAY_IN_METHODS = ['OPEN_BANKING', 'CARD', 'WALLET'] as const;
 export type PayInMethod = (typeof PAY_IN_METHODS)[number];
-
-/** 07 §1.3: no payment within 24 h -> EXPIRED. */
-export const PAYMENT_TIMEOUT_HOURS = 24;
 
 const PAY_IN_SETTING = {
   OPEN_BANKING: 'payin.ob',
@@ -129,6 +127,43 @@ async function usedLast30Days(trx: Transaction<unknown>, currency: string, now: 
   return BigInt(rows[0]?.used ?? '0');
 }
 
+export interface SendingAllowance {
+  readonly tier: string | null;
+  /** null when the limit is set per approval (tier 3). */
+  readonly limit: MoneyJson | null;
+  readonly used: MoneyJson;
+  readonly remaining: MoneyJson | null;
+}
+
+/** 11 §3.2 GET /v1/me/limits: the same rolling 30-day figures that create() enforces (06 §6.1). */
+export async function sendingAllowance(
+  deps: Pick<TransferDeps, 'settings' | 'now'>,
+  ctx: TenantContext,
+  run: <T>(fn: (trx: Transaction<unknown>) => Promise<T>) => Promise<T>,
+): Promise<SendingAllowance> {
+  if (!ctx.customerId) throw new AppError('FORBIDDEN');
+  return run(async (trx) => {
+    const profile = await sendingProfile(trx, ctx.customerId ?? '');
+    if (!profile) throw new AppError('FORBIDDEN');
+    const cannotSend =
+      profile.type !== 'BUSINESS' && !['T1', 'T2', 'T3'].includes(profile.kycTier ?? '');
+    // Tier 0 cannot send (create() refuses it), so its allowance reads zero.
+    const limit: Money | null = cannotSend
+      ? { minor: 0n, currency: 'GBP' }
+      : await monthlyLimit(deps.settings, profile);
+    const currency = limit?.currency ?? 'GBP';
+    const used = await usedLast30Days(trx, currency, deps.now?.() ?? new Date());
+    return {
+      tier: profile.kycTier,
+      limit: limit ? json(limit) : null,
+      used: json({ minor: used, currency }),
+      remaining: limit
+        ? json({ minor: limit.minor > used ? limit.minor - used : 0n, currency })
+        : null,
+    };
+  });
+}
+
 async function writeOutbox(
   trx: Transaction<unknown>,
   ctx: TenantContext,
@@ -162,6 +197,8 @@ export async function createTransfer(
     throw new AppError('PAYMENT_METHOD_UNAVAILABLE');
   }
   const now = deps.now?.() ?? new Date();
+  // 07 §1.3, BR-TR-10: no payment within this time -> EXPIRED (the timer is set from the create event).
+  const paymentTimeoutHours = await deps.settings.get('transfer.payment_timeout_hours');
   const lock = await prepareQuoteLock(
     { rates: deps.rates, settings: deps.settings, now: () => now },
     ctx,
@@ -206,7 +243,7 @@ export async function createTransfer(
         ${snapshot.total.minor.toString()}, ${snapshot.receive.minor.toString()},
         ${snapshot.receive.currency}, ${snapshot.customerRate}, ${recipient.id},
         ${recipient.versionId}, ${input.payInMethod}, ${ctx.actorId},
-        ${new Date(now.getTime() + PAYMENT_TIMEOUT_HOURS * 3_600_000)}, ${input.channel}, ${now})
+        ${new Date(now.getTime() + paymentTimeoutHours * 3_600_000)}, ${input.channel}, ${now})
       returning id`.execute(trx);
     const id = rows[0]?.id;
     if (!id) throw new AppError('INTERNAL_ERROR');
@@ -284,7 +321,14 @@ export async function cancelTransfer(
     const t = rows[0];
     if (!t) throw new AppError('NOT_FOUND');
     if (t.status !== 'AWAITING_PAYMENT') {
-      throw new AppError('INVALID_STATE_TRANSITION', { detail: `cannot cancel from ${t.status}` });
+      // Fixed text: naming the state would tell the customer about a hold (rule 12).
+      throw new AppError('INVALID_STATE_TRANSITION', {
+        detail: 'this transfer cannot be cancelled now',
+      });
+    }
+    // Money taken or on its way: the payment consumer moves the transfer on, never cancel it.
+    if (await hasLivePayment(trx, ctx.tenantId, t.id)) {
+      throw new AppError('INVALID_STATE_TRANSITION', { detail: 'a payment is in progress' });
     }
     const move = transferTransition(t.status, 'cancel', 'CANCELLED');
     const updated = await sql<{ version: number }>`

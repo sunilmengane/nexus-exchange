@@ -63,7 +63,8 @@ const PAY_IN_COPY: Record<
 export interface SendMoneyFormProps {
   recipients: readonly Recipient[];
   corridor: Corridor;
-  remaining: Money;
+  /** null when there is no fixed limit (tier 3). */
+  remaining: Money | null;
   walletBalance: Money | null;
   disclosure: string;
   prefill: Partial<SendFormValues>;
@@ -94,7 +95,11 @@ export function SendMoneyForm({
   const schema = useMemo(() => buildSendFormSchema({ remaining }), [remaining]);
   const { control, register, handleSubmit, setError, formState } = useForm<SendFormValues>({
     resolver: zodResolver(schema),
-    defaultValues: emptySendForm(prefill),
+    // Card is preselected where the corridor offers it (demo scope, C8-02).
+    defaultValues: emptySendForm({
+      ...(corridor.payInMethods.includes('CARD') ? { payInMethod: 'CARD' } : {}),
+      ...prefill,
+    }),
     mode: 'onTouched',
   });
   const values = useWatch({ control });
@@ -140,7 +145,7 @@ export function SendMoneyForm({
           ? t('send.error.quoteExpired')
           : code === 'RECIPIENT_NOT_READY'
             ? t('send.error.recipientNotReady')
-            : code === 'LIMIT_EXCEEDED'
+            : code === 'LIMIT_EXCEEDED' && remaining
               ? t('home.calculator.overLimit', { amount: formatMoney(remaining) })
               : t('state.error.body'),
       );
@@ -215,7 +220,9 @@ export function SendMoneyForm({
                   </FieldError>
                 ) : (
                   <FieldHint id="send-amount-hint">
-                    {t('send.amount.remaining', { amount: formatMoney(remaining) })}
+                    {remaining
+                      ? t('send.amount.remaining', { amount: formatMoney(remaining) })
+                      : null}
                   </FieldHint>
                 )}
               </div>

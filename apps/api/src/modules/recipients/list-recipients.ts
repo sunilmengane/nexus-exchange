@@ -149,3 +149,36 @@ export async function pinnedRecipient(
     accountLast4: r.account_last4,
   };
 }
+
+/**
+ * T3-01: several pinned versions in one query. A version that is missing or cannot be decrypted is
+ * left out of the map (null), so one damaged row never fails a whole list; the caller decides what
+ * to show and what to log.
+ */
+export async function pinnedRecipients(
+  trx: Transaction<unknown>,
+  keys: TenantKeys,
+  tenantId: string,
+  versionIds: readonly string[],
+): Promise<Map<string, PinnedRecipient>> {
+  const found = new Map<string, PinnedRecipient>();
+  if (versionIds.length === 0) return found;
+  const { rows } = await sql<Row & { id: string }>`
+    select v.id, v.recipient_type, v.first_name, v.last_name, v.business_name, v.country,
+           v.bank_name, v.account_last4
+    from recipient.recipient_version v
+    where v.tenant_id = ${tenantId}::uuid and v.id = any(${[...versionIds]}::uuid[])`.execute(trx);
+  for (const r of rows) {
+    try {
+      found.set(r.id, {
+        name: nameOf(keys, r),
+        country: r.country,
+        bankName: r.bank_name,
+        accountLast4: r.account_last4,
+      });
+    } catch {
+      // Left out: unreadable.
+    }
+  }
+  return found;
+}

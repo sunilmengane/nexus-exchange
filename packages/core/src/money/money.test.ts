@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   averageMoney,
   convertFloor,
+  costAtRate,
   formatMoney,
   formatMoneyCompact,
   formatRate,
@@ -118,5 +119,23 @@ describe('averageMoney (T04 statistics)', () => {
   it('rejects a zero or fractional count', () => {
     expect(() => averageMoney(gbp(100n), 0)).toThrow(RangeError);
     expect(() => averageMoney(gbp(100n), 1.5)).toThrow(RangeError);
+  });
+});
+
+describe('costAtRate (P4-01, 10 §3 P-03)', () => {
+  const ngn = { minor: 98_800_000n, currency: 'NGN' } as const;
+
+  it('the worked example: ₦988,000 at Rx 1,995 costs £495.24', () => {
+    expect(costAtRate(ngn, '1995', 'GBP')).toEqual({ minor: 49_524n, currency: 'GBP' });
+  });
+
+  it('rounds half-even to the source minor unit', () => {
+    expect(costAtRate({ minor: 250n, currency: 'NGN' }, '100', 'GBP').minor).toBe(2n);
+    expect(costAtRate({ minor: 350n, currency: 'NGN' }, '100', 'GBP').minor).toBe(4n);
+  });
+
+  it('refuses a rate that is not above zero', () => {
+    expect(() => costAtRate(ngn, '0', 'GBP')).toThrow(RangeError);
+    expect(() => costAtRate(ngn, '-1', 'GBP')).toThrow(RangeError);
   });
 });

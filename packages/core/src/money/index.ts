@@ -66,6 +66,21 @@ export function convertFloor(send: Money, rate: string, to: CurrencyCode): Money
   return { minor: BigInt(destinationMinor.toFixed(0)), currency: to };
 }
 
+/**
+ * What buying `buy` costs in the `from` currency at `rate` (bought major units per 1 `from` major
+ * unit, e.g. the executed rate Rx of 10 §3 P-03), half-even to the minor unit.
+ */
+export function costAtRate(buy: Money, rate: string, from: CurrencyCode): Money {
+  const rx = parseRate(rate);
+  if (rx.lte(0)) throw new RangeError('Rate must be positive');
+  const shift = CURRENCY_EXPONENT[from] - CURRENCY_EXPONENT[buy.currency];
+  const cost = new Dec(buy.minor.toString())
+    .dividedBy(rx)
+    .times(new Dec(10).pow(shift))
+    .toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN);
+  return { minor: BigInt(cost.toFixed(0)), currency: from };
+}
+
 const AMOUNT_INPUT = /^(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.(\d*))?$/;
 
 /**

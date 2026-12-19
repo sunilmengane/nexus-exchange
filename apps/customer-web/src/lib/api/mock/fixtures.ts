@@ -10,31 +10,30 @@ export const SAMPLE_FEE_GBP_MINOR = '240';
 export const profile = {
   id: '6a1c1f2e-8d0b-4f6e-9a51-0c2f1e7a9b10',
   firstName: 'Tunde',
-  lastName: 'Adebayo',
+  displayName: 'Tunde Adebayo',
   customerType: 'PERSONAL',
 } as const;
 
 export const limits = {
   tier: 'STANDARD',
-  period: 'MONTH',
+  period: 'ROLLING_30_DAYS',
   limit: { amountMinor: '500000', currency: 'GBP' },
   used: { amountMinor: '30000', currency: 'GBP' },
   remaining: { amountMinor: '470000', currency: 'GBP' },
 } as const;
 
-const money = (amountMinor: string, currency: 'GBP' | 'EUR') => ({ amountMinor, currency });
 export const wallets = [
   {
     currency: 'GBP',
-    available: money('482055', 'GBP'),
-    reserved: money('0', 'GBP'),
-    balance: money('482055', 'GBP'),
+    balance: { amountMinor: '482055', currency: 'GBP' },
+    available: { amountMinor: '482055', currency: 'GBP' },
+    reserved: { amountMinor: '0', currency: 'GBP' },
   },
   {
     currency: 'EUR',
-    available: money('125000', 'EUR'),
-    reserved: money('0', 'EUR'),
-    balance: money('125000', 'EUR'),
+    balance: { amountMinor: '125000', currency: 'EUR' },
+    available: { amountMinor: '125000', currency: 'EUR' },
+    reserved: { amountMinor: '0', currency: 'EUR' },
   },
 ] as const;
 

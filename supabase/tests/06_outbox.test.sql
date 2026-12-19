@@ -5,6 +5,9 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
+-- The local seed configures the poke (P22-03); this test starts without it. Rolled back.
+delete from vault.secrets where name in ('jobs_drain_url', 'jobs_token_secret');
+
 select plan(18);
 
 select set_eq(

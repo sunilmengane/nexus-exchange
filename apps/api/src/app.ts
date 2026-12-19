@@ -8,6 +8,8 @@ import { logUnexpected, problem, problemSchema, toAppError } from './http/proble
 import { registerAuthHookRoutes, type AuthHookDeps } from './http/routes/auth-hooks';
 import { registerWebhookRoutes, type WebhookRouteDeps } from './http/routes/webhooks';
 import { registerHealthRoutes, type HealthCheck } from './http/routes/health';
+import { registerCustomerAccountRoutes, type AccountRouteDeps } from './http/routes/me-account';
+import { registerCustomerCardRoutes, type CardRouteDeps } from './http/routes/customer-cards';
 import { registerCustomerQuoteRoutes, type QuoteRouteDeps } from './http/routes/customer-quotes';
 import {
   registerAddRecipientRoutes,
@@ -20,8 +22,12 @@ import {
 } from './http/routes/customer-transfers';
 import { registerCustomerWalletRoutes, type WalletRouteDeps } from './http/routes/customer-wallets';
 import { registerCustomerBusinessRoutes } from './http/routes/customer-business';
+import { registerCustomerBusinessStepRoutes } from './http/routes/customer-business-steps';
+import { registerMockStorageRoutes } from './http/routes/mock-storage';
 import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
+import { registerMockCardRoutes, type MockCardRouteDeps } from './http/routes/mock-card';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
+import { registerTenantTransferRoutes } from './http/routes/tenant-transfers';
 import { registerJobRoutes, type WorkerDeps } from './worker/routes';
 
 export interface AppDeps {
@@ -36,9 +42,15 @@ export interface AppDeps {
   quotes?: QuoteRouteDeps;
   /** POST /v1/customer/transfers and /{id}/cancel (C7-07); without it every request is refused with 401. */
   transfers?: TransferRouteDeps;
+  /** /v1/customer/cards* (C8-02); without it every request is refused with 401. */
+  cards?: CardRouteDeps;
+  /** Dev/UAT only: the mock card acquirer's hosted fields and 3-D Secure page (C8-02, 12 §6). */
+  mockCard?: MockCardRouteDeps;
   /** /v1/customer/* (C6-01): auth, the app_user pool and the keyring. Without it the routes still
    *  exist (and are in the contract) but refuse every request with 401. */
   customer?: CustomerRouteDeps;
+  /** GET /v1/me/profile and /v1/me/limits (C11-01); without it they refuse every request with 401. */
+  account?: AccountRouteDeps;
   /** /v1/customer/wallets (C9-01); without it the routes refuse every request with 401. */
   wallet?: WalletRouteDeps;
   /** POST /v1/me/login (C2-03); without it the route refuses every request with 401. */
@@ -83,17 +95,24 @@ export function createApp(deps: AppDeps = {}) {
 
   registerHealthRoutes(app, deps.healthChecks ?? []);
   registerTenantCustomerRoutes(app, deps.tenant);
+  registerTenantTransferRoutes(app, deps.tenant);
   registerCustomerRecipientRoutes(app, deps.customer);
   registerAddRecipientRoutes(app, deps.customer);
   registerCustomerWalletRoutes(app, deps.wallet);
   registerCustomerBusinessRoutes(app, deps.customer);
+  registerCustomerBusinessStepRoutes(app, deps.customer);
+  // Mock file storage (CONNECTOR_MODE=mock only): plain routes, outside the public contract.
+  if (deps.customer?.documents) registerMockStorageRoutes(app, deps.customer.documents.storage);
   registerCustomerLoginRoute(app, deps.customerLogin);
+  registerCustomerAccountRoutes(app, deps.account);
   registerCustomerQuoteRoutes(app, deps.quotes);
   registerCustomerTransferRoutes(app, deps.transfers);
+  registerCustomerCardRoutes(app, deps.cards);
   registerAuthHookRoutes(app, deps.authHooks);
   registerWebhookRoutes(app, deps.webhooks);
   // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).
   if (deps.worker) registerJobRoutes(app, deps.worker);
+  if (deps.mockCard) registerMockCardRoutes(app, deps.mockCard);
 
   app.notFound((c) => problem(c, new AppError('NOT_FOUND')));
   app.onError((error, c) => {

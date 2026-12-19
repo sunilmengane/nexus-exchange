@@ -1,0 +1,376 @@
+// story: T3-01, T3-02 · screen: T02 · 11 §3.3 (GET /v1/tenant/transfers, /{id}) · 02 §4.2 · rules 4,
+// 11, 12 · The tenant console's transaction list and detail. Tenant staff with tenant.transfer.read
+// only; every query runs in withTenant() for the caller's own tenant. Opening one transfer is a
+// sensitive read and writes an audit event. Mounted after the tenant customer routes, which put
+// authenticate() (AAL2 for staff) on all of /v1/tenant/*.
+import { AppError } from '@nexus/core';
+import type { MiddlewareHandler } from 'hono';
+import { withTenant, type Transaction } from '@nexus/db';
+import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
+import { RecentReads, recordAudit, type AuditDb } from '../../modules/audit';
+import {
+  TENANT_TRANSFER_FILTERS,
+  getTenantTransfer,
+  listTenantTransfers,
+  releaseHold,
+} from '../../modules/transfers';
+import { screeningDecidable } from '../../modules/compliance';
+import { tenantComplianceMode } from '../../modules/tenancy';
+import { requirePermission, tenantContextOf } from '../auth';
+import type { AppEnv } from '../context';
+import { idempotency } from '../idempotency';
+import { problemSchema } from '../problem';
+import type { TenantRouteDeps } from './tenant-customers';
+
+const moneySchema = z.object({
+  amountMinor: z.string().regex(/^-?\d+$/),
+  currency: z.string().length(3),
+});
+
+const transferSchema = z
+  .object({
+    id: z.uuid(),
+    ref: z.string().openapi({ example: 'NX-261203-7KQ2MZ' }),
+    customer: z.object({ id: z.uuid(), name: z.string(), country: z.string().length(2) }),
+    recipient: z.object({ name: z.string(), country: z.string().length(2), bankName: z.string() }),
+    send: moneySchema,
+    receive: moneySchema,
+    payInMethod: z.enum(['OPEN_BANKING', 'CARD', 'BANK_TRANSFER', 'WALLET']),
+    staffStatus: z.object({
+      label: z.string(),
+      tone: z.enum(['success', 'info', 'danger', 'warning', 'neutral']),
+      group: z.enum(['IN_PROGRESS', 'ON_HOLD', 'NEEDS_ACTION', 'DELIVERED', 'REFUNDED', 'CLOSED']),
+    }),
+    createdAt: z.iso.datetime(),
+  })
+  .openapi('TenantTransfer');
+
+const detailSchema = transferSchema
+  .extend({
+    recipient: transferSchema.shape.recipient.extend({
+      accountMasked: z.string().openapi({ example: '••••6785' }),
+      nameCheck: z.enum(['MATCHED', 'NOT_CHECKED']),
+    }),
+    quote: z.object({
+      fee: moneySchema,
+      total: moneySchema,
+      customerRate: z.string(),
+      tenantMarginBps: z.number().int(),
+      tenantRevenue: moneySchema,
+      clientRevenue: moneySchema.optional().openapi({
+        description: 'Only with tenant.showClientMargin; not sent yet.',
+      }),
+    }),
+    payment: z.object({ instrument: z.string().nullable().openapi({ example: 'Visa ••4410' }) }),
+    timeline: z.array(
+      z.object({
+        event: z.string(),
+        state: z.enum(['DONE', 'CURRENT', 'FAILED']),
+        at: z.iso.datetime(),
+        actor: z.object({
+          type: z.enum(['CUSTOMER', 'STAFF', 'SYSTEM', 'PARTNER']),
+          name: z.string().nullable(),
+        }),
+      }),
+    ),
+    payoutAttempts: z.array(
+      z.object({
+        attempt: z.number().int().positive(),
+        partner: z.string(),
+        partnerRef: z.string(),
+        result: z.enum(['SUBMITTED', 'ACCEPTED', 'REJECTED']),
+        partnerMessage: z.string().nullable(),
+        at: z.iso.datetime(),
+      }),
+    ),
+    compliance: z.object({
+      status: z.enum(['NOT_CHECKED', 'CHECKING', 'IN_REVIEW', 'CLEARED', 'CLOSED']),
+      caseRef: z.string().nullable(),
+    }),
+    actions: z.array(z.string()).openapi({
+      description:
+        'Staff actions accepted now (rule 14): RELEASE while a screening hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode).',
+    }),
+  })
+  .openapi('TenantTransferDetail');
+
+const problem = (description: string) => ({
+  description,
+  content: { 'application/problem+json': { schema: problemSchema } },
+});
+const errors = {
+  400: problem('Invalid query'),
+  401: problem('Not signed in'),
+  403: problem('Not allowed'),
+} as const;
+
+const canRead = requirePermission('tenant.transfer.read');
+
+const listRoute = createRoute({
+  method: 'get',
+  path: '/v1/tenant/transfers',
+  tags: ['tenant'],
+  summary: 'Transfers of the signed-in staff member’s tenant (T02)',
+  security: [{ bearer: [] }],
+  middleware: [canRead] as const,
+  request: {
+    query: z.object({
+      filter: z.enum(TENANT_TRANSFER_FILTERS).default('ALL'),
+      q: z.string().trim().max(60).default('').openapi({
+        description:
+          'Reference, customer name, recipient name or amount sent. Names are encrypted, so a search compares only the newest 2,000 transfers. Each search is audited (count only).',
+      }),
+      customerId: z.uuid().optional(),
+      cursor: z.uuid().optional(),
+      limit: z.coerce.number().int().min(1).max(200).default(50),
+    }),
+  },
+  responses: {
+    200: {
+      description: 'A page of transfers',
+      content: {
+        'application/json': {
+          schema: z
+            .object({ data: z.array(transferSchema), nextCursor: z.uuid().nullable() })
+            .openapi('TenantTransferPage'),
+        },
+      },
+    },
+    ...errors,
+  },
+});
+
+/** Most a chip counts; a chip that reaches it reads "200+" in the console. */
+export const COUNT_CAP = 200;
+
+const countsRoute = createRoute({
+  method: 'get',
+  path: '/v1/tenant/transfers/counts',
+  tags: ['tenant'],
+  summary: 'Transfers per filter chip, capped (T02 chips). Not audited.',
+  description: `Each count stops at ${COUNT_CAP} (the chip then reads "${COUNT_CAP}+"). The page's own list call is the one audited search; this one is not, so a page view writes at most one transfer.search event.`,
+  security: [{ bearer: [] }],
+  middleware: [canRead] as const,
+  request: { query: z.object({ q: z.string().trim().max(60).default('') }) },
+  responses: {
+    200: {
+      description: 'Counts by filter',
+      content: {
+        'application/json': {
+          schema: z
+            .object({
+              counts: z.record(z.enum(TENANT_TRANSFER_FILTERS), z.number().int().nonnegative()),
+              cap: z.number().int(),
+            })
+            .openapi('TenantTransferCounts'),
+        },
+      },
+    },
+    ...errors,
+  },
+});
+
+const detailRoute = createRoute({
+  method: 'get',
+  path: '/v1/tenant/transfers/{id}',
+  tags: ['tenant'],
+  summary: 'One transfer, masked (T02 panel). Audited.',
+  security: [{ bearer: [] }],
+  middleware: [canRead] as const,
+  request: { params: z.object({ id: z.uuid() }) },
+  responses: {
+    200: {
+      description: 'The transfer',
+      content: { 'application/json': { schema: detailSchema } },
+    },
+    ...errors,
+    404: problem('Unknown transfer, or another tenant’s (never 403: existence does not leak)'),
+  },
+});
+
+const RELEASE_PERMISSION = 'tenant.compliance.review';
+
+const releaseRoute = createRoute({
+  method: 'post',
+  path: '/v1/tenant/transfers/{id}/release',
+  tags: ['tenant'],
+  summary: 'Release a held transfer after review (T3-03, 04b T4-03)',
+  description:
+    'First-line compliance only: the tenant must be in FIRST_LINE mode and the caller hold tenant.compliance.review. The reason is audited and never shown to the customer. The transfer moves to READY_FOR_FX and the worker continues it.',
+  security: [{ bearer: [] }],
+  middleware: [requirePermission(RELEASE_PERMISSION)] as const,
+  request: {
+    params: z.object({ id: z.uuid() }),
+    headers: z.object({ 'idempotency-key': z.string().min(8).max(128) }),
+    body: {
+      content: {
+        'application/json': {
+          schema: z.object({ reason: z.string().trim().min(10).max(500) }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: 'Released; the transfer as staff now see it',
+      content: { 'application/json': { schema: detailSchema } },
+    },
+    ...errors,
+    404: problem('Unknown transfer, or another tenant’s'),
+    409: problem(
+      'Not a releasable hold (not ON_HOLD, or screening is incomplete), or the Idempotency-Key is reused or in use',
+    ),
+  },
+});
+
+/** The console's open panel re-reads itself every few seconds; see `backgroundRepeat` below. */
+const BACKGROUND_HEADER = 'x-background-refresh';
+const BACKGROUND_WINDOW_MS = 60_000;
+
+export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: TenantRouteDeps) {
+  // OQ-81: a re-read marked as background by the console is not audited again while the same staff
+  // member's earlier audited read of the same thing is under a minute old. The first read, a read
+  // after a minute, and any read without the marker are always audited, so the header can only ever
+  // drop a repeat of a read that is already in the log (it can never hide a first view).
+  const recent = new RecentReads(BACKGROUND_WINDOW_MS);
+  const backgroundRepeat = (header: string | undefined, key: string): boolean =>
+    header === '1' && recent.isRecent(key);
+  const idem: MiddlewareHandler<AppEnv> = async (c, next) => {
+    if (!deps?.idempotency) throw new AppError('UNAUTHENTICATED');
+    return idempotency({
+      store: deps.idempotency,
+      required: true,
+      context: (cc) => {
+        const actor = cc.get('actor');
+        return actor ? tenantContextOf(actor) : null;
+      },
+    })(c, next);
+  };
+  app.openapi(listRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const { filter, q, customerId, cursor, limit } = c.req.valid('query');
+    let audited: string | null = null;
+    const page = await withTenant(deps.db, ctx, async (trx) => {
+      const result = await listTenantTransfers(
+        trx,
+        await deps.keyring.forTenant(trx, ctx.tenantId),
+        ctx,
+        { filter, q, customerId: customerId ?? null, cursor: cursor ?? null, limit },
+      );
+      // That a search ran, and how many it found: never what was typed (it may be a name).
+      // The key covers everything that changes what was looked at; a page after the first is always a
+      // look of its own, so the marker is ignored for any request with a cursor.
+      const searchKey = `search:${ctx.actorId}:${filter}:${customerId ?? ''}:${limit}:${q}`;
+      const repeat = !cursor && backgroundRepeat(c.req.header(BACKGROUND_HEADER), searchKey);
+      if (q !== '' && !repeat) {
+        await recordAudit(trx as Transaction<AuditDb>, ctx, c.get('ctx'), {
+          action: 'transfer.search',
+          targetType: 'transfer',
+          after: { count: result.data.length },
+        });
+        audited = searchKey;
+      }
+      return result;
+    });
+    // Remembered only once the event is committed with the read.
+    if (audited) recent.record(audited);
+    return c.json(page, 200);
+  });
+
+  app.openapi(countsRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const { q } = c.req.valid('query');
+    const counts = await withTenant(deps.db, ctx, async (trx) => {
+      const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
+      const entries = [];
+      for (const filter of TENANT_TRANSFER_FILTERS) {
+        const page = await listTenantTransfers(trx, keys, ctx, {
+          filter,
+          q,
+          customerId: null,
+          cursor: null,
+          limit: COUNT_CAP,
+        });
+        // One past the cap tells "exactly 200" from "more": the list returns a next cursor then.
+        entries.push([filter, page.data.length + (page.nextCursor ? 1 : 0)] as const);
+      }
+      return Object.fromEntries(entries) as Record<
+        (typeof TENANT_TRANSFER_FILTERS)[number],
+        number
+      >;
+    });
+    return c.json({ counts, cap: COUNT_CAP }, 200);
+  });
+
+  app.openapi(detailRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const { id } = c.req.valid('param');
+    let audited: string | null = null;
+    const transfer = await withTenant(deps.db, ctx, async (trx) => {
+      const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
+      const canRelease =
+        actor.permissions.has(RELEASE_PERMISSION) &&
+        (await tenantComplianceMode(trx)) === 'FIRST_LINE';
+      const found = await getTenantTransfer(trx, keys, ctx, id, canRelease);
+      // Offer RELEASE only for a hold a person can decide (complete, undecided match; BR-TR-20).
+      if (
+        found?.actions.includes('RELEASE') &&
+        !(await screeningDecidable(trx, ctx.tenantId, id))
+      ) {
+        found.actions = [];
+      }
+      const viewKey = `view:${ctx.actorId}:${id}`;
+      if (found && !backgroundRepeat(c.req.header(BACKGROUND_HEADER), viewKey)) {
+        await recordAudit(trx as Transaction<AuditDb>, ctx, c.get('ctx'), {
+          action: 'transfer.view',
+          targetType: 'transfer',
+          targetId: id,
+        });
+        audited = viewKey;
+      }
+      return found;
+    });
+    // Remembered only once the event is committed with the read.
+    if (audited) recent.record(audited);
+    if (!transfer) throw new AppError('NOT_FOUND');
+    return c.json(transfer, 200);
+  });
+
+  // Permission first, then the Idempotency-Key (a 403 is never stored against a key).
+  app.openapi(
+    { ...releaseRoute, middleware: [requirePermission(RELEASE_PERMISSION), idem] as const },
+    async (c) => {
+      const actor = c.get('actor');
+      if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+      const ctx = tenantContextOf(actor);
+      const { id } = c.req.valid('param');
+      const { reason } = c.req.valid('json');
+      const released = await withTenant(deps.db, ctx, async (trx) => {
+        // A tenant that only sees statuses (STATUS_ONLY) has no first-line review to do.
+        if ((await tenantComplianceMode(trx)) !== 'FIRST_LINE') {
+          throw new AppError('FEATURE_NOT_ENABLED', {
+            detail: 'This tenant does not review holds itself (compliance mode is not FIRST_LINE).',
+          });
+        }
+        const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
+        // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
+        if (!(await getTenantTransfer(trx, keys, ctx, id))) throw new AppError('NOT_FOUND');
+        if (!(await screeningDecidable(trx, ctx.tenantId, id))) {
+          throw new AppError('INVALID_STATE_TRANSITION');
+        }
+        // Checks the staff actor and reason, decides the screening match, moves the transfer and
+        // writes the history, the outbox event the worker continues from, and the audit event.
+        await releaseHold(trx, ctx, id, reason);
+        return getTenantTransfer(trx, keys, ctx, id, true);
+      });
+      if (!released) throw new AppError('NOT_FOUND');
+      return c.json(released, 200);
+    },
+  );
+}

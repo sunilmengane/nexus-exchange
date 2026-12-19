@@ -41,9 +41,14 @@ export function WalletBalances({ wallets }: { wallets: readonly Wallet[] }) {
           />
           <p className="mt-3 text-[13px] opacity-90">{t('wallet.availableNow')}</p>
           {w.reserved.minor > 0n ? (
-            <p className="mt-1 text-[13px] opacity-90">
-              {t('wallet.reserved', { amount: formatMoney(w.reserved) })}
-            </p>
+            <>
+              <p className="mt-1 text-[13px] opacity-90">
+                {t('wallet.reserved', { amount: formatMoney(w.reserved) })}
+              </p>
+              <p className="mt-1 text-[13px] opacity-90">
+                {t('wallet.balance', { amount: formatMoney(w.balance) })}
+              </p>
+            </>
           ) : null}
         </section>
       ))}

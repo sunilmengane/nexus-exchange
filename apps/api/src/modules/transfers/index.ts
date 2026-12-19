@@ -1,13 +1,49 @@
 // story: P4-01 · The transfers module (08 §4: transfer.*): what other modules and routes may use.
 export {
-  PAYMENT_TIMEOUT_HOURS,
   PAY_IN_METHODS,
   PURPOSES,
   cancelTransfer,
   createTransfer,
+  sendingAllowance,
+  type SendingAllowance,
   type CreatedTransferView,
   type CustomerTransferView,
   type NewTransfer,
   type PayInMethod,
   type TransferDeps,
 } from './create-transfer';
+export {
+  TRANSFER_FILTERS,
+  getCustomerTransfer,
+  listCustomerTransfers,
+  type CustomerTransferDetail,
+  type TimelineEntry,
+  type TransferFilter,
+  type TransferListQuery,
+  type TransferReadDeps,
+} from './customer-queries';
+export { payTransferByCard, type PayTransferDeps } from './pay-transfer';
+export { advanceTransfer, type TransferPatch } from './advance';
+export { onPaymentEvent, type PaymentEvent } from './on-payment';
+export { screenTransfer, type ScreenTransferDeps, type ScreeningEvent } from './screen-transfer';
+export { releaseHold } from './release-hold';
+export { bookTransferFx, type BookTransferFxDeps, type FxBookingEvent } from './book-transfer-fx';
+export {
+  confirmPayout,
+  payOutTransfer,
+  type PayOutDeps,
+  type PayoutEvent,
+  type PayoutPollEvent,
+  type PayoutPollRef,
+} from './pay-out-transfer';
+export {
+  TENANT_TRANSFER_FILTERS,
+  getTenantTransfer,
+  listTenantTransfers,
+  type TenantTransfer,
+  type TenantTransferDetail,
+  type TenantTransferFilter,
+  type TenantTransferQuery,
+} from './tenant-queries';
+export { onTransferTimer } from './transfer-timer';
+export { scheduleTransferTimers, type HoursSetting, type TimerEvent } from './schedule-timers';

@@ -74,6 +74,7 @@
 | `kyc.auto` | Auto-approve low-risk ID checks | bool | On | Reason + 2nd approver | All tenants | Auto-approve when every automatic check is green and risk = LOW |
 | `kyc.tier1` | Tier 1 monthly limit | int | £1,000 | Reason + 2nd approver | All customers | **Placeholder** for MLRO (OQ-27). Replaces 06 §6.1 Tier 1 value |
 | `kyc.tier2` | Tier 2 monthly limit | int | £15,000 | Reason + 2nd approver | All customers | **Placeholder** for MLRO (OQ-27) |
+| `kyc.kyb_decision_days` | Business account decision target (business days) | int | 2 | Confirm | All tenants | **Added** with C4-13: BR-KYB-11 [CONFIG]; SLA timer on T11, date on B04 |
 
 ### 2.6 Limits and defaults (`limits`)
 
@@ -134,6 +135,14 @@
 | `integ.hooks` | Webhooks to tenants | bool | On | Confirm | All tenants | **New scope** (P20 webhooks moved to M3). Default OFF in prod until built |
 | `integ.sandbox` | Sandbox environment | bool | On | Instant | All tenants | **New scope**: tenant sandbox = staging tenant with mock providers (OQ-37) |
 | `integ.oncall_alerts` | Send alerts to on-call | bool | On | Confirm | Platform | Key renamed `integ.oncall_alerts` (no Grafana in v2 stack) |
+
+### 2.11 Transfer timers (`transfer`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `transfer.payment_timeout_hours` | Payment timeout | int (hours, 1 to 72) | 24 | Confirm | All tenants | **Added** (P4-03): BR-TR-10, 07 §1.3 |
+| `transfer.decision_timeout_hours` | Top-up or new-rate decision timeout | int (hours, 1 to 168) | 48 | Confirm | All tenants | **Added** (P4-03): BR-TR-13, 07 §1.3 |
+| `transfer.taking_longer_hours` | "Taking longer" notice after funds received | int (hours, 1 to 168) | 24 | Instant | All customers | **Added** (P4-03): 07 §1.3 |
 
 ## 3. Settings that live elsewhere
 - Provider keys, webhooks, sandbox/live, failover order: **S15 Integrations** ([12 §9](12-integrations.md)).

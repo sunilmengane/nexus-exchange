@@ -32,23 +32,26 @@ export const TRANSFER_STATUSES = [
 export type TransferStatus = (typeof TRANSFER_STATUSES)[number];
 
 /** i18n keys (packages/i18n) for the customer-facing labels of 07 §1.1. */
-export type CustomerStatusLabel =
-  | 'draft'
-  | 'awaitingApproval'
-  | 'waitingForPayment'
-  | 'paymentProcessing'
-  | 'actionNeeded'
-  | 'confirmNewRate'
-  | 'paymentReceived'
-  | 'checking'
-  | 'underReview'
-  | 'processing'
-  | 'sendingToBank'
-  | 'delivered'
-  | 'refundInProgress'
-  | 'refunded'
-  | 'cancelled'
-  | 'expired';
+export const CUSTOMER_STATUS_LABELS = [
+  'draft',
+  'awaitingApproval',
+  'waitingForPayment',
+  'paymentProcessing',
+  'actionNeeded',
+  'confirmNewRate',
+  'paymentReceived',
+  'checking',
+  'underReview',
+  'processing',
+  'sendingToBank',
+  'delivered',
+  'refundInProgress',
+  'refunded',
+  'cancelled',
+  'expired',
+] as const;
+
+export type CustomerStatusLabel = (typeof CUSTOMER_STATUS_LABELS)[number];
 
 /** Visual tone of a status chip (packages/ui Badge tones). */
 export type StatusTone = 'success' | 'info' | 'danger' | 'warning' | 'neutral';
@@ -69,7 +72,8 @@ const view = (
 ): CustomerStatusView => ({ label, tone, needsCustomer, terminal });
 
 // Rule 12: ON_HOLD and FROZEN read "Under review" and REJECTED reads "Cancelled", exactly as 07
-// §1.1 says. Nothing here (label, tone or flag) distinguishes a compliance hold from any other review.
+// §1.1 says. Nothing here (label, tone or flag) distinguishes a compliance hold from any other review,
+// or a rejected transfer from a cancelled one (so REJECTED is terminal to the customer, like it).
 const CUSTOMER_VIEW: Readonly<Record<TransferStatus, CustomerStatusView>> = {
   DRAFT: view('draft', 'neutral'),
   PENDING_APPROVAL: view('awaitingApproval', 'warning'),
@@ -92,7 +96,7 @@ const CUSTOMER_VIEW: Readonly<Record<TransferStatus, CustomerStatusView>> = {
   REFUNDED: view('refunded', 'neutral', false, true),
   CANCELLED: view('cancelled', 'neutral', false, true),
   EXPIRED: view('expired', 'neutral', false, true),
-  REJECTED: view('cancelled', 'neutral'),
+  REJECTED: view('cancelled', 'neutral', false, true),
   FROZEN: view('underReview', 'warning'),
 };
 

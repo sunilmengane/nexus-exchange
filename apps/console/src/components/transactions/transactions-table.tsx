@@ -18,6 +18,12 @@ import {
 import NextLink from 'next/link';
 import type { TenantTransfer } from '../../lib/api/schemas';
 
+/** "(GB)" after a name. The API sends ZZ when no country is on file: nothing is shown then. */
+export function CountryTag({ code }: { code: string }) {
+  if (code === 'ZZ') return null;
+  return <span className="text-muted-foreground text-xs font-semibold">({code})</span>;
+}
+
 export const PAY_IN: Record<TenantTransfer['payInMethod'], MessageKey> = {
   OPEN_BANKING: 'console.payIn.OPEN_BANKING',
   CARD: 'console.payIn.CARD',
@@ -86,17 +92,13 @@ export function TransactionsTable({
                     className="size-7 text-[11px]"
                   />
                   <span>
-                    {tr.customer.name}{' '}
-                    <span className="text-muted-foreground text-xs font-semibold">
-                      ({tr.customer.country})
-                    </span>
+                    {tr.customer.name} <CountryTag code={tr.customer.country} />
                   </span>
                 </div>
               </TableCell>
             )}
             <TableCell className="text-muted-foreground min-w-48 whitespace-normal">
-              {tr.recipient.name}{' '}
-              <span className="text-xs font-semibold">({tr.recipient.country})</span> ·{' '}
+              {tr.recipient.name} <CountryTag code={tr.recipient.country} /> ·{' '}
               {tr.recipient.bankName}
             </TableCell>
             <TableCell numeric className="font-semibold">

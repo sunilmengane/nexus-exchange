@@ -1,16 +1,25 @@
-// story: C7-07, P4-01 · screen W02 · 11 §3.2 (POST /v1/customer/transfers, /{id}/cancel), §5 ·
-// BR-TR-01, BR-TR-02, BR-TR-04, BR-QT-02 · rules 3, 4, 5, 8, 11, 12
+// story: C7-07, P4-01, C11-01 · screens W02, W04 · 11 §3.2 (/v1/customer/transfers, /{id},
+// /{id}/cancel), §1, §5 · BR-TR-01, BR-TR-02, BR-TR-04, BR-QT-02 · rules 3, 4, 5, 8, 11, 12
 // The customer confirms Send money: the quote is locked and the transfer created, waiting for
-// payment; or they cancel before paying. Customers only; Idempotency-Key required on create (BR-TR-04,
-// rule 5). Without its dependencies (unit tests, contract generation) every request is refused with 401.
-import { AppError } from '@nexus/core';
+// payment; they pay by debit card (POST /{id}/payment, C8-02) or cancel before paying. Customers only; Idempotency-Key required on create (BR-TR-04,
+// rule 5). They list and open their own transfers (C11-01). Without its dependencies (unit tests, contract generation) every request is refused with 401.
+import { AppError, CUSTOMER_STATUS_LABELS } from '@nexus/core';
 import { withTenant, type Kysely, type TenantContext, type Transaction } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
 import type { IdempotencyStore } from '../../modules/jobs';
-import type { FxRatePort } from '../../modules/integrations';
+import type { CardPort, FxRatePort } from '../../modules/integrations';
 import type { SettingsService } from '../../modules/platform-settings';
-import { PAY_IN_METHODS, PURPOSES, cancelTransfer, createTransfer } from '../../modules/transfers';
+import {
+  PAY_IN_METHODS,
+  PURPOSES,
+  TRANSFER_FILTERS,
+  cancelTransfer,
+  createTransfer,
+  getCustomerTransfer,
+  listCustomerTransfers,
+  payTransferByCard,
+} from '../../modules/transfers';
 import type { TenantKeyring, TenantKeys } from '../../security';
 import { authenticate, requireCustomer, tenantContextOf, type AuthDeps } from '../auth';
 import type { AppEnv } from '../context';
@@ -26,6 +35,8 @@ export interface TransferRouteDeps {
   rates: FxRatePort;
   settings: Pick<SettingsService, 'get'>;
   idempotency: IdempotencyStore;
+  /** The card acquirer; without it paying by card answers PAYMENT_METHOD_UNAVAILABLE. */
+  card?: CardPort;
 }
 
 const moneySchema = z.object({ amountMinor: z.string().regex(/^\d+$/), currency: z.string() });
@@ -61,6 +72,27 @@ const createdSchema = transferSchema
   .extend({ quote: quoteSchema, lockExpiresAt: z.iso.datetime() })
   .openapi('CreatedTransfer');
 
+const pageSchema = z
+  .object({ data: z.array(transferSchema), nextCursor: z.uuid().nullable() })
+  .openapi('CustomerTransferPage');
+
+const detailSchema = transferSchema
+  .extend({
+    total: moneySchema.openapi({ description: 'What the customer pays: amount plus fee.' }),
+    timeline: z
+      .array(z.object({ label: z.enum(CUSTOMER_STATUS_LABELS), at: z.iso.datetime() }))
+      .openapi({ description: 'Customer status labels, oldest first (rule 12).' }),
+  })
+  .openapi('CustomerTransferDetail');
+
+const listQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  cursor: z.uuid().optional(),
+  filter: z.enum(TRANSFER_FILTERS).default('ALL'),
+  q: z.string().max(100).default(''),
+  createdFrom: z.iso.datetime({ offset: true }).optional(),
+});
+
 const createBody = z
   .object({
     indicativeQuoteId: z.uuid(),
@@ -71,6 +103,27 @@ const createBody = z
     payInMethod: z.enum(PAY_IN_METHODS),
   })
   .openapi('CreateTransferRequest');
+
+const payBody = z
+  .object({
+    method: z.literal('CARD'),
+    card: z.union([
+      z.object({ token: z.string().min(1).max(4000), save: z.boolean() }),
+      z.object({ cardId: z.uuid() }),
+    ]),
+    returnUrl: z.url({ protocol: /^https?$/ }).max(2000),
+  })
+  .openapi('PayTransferRequest');
+
+const paymentSchema = z
+  .object({
+    status: z.enum(['CAPTURED', 'REQUIRES_ACTION', 'PROCESSING']),
+    redirectUrl: z
+      .string()
+      .optional()
+      .openapi({ description: '3-D Secure page, when REQUIRES_ACTION.' }),
+  })
+  .openapi('TransferPayment');
 
 const problems = (map: Record<number, string>) =>
   Object.fromEntries(
@@ -105,6 +158,82 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
     (d: TransferRouteDeps, ctx: TenantContext) =>
     <T>(fn: (trx: Transaction<unknown>, keys: TenantKeys) => Promise<T>) =>
       withTenant(d.db, ctx, async (trx) => fn(trx, await d.keyring.forTenant(trx, ctx.tenantId)));
+
+  const reads = (d: TransferRouteDeps) => ({
+    settings: d.settings,
+    cardAvailable: d.card !== undefined,
+  });
+
+  const listRoute = createRoute({
+    method: 'get',
+    path: '/v1/customer/transfers',
+    tags: ['customer'],
+    summary: 'The customer’s transfers, newest first (C11-01, W04)',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer()] as const,
+    request: { query: listQuery },
+    responses: {
+      200: {
+        description: 'One page; nextCursor is null on the last one',
+        content: { 'application/json': { schema: pageSchema } },
+      },
+      ...problems({ 400: 'Invalid query', 401: 'Not signed in', 403: 'Not a customer' }),
+    },
+  });
+
+  app.openapi(listRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const { limit, cursor, filter, q, createdFrom } = c.req.valid('query');
+    const page = await listCustomerTransfers(
+      reads(deps),
+      ctx,
+      {
+        limit,
+        cursor: cursor ?? null,
+        filter,
+        q,
+        createdFrom: createdFrom ? new Date(createdFrom) : null,
+      },
+      run(deps, ctx),
+    );
+    return c.json(page, 200);
+  });
+
+  const detailRoute = createRoute({
+    method: 'get',
+    path: '/v1/customer/transfers/{id}',
+    tags: ['customer'],
+    summary: 'One transfer with its timeline (C11-01, M15)',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer()] as const,
+    request: { params: z.object({ id: z.uuid() }) },
+    responses: {
+      200: {
+        description: 'The transfer',
+        content: { 'application/json': { schema: detailSchema } },
+      },
+      ...problems({
+        401: 'Not signed in',
+        403: 'Not a customer',
+        404: 'Unknown transfer, or another customer’s (existence does not leak)',
+      }),
+    },
+  });
+
+  app.openapi(detailRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const transfer = await getCustomerTransfer(
+      reads(deps),
+      ctx,
+      c.req.valid('param').id,
+      run(deps, ctx),
+    );
+    return c.json(transfer, 200);
+  });
 
   const createRouteDef = createRoute({
     method: 'post',
@@ -183,5 +312,67 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
       run(deps, ctx),
     );
     return c.json(cancelled, 200);
+  });
+
+  const payRoute = createRoute({
+    method: 'post',
+    path: '/v1/customer/transfers/{id}/payment',
+    tags: ['customer'],
+    summary: 'Pay a transfer by debit card; the amount is the transfer’s own (C8-02, W06)',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer(), idem] as const,
+    request: {
+      params: z.object({ id: z.uuid() }),
+      headers: z.object({ 'idempotency-key': z.string().min(8).max(128) }),
+      body: { content: { 'application/json': { schema: payBody } }, required: true },
+    },
+    responses: {
+      200: {
+        description: 'Paid, waiting for 3-D Secure, or waiting for the acquirer to answer',
+        content: { 'application/json': { schema: paymentSchema } },
+      },
+      ...problems({
+        400: 'Invalid request or missing Idempotency-Key',
+        401: 'Not signed in',
+        402: 'CARD_DECLINED: nothing was taken',
+        403: 'Not a customer, CUSTOMER_NOT_ACTIVE or CUSTOMER_FROZEN',
+        404: 'Transfer or saved card not found',
+        409: 'INVALID_STATE_TRANSITION (not waiting for payment, or a payment is in progress), QUOTE_EXPIRED or IDEMPOTENCY_KEY_REUSED',
+        422: 'VALIDATION_FAILED or PAYMENT_METHOD_UNAVAILABLE',
+        429: 'CARD_TEMPORARILY_BLOCKED (retryAfter)',
+      }),
+    },
+  });
+
+  app.openapi(payRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    if (!deps.card) throw new AppError('PAYMENT_METHOD_UNAVAILABLE');
+    const ctx = tenantContextOf(actor);
+    const { requestId, ip, userAgent } = c.get('ctx');
+    const { card, returnUrl } = c.req.valid('json');
+    const outcome = await payTransferByCard(
+      { card: deps.card, settings: deps.settings },
+      ctx,
+      { requestId, ip, userAgent },
+      { transferId: c.req.valid('param').id, card, returnUrl },
+      run(deps, ctx),
+    );
+    if (outcome.status === 'DECLINED') {
+      // The decline reason never leaves the server (BR-PI-10).
+      if (outcome.retryAfter) {
+        throw new AppError('CARD_TEMPORARILY_BLOCKED', {
+          extra: { retryAfter: outcome.retryAfter.toISOString() },
+        });
+      }
+      throw new AppError('CARD_DECLINED');
+    }
+    return c.json(
+      {
+        status: outcome.status,
+        ...(outcome.status === 'REQUIRES_ACTION' ? { redirectUrl: outcome.redirectUrl } : {}),
+      },
+      200,
+    );
   });
 }

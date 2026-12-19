@@ -4,6 +4,7 @@ export {
   RELATIONSHIPS,
   listRecipients,
   pinnedRecipient,
+  pinnedRecipients,
   recipientForTransfer,
   type CustomerRecipient,
   type PinnedRecipient,
@@ -19,3 +20,6 @@ export {
   type Bank,
   type NewRecipient,
 } from './add-recipient';
+export { recipientScreeningSubject } from './screening-subject';
+export { recipientPayoutDetails } from './payout-details';
+export { recipientNameChecked } from './name-check';

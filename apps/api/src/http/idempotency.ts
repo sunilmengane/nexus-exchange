@@ -2,10 +2,10 @@
 // Middleware for POST routes that create or move money. With an Idempotency-Key:
 // - first request: the key is claimed, the handler runs, its response is stored;
 // - same key, same request again: the stored response is returned (header Idempotent-Replayed);
-// - same key, different body / route / actor: 409 IDEMPOTENCY_KEY_REUSED;
+// - same key, different body / path / actor: 409 IDEMPOTENCY_KEY_REUSED;
 // - same key while the first is still running: 409 IDEMPOTENCY_KEY_IN_USE with Retry-After.
-// Register it on the exact route pattern (e.g. app.use('/v1/customer/transfers', ...)) so the
-// route template, not the concrete path, is part of the match.
+// The stored route is the matched pattern (e.g. POST /v1/customer/transfers/:id/payment); the
+// request hash takes the concrete path, so a key is never replayed for another record.
 import { AppError } from '@nexus/core';
 import type { TenantContext } from '@nexus/db';
 import { createHash } from 'node:crypto';
@@ -80,8 +80,9 @@ export function idempotency({
     if (!ctx) throw new AppError('UNAUTHENTICATED');
 
     const route = `${c.req.method} ${c.req.routePath}`;
-    // Hono caches the body, so the route's validator can still read it afterwards.
-    const hash = requestHash(c.req.method, route, await c.req.text());
+    // Hono caches the body, so the route's validator can still read it afterwards. The hash takes
+    // the concrete path: a key used for one record is never replayed for another.
+    const hash = requestHash(c.req.method, `${c.req.method} ${c.req.path}`, await c.req.text());
     const claim = await store.claim(ctx, { key, route, requestHash: hash });
 
     switch (claim.kind) {

@@ -104,7 +104,8 @@ describe('SendMoneyForm (W02)', () => {
     await userEvent.click(screen.getByRole('button', { name: /Confirm and pay/ }));
     expect(await screen.findByText("Choose who you're sending to.")).toBeTruthy();
     expect(screen.getByText('Choose a reason for sending.')).toBeTruthy();
-    expect(screen.getByText('Choose how you want to pay.')).toBeTruthy();
+    // Debit card is preselected (demo scope), so the payment method is not missing.
+    expect(screen.getByRole('radio', { name: 'Debit card' })).toHaveProperty('checked', true);
     expect(fetchMock.mock.calls.some(([url]) => url === '/api/transfers')).toBe(false);
   });
 
@@ -137,9 +138,11 @@ describe('SendMoneyForm (W02)', () => {
 
   it('PAY is honest that payments are not connected in the preview', async () => {
     renderForm();
-    await fillValidForm(/Debit card/);
+    await fillValidForm(/Pay by bank/);
     await userEvent.click(screen.getByRole('button', { name: /Confirm and pay/ }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Pay by card · £302.40' }));
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Continue to your bank · £302.40' }),
+    );
     expect(
       screen.getByText("Payments aren't connected in this preview, so no money has moved."),
     ).toBeTruthy();

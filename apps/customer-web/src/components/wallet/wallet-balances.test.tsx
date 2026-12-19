@@ -29,7 +29,9 @@ describe('WalletBalances (W05)', () => {
   it('shows money held for a transfer being paid, and nothing when none is held', () => {
     render(<WalletBalances wallets={wallets} />);
     expect(screen.getByText("£302.40 held for a transfer you're paying")).toBeTruthy();
+    expect(screen.getByText('Total balance £4,820.55')).toBeTruthy();
     expect(screen.queryByText(/€0.00 held/)).toBeNull();
+    expect(screen.queryByText(/Total balance €/)).toBeNull();
   });
 
   it('BR-WL-10: says the money is safeguarded and not covered by the FSCS', () => {
