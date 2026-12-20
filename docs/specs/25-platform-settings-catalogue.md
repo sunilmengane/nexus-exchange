@@ -89,7 +89,7 @@
 | `limits.biz_monthly` | Business tier monthly limit | int | £60,000 **Placeholder** | Reason + 2nd approver | Business customers | **Added** from change log (OQ-47) |
 | `limits.circuit_breaker_bps` | Corridor circuit breaker (rate move in 5 min) | int | 200 bps | Reason + 2nd approver | All corridors | **Added**: S07 shows 2%; v1 spec said 150 bps. Config, default 200 (CF-20) |
 | `limits.card_declines_block` | Card declines before 24 h block | int | 3 | Confirm | All customers | **Added** from M25 (BR-PI-10) |
-| `limits.requote_tolerance_bps` | Late-funds tolerance: honour the quoted rate if the current rate is worse by no more than this | int (bps, 0 to 500) | 50 bps **Placeholder (DEMO value)** | Reason + 2nd approver | All tenants | **Added** (C7-09): BR-TR-12, OQ-16. The spec default is 25 bps; 50 is a demo value until Finance sets it |
+| `limits.requote_tolerance_bps` | Late-funds tolerance: honour the quoted rate if the current rate is worse by no more than this | int (bps, 0 to 500) | 25 bps **Placeholder** | Reason + 2nd approver | All tenants | **Added** (C7-09): BR-TR-12, OQ-16. The default is the spec's 25 bps, still to be confirmed by Finance |
 
 ### 2.7 Security (`security`)
 
@@ -153,7 +153,8 @@
 
 | Key | Setting | Type | Default | Change control | Scope | Spec notes |
 |-----|---------|------|---------|----------------|-------|-----------|
-| `payments.card_unconfirmed_minutes` | Minutes before an unconfirmed card payment is checked with the acquirer | int (minutes, 5 to 120) | 15 | Confirm | All tenants | **Added** (C7-09): EC-PI-08, rule 6. Owner by category: Client (Product/Ops) |
+| `payments.card_unconfirmed_minutes` | Minutes before an unconfirmed card payment is checked with the acquirer | int (minutes, 5 to 120) | 15 **Placeholder** | Confirm | All tenants | **Added** (C7-09): EC-PI-08, rule 6; invented value (OQ-84). Owner by category: Client (Product/Ops) |
+| `payments.card_unconfirmed_max_hours` | Longest wait at 3-D Secure when the transfer's lock end cannot be found; then the intent expires | int (hours, 1 to 72) | 24 **Placeholder** | Confirm | All tenants | **Added** (C7-09 review): EC-PI-08; invented value (OQ-84) |
 
 ## 3. Settings that live elsewhere
 - Provider keys, webhooks, sandbox/live, failover order: **S15 Integrations** ([12 §9](12-integrations.md)).

@@ -240,3 +240,12 @@ describe('withinRequoteTolerance (BR-TR-12)', () => {
     expect(() => withinRequoteTolerance('1976', '1976', 0.5)).toThrow(RangeError);
   });
 });
+
+describe('withinRequoteTolerance on receive amounts (C11-04: the amount the customer saw)', () => {
+  it('equal is within; the exact boundary is within; one minor unit worse is not', () => {
+    expect(withinRequoteTolerance('10000', '10000', 25)).toBe(true);
+    expect(withinRequoteTolerance('10000', '9975', 25)).toBe(true);
+    expect(withinRequoteTolerance('10000', '9974', 25)).toBe(false);
+    expect(withinRequoteTolerance('1387310', '9999999', 25)).toBe(true);
+  });
+});

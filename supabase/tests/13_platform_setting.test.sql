@@ -7,8 +7,8 @@ set local search_path = extensions, public;
 
 select plan(25);
 
-select is((select count(*)::int from platform.setting), 74,
-  'all 74 settings of 25 §2 are seeded (63 + platform.approval_ttl_hours, P21-03 + kyc.kyb_decision_days, C4-13 + the three transfer timeouts, P4-03 + the two step-up settings, P1-03 + two step-up hardening settings + limits.requote_tolerance_bps and payments.card_unconfirmed_minutes, C7-09)');
+select is((select count(*)::int from platform.setting), 75,
+  'all 75 settings of 25 §2 are seeded (63 + platform.approval_ttl_hours, P21-03 + kyc.kyb_decision_days, C4-13 + the three transfer timeouts, P4-03 + the two step-up settings, P1-03 + two step-up hardening settings + limits.requote_tolerance_bps, payments.card_unconfirmed_minutes and payments.card_unconfirmed_max_hours, C7-09)');
 select is(
   (select value from platform.setting where key = 'security.pwd'), '12'::jsonb,
   'security.pwd is 12 characters'
@@ -20,7 +20,7 @@ select is(
 );
 select is(
   (select array_agg(key order by key) from platform.setting where placeholder),
-  array['kyc.tier1', 'kyc.tier2', 'limits.biz_monthly', 'limits.requote_tolerance_bps', 'limits.wallet_max_t1', 'notify.chat_hours'],
+  array['kyc.tier1', 'kyc.tier2', 'limits.biz_monthly', 'limits.requote_tolerance_bps', 'limits.wallet_max_t1', 'notify.chat_hours', 'payments.card_unconfirmed_max_hours', 'payments.card_unconfirmed_minutes'],
   'the values marked Placeholder in 25 are flagged (BR-ST-07)'
 );
 select is(

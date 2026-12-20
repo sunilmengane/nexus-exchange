@@ -119,8 +119,8 @@ export const SETTINGS = {
   'limits.biz_monthly': gbp(6_000_000n),
   'limits.circuit_breaker_bps': whole('bps', 200),
   'limits.card_declines_block': whole('int', 3),
-  // C7-09 (BR-TR-12, OQ-16): 50 is a DEMO value pending Finance (spec default 25 bps), see placeholder.
-  'limits.requote_tolerance_bps': whole('bps', 50, { min: 0, max: 500 }),
+  // C7-09 (BR-TR-12, OQ-16): the spec default, still to be confirmed by Finance (Placeholder).
+  'limits.requote_tolerance_bps': whole('bps', 25, { min: 0, max: 500 }),
   // 2.7 Security
   'security.staff2fa': bool(true),
   'security.cust2fa': choice('REQUIRED', ['REQUIRED', 'OPTIONAL']),
@@ -164,6 +164,7 @@ export const SETTINGS = {
   'transfer.taking_longer_hours': whole('int', 24, { min: 1, max: 168 }),
   // 2.12 Card payments (C8-02, EC-PI-08): how long an intent may wait before we ask the acquirer
   'payments.card_unconfirmed_minutes': whole('minutes', 15, { min: 5, max: 120 }),
+  'payments.card_unconfirmed_max_hours': whole('int', 24, { min: 1, max: 72 }),
 } as const satisfies Record<string, SettingDef>;
 
 export type SettingKey = keyof typeof SETTINGS;
