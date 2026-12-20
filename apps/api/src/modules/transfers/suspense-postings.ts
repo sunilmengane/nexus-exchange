@@ -209,3 +209,123 @@ export async function matchSuspense(
     ],
   });
 }
+
+/** What suspense still holds for an intent (credits less debits). Platform work, same transaction. */
+export async function unmatchedLeft(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  intentId: string,
+): Promise<bigint> {
+  const intent = await paymentFacts(trx, tenantId, intentId);
+  if (!intent) throw new RefundRejection('NO_SUCH_INTENT');
+  return inSuspense(trx, tenantId, intentId, intent.amount.currency);
+}
+
+/** What the payer is still owed on an intent: every credit less every debit on REFUND_PAYABLE. */
+async function owedOn(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  intentId: string,
+  currency: CurrencyCode,
+): Promise<bigint> {
+  const q = (side: 'CREDIT' | 'DEBIT') =>
+    LedgerService.referenceTotal(trx, {
+      tenantId,
+      reference: { type: 'payment_intent', id: intentId },
+      template: 'REFUND_PAYABLE',
+      side,
+      currency,
+    });
+  return (await q('CREDIT')) - (await q('DEBIT'));
+}
+
+/**
+ * The payer is owed what is still in suspense (P-12, "unmatched > 5 business days: refund to
+ * payer"): Dr SUSPENSE_UNMATCHED / Cr REFUND_PAYABLE, like P-08 with suspense as the source. Posted
+ * BEFORE the acquirer is asked, so its existence also proves the refund was attempted (rule 7).
+ * Once per intent. Existing accounts only.
+ */
+export async function postUnmatchedRefundOwed(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  intentId: string,
+): Promise<{ journalId: string; amountMinor: bigint }> {
+  const { tenantId } = ctx;
+  const key = `UNMATCHED_REFUND_OWED:${intentId}`;
+  const intent = await paymentFacts(trx, tenantId, intentId);
+  if (!intent) throw new RefundRejection('NO_SUCH_INTENT');
+  const { currency } = intent.amount;
+  const again = await replayed(trx, tenantId, key, 'UNMATCHED_REFUND_OWED', intentId);
+  if (again) {
+    return { journalId: again, amountMinor: await owedOn(trx, tenantId, intentId, currency) };
+  }
+  const left = await inSuspense(trx, tenantId, intentId, currency);
+  if (left <= 0n) throw new RefundRejection('EXCEEDS_UNMATCHED');
+  const suspense = await LedgerService.resolvePlatformAccount(trx, 'SUSPENSE_UNMATCHED', {
+    currency,
+  });
+  const payable = await LedgerService.resolvePlatformAccount(trx, 'REFUND_PAYABLE', {
+    currency,
+    tenantId,
+  });
+  const journalId = await LedgerService.postPlatform(trx, {
+    idempotencyKey: key,
+    eventType: 'UNMATCHED_REFUND_OWED',
+    tenantId,
+    reference: { type: 'payment_intent', id: intentId },
+    lines: [
+      { account: suspense, side: 'DEBIT', amountMinor: left, currency },
+      { account: payable, side: 'CREDIT', amountMinor: left, currency },
+    ],
+  });
+  return { journalId, amountMinor: left };
+}
+
+/**
+ * The acquirer paid the payer back: Dr REFUND_PAYABLE / Cr where the money came in (the provider's
+ * clearing account, or the safeguarding account when P-12 booked it there). Once per intent.
+ */
+export async function postUnmatchedRefundSettled(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  intentId: string,
+): Promise<string> {
+  const { tenantId } = ctx;
+  const key = `UNMATCHED_REFUND_SETTLED:${intentId}`;
+  const intent = await paymentFacts(trx, tenantId, intentId);
+  if (!intent) throw new RefundRejection('NO_SUCH_INTENT');
+  const again = await replayed(trx, tenantId, key, 'UNMATCHED_REFUND_SETTLED', intentId);
+  if (again) return again;
+  const { currency } = intent.amount;
+  const owed = await owedOn(trx, tenantId, intentId, currency);
+  if (owed <= 0n) throw new RefundRejection('SETTLED_EXCEEDS_OWED');
+  const inBank = await LedgerService.referenceTotal(trx, {
+    tenantId,
+    reference: { type: 'payment_intent', id: intentId },
+    template: 'SAFEGUARD_BANK',
+    side: 'DEBIT',
+    currency,
+    eventTypes: ['UNMATCHED_FUNDS'],
+  });
+  const source =
+    inBank > 0n
+      ? await LedgerService.resolvePlatformAccount(trx, 'SAFEGUARD_BANK', { currency })
+      : await LedgerService.resolvePlatformAccount(trx, 'PAYIN_CLEARING', {
+          currency,
+          provider: providerCode(intent.provider),
+        });
+  const payable = await LedgerService.resolvePlatformAccount(trx, 'REFUND_PAYABLE', {
+    currency,
+    tenantId,
+  });
+  return LedgerService.postPlatform(trx, {
+    idempotencyKey: key,
+    eventType: 'UNMATCHED_REFUND_SETTLED',
+    tenantId,
+    reference: { type: 'payment_intent', id: intentId },
+    lines: [
+      { account: payable, side: 'DEBIT', amountMinor: owed, currency },
+      { account: source, side: 'CREDIT', amountMinor: owed, currency },
+    ],
+  });
+}

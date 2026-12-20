@@ -29,6 +29,7 @@ import {
   onRefundApproval,
   applyRefundCallback,
   pollRefund,
+  refundUnmatched,
   startRefundFromEvent,
   onTransferTimer,
   payOutTransfer,
@@ -342,6 +343,26 @@ export function refundExecuteConsumer(deps: RefundConsumerDeps): RunConsumer {
   };
 }
 
+/**
+ * Card money that funds no transfer is refunded to the payer once its holding period is over
+ * (P6-02, P-12): the scheduled message sends the refund, a poll message asks the acquirer about it.
+ */
+export function unmatchedRefundConsumer(deps: { card: () => CardPort }): RunConsumer {
+  return {
+    name: 'transfer.unmatched-refund',
+    queue: 'q_transfer_steps',
+    eventTypes: ['unmatched.refund'],
+    run: (event, db) =>
+      refundUnmatched(
+        {
+          card: deps.card(),
+          transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
+        },
+        event,
+      ),
+  };
+}
+
 /** The acquirer says a refund (our reference RF-...) is paid: it is settled once (Review-1). */
 export function refundCallbackConsumer(deps: RefundConsumerDeps): RunConsumer {
   return {
@@ -436,4 +457,5 @@ export const consumers: readonly Consumer[] = [
   refundApprovalConsumer(),
   refundExecuteConsumer(refundDeps),
   refundCallbackConsumer(refundDeps),
+  unmatchedRefundConsumer({ card: cardFromEnv }),
 ];

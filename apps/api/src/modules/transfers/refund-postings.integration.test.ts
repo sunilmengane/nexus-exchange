@@ -15,6 +15,7 @@ import { recordCheck } from '../compliance';
 import { mockFxTrade } from '../integrations';
 import { LedgerService } from '../ledger';
 import { advanceTransfer } from './advance';
+import { onPaymentEvent } from './on-payment';
 import { postRefundAfterFx, postRefundBeforeFx, postRefundSettled } from './refund-postings';
 import { matchSuspense, postUnmatchedFunds } from './suspense-postings';
 
@@ -851,7 +852,7 @@ describe('P-12 against a concurrent payment booking (OQ-70)', () => {
     expect(await journals(`UNMATCHED_FUNDS:${intent}`)).toHaveLength(0);
   });
 
-  it('the suspense post holds the lock first: the payment booking waits for it', async () => {
+  it('the suspense post holds the lock first: the payment booking waits for it, then refuses (OQ-85 i)', async () => {
     const id = await created();
     const intent = await intentFor(id);
     const posted = gate();
@@ -863,9 +864,16 @@ describe('P-12 against a concurrent payment booking (OQ-70)', () => {
     });
     await posted.closed;
     let finished = false;
+    // The real payment booking (on-payment.ts), not a copy of it.
     const booking = platform
       .transaction()
-      .execute((trx) => book(trx, id, intent))
+      .execute((trx) =>
+        onPaymentEvent(trx, {
+          event_type: 'payment.captured',
+          tenant_id: T,
+          payload: { purpose: 'TRANSFER', paymentIntentId: intent },
+        }),
+      )
       .finally(() => {
         finished = true;
       });
@@ -874,6 +882,15 @@ describe('P-12 against a concurrent payment booking (OQ-70)', () => {
     release.open();
     await suspense;
     await booking;
+    // Suspense has the money; the booking saw it and refused: no PAYIN_SETTLED, the transfer still
+    // waits for payment, and the ledger holds the payment once.
     expect(await journals(`UNMATCHED_FUNDS:${intent}`)).toHaveLength(1);
+    expect(await journals(`PAYIN_SETTLED:${id}`)).toHaveLength(0);
+    const { rows } = await sql<{ status: string }>`
+      select status from transfer.transfer where id = ${id}::uuid`.execute(admin);
+    expect(rows[0]?.status).toBe('AWAITING_PAYMENT');
+    expect(
+      logged.mock.calls.some((c) => String(c[0]).includes('transfer.payment_already_unmatched')),
+    ).toBe(true);
   });
 });
