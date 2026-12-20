@@ -10,17 +10,24 @@ import {
   fxRatePort,
   fxTradePort,
   payoutPort,
+  refundToSourcePort,
   screeningPort,
   type CardPort,
   type FxRatePort,
   type FxTradePort,
   type PayoutPort,
+  type RefundToSourcePort,
   type ScreeningPort,
 } from '../modules/integrations';
 import {
   bookTransferFx,
+  REFUND_START_EVENTS,
   confirmPayout,
+  executeRefund,
   handlePaymentEvent,
+  onRefundApproval,
+  onRefundCallback,
+  startRefundFromEvent,
   onTransferTimer,
   payOutTransfer,
   scheduleTransferTimers,
@@ -28,6 +35,7 @@ import {
   screenTransfer,
   type PayOutDeps,
   type PayoutPollRef,
+  type RefundJobDeps,
 } from '../modules/transfers';
 import { envKeyProvider, tenantKeyring, type TenantKeyring } from '../security';
 import { onTimer, TIMER_EVENT } from '../modules/jobs';
@@ -39,7 +47,11 @@ import {
   processCardProviderEvent,
   scheduleCardCheck,
 } from '../modules/payments';
-import { readSetting } from '../modules/platform-settings';
+import {
+  createApprovalService,
+  readSetting,
+  type SettingsService,
+} from '../modules/platform-settings';
 import type { Consumer, HandleConsumer, RunConsumer } from './drain';
 
 /**
@@ -245,6 +257,114 @@ export function payoutPollConsumer(deps: PayoutConsumerDeps): RunConsumer {
   };
 }
 
+/** A refund's status check is a delayed message too (rule 6, rule 7: asked about, never repeated). */
+export async function scheduleRefundPoll(
+  trx: Transaction<unknown>,
+  { tenantId, refundId }: { tenantId: string; refundId: string },
+  delaySeconds: number,
+): Promise<void> {
+  const message = {
+    event_id: randomUUID(),
+    event_type: 'refund.poll',
+    tenant_id: tenantId,
+    aggregate_type: 'refund',
+    aggregate_id: refundId,
+    payload: {},
+    created_at: new Date().toISOString(),
+  };
+  await sql`select pgmq.send('q_transfer_steps', ${JSON.stringify(message)}::jsonb,
+    ${delaySeconds}::integer)`.execute(trx);
+}
+
+/** A transfer the machine put into REFUND_PENDING gets its refund (customer's choice, timer, rejection). */
+export function refundStartConsumer(): HandleConsumer {
+  return {
+    name: 'refund.start',
+    queue: 'q_transfer_steps',
+    eventTypes: REFUND_START_EVENTS,
+    handle: async (event, trx) =>
+      startRefundFromEvent(trx, event, {
+        thresholdGbpMinor: (await readSetting(trx, 'refund.maker_checker_threshold_gbp')).minor,
+      }),
+  };
+}
+
+/** The second person decided a refund's approval request (BR-RF-08): the refund goes on or is closed. */
+export function refundApprovalConsumer(): HandleConsumer {
+  return {
+    name: 'refund.on-approval',
+    queue: 'q_transfer_steps',
+    eventTypes: [
+      'approval.approved',
+      'approval.rejected',
+      'approval.expired',
+      'approval.withdrawn',
+    ],
+    handle: (event, trx) => onRefundApproval(trx, event),
+  };
+}
+
+interface RefundConsumerDeps {
+  card: () => CardPort;
+  bank: () => RefundToSourcePort;
+  rates: () => FxRatePort;
+  now?: () => Date;
+}
+
+const refundJobDeps = (deps: RefundConsumerDeps, db: Kysely<unknown>): RefundJobDeps => ({
+  ports: { card: deps.card(), bank: deps.bank() },
+  rates: deps.rates(),
+  // Only get and markApplied are used here; a request is never made by the job.
+  approvals: createApprovalService({
+    settings: {
+      get: () => Promise.reject(new Error('not used by the refund job')),
+    } as unknown as SettingsService,
+  }),
+  transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
+  schedulePoll: scheduleRefundPoll,
+  refundFee: (trx) => readSetting(trx, 'refund.fee_refund_after_fx'),
+  ...(deps.now ? { now: deps.now } : {}),
+});
+
+/** An APPROVED refund is posted and paid back; a delayed check asks about an unanswered one. */
+export function refundExecuteConsumer(deps: RefundConsumerDeps): RunConsumer {
+  return {
+    name: 'refund.execute',
+    queue: 'q_transfer_steps',
+    eventTypes: ['refund.approved', 'refund.poll'],
+    run: (event, db) => executeRefund(refundJobDeps(deps, db), event),
+  };
+}
+
+/** The acquirer says a refund (our reference RF-...) is paid: it is settled once (Review-1). */
+export function refundCallbackConsumer(deps: RefundConsumerDeps): RunConsumer {
+  return {
+    name: 'refund.card-callback',
+    queue: 'q_payment_events',
+    eventTypes: [PROVIDER_EVENT_RECEIVED],
+    run: async (event, db) => {
+      const provider = deps.card().provider;
+      const job = refundJobDeps(deps, db);
+      const reference = await job.transaction(async (trx) => {
+        const { rows } = await sql<{ payload: Record<string, unknown>; processed_at: Date | null }>`
+          select payload, processed_at from integration.provider_event
+          where id = ${event.aggregate_id}::uuid and provider = ${provider} for update`.execute(
+          trx,
+        );
+        const stored = rows[0];
+        const ref = String(stored?.payload['reference'] ?? '');
+        if (!stored || stored.processed_at || stored.payload['type'] !== 'payment.refunded')
+          return null;
+        if (!ref.startsWith('RF-')) return null;
+        await sql`update integration.provider_event set processed_at = now()
+                  where id = ${event.aggregate_id}::uuid`.execute(trx);
+        return ref;
+      });
+      if (reference) await onRefundCallback(job, reference, 'SETTLED');
+    },
+  };
+}
+
 // The mock trade book lives as long as the worker instance.
 let workerTrades: FxTradePort | undefined;
 
@@ -263,10 +383,19 @@ let workerRates: FxRatePort | undefined;
 let workerPayouts: PayoutPort | undefined;
 const payoutsFromEnv = () => (workerPayouts ??= payoutPort(process.env.CONNECTOR_MODE));
 
+let workerBank: RefundToSourcePort | undefined;
+const bankFromEnv = () => (workerBank ??= refundToSourcePort(process.env.CONNECTOR_MODE));
+
 // One keyring (and key cache) for the worker. A missing key fails the message, never the check.
 let workerKeyring: TenantKeyring | undefined;
 const keyringFromEnv = () =>
   (workerKeyring ??= tenantKeyring(envKeyProvider(process.env.FIELD_ENC_KEY ?? '')));
+
+const refundDeps: RefundConsumerDeps = {
+  card: cardFromEnv,
+  bank: bankFromEnv,
+  rates: () => (workerRates ??= fxRatePort(process.env.CONNECTOR_MODE)),
+};
 
 export const consumers: readonly Consumer[] = [
   paymentConsumer({ rates: () => (workerRates ??= fxRatePort(process.env.CONNECTOR_MODE)) }),
@@ -284,4 +413,8 @@ export const consumers: readonly Consumer[] = [
   }),
   payoutConsumer({ payouts: payoutsFromEnv, keyring: keyringFromEnv }),
   payoutPollConsumer({ payouts: payoutsFromEnv, keyring: keyringFromEnv }),
+  refundStartConsumer(),
+  refundApprovalConsumer(),
+  refundExecuteConsumer(refundDeps),
+  refundCallbackConsumer(refundDeps),
 ];

@@ -69,3 +69,26 @@ export {
   type RefundAfterFxOptions,
   type RefundDestination,
 } from './refund-postings';
+export {
+  REFUND_NOT_AVAILABLE,
+  REFUND_START_EVENTS,
+  assertRefundable,
+  cancelForRefund,
+  isRefundBlocked,
+  needsApproval,
+  startRefund,
+  startRefundFromEvent,
+  type RefundPolicy,
+  type RefundRequest,
+  type StartRefundDeps,
+  type StartedRefund,
+} from './refund';
+export {
+  executeRefund,
+  nextRefundCheckSeconds,
+  onRefundApproval,
+  onRefundCallback,
+  type RefundCallback,
+  type RefundJobDeps,
+  type RefundJobEvent,
+} from './refund-job';
