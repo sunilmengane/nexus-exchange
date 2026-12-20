@@ -7,10 +7,12 @@
 // Idempotency-Key that changes only when the details change, so a double tap adds one recipient.
 import { t, type MessageKey } from '@nexus/i18n';
 import { Alert, Button, FieldError, FieldHint, Input, Label, Select, cn } from '@nexus/ui';
+import { StepUpForm } from '@nexus/web-auth/step-up';
 import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { Bank } from '../../lib/api/recipients-source';
+import { verifyStepUpCode } from '../../lib/step-up/client';
 
 const RELATIONSHIPS = ['FAMILY', 'FRIEND', 'BUSINESS', 'SELF'] as const;
 type Relationship = (typeof RELATIONSHIPS)[number];
@@ -37,9 +39,11 @@ export function splitFullName(fullName: string): { firstName: string; lastName: 
   return { firstName: words[0] ?? '', lastName: words.slice(1).join(' ') };
 }
 
-async function problemCode(res: Response): Promise<{ code?: string; confirmable?: boolean }> {
+async function problemCode(
+  res: Response,
+): Promise<{ code?: string; confirmable?: boolean; challengeId?: string }> {
   try {
-    return (await res.json()) as { code?: string; confirmable?: boolean };
+    return (await res.json()) as { code?: string; confirmable?: boolean; challengeId?: string };
   } catch {
     return {};
   }
@@ -56,6 +60,9 @@ export function NewRecipientForm({ banks }: { banks: Bank[] }) {
   const [problem, setProblem] = useState<SaveProblem>(null);
   const [confirmPartial, setConfirmPartial] = useState(false);
   const [saving, setSaving] = useState(false);
+  // P1-03 (OQ-72): adding a recipient needs the code emailed to the customer; the save is repeated
+  // once with the token, under the same Idempotency-Key.
+  const [stepUp, setStepUp] = useState<{ challengeId: string } | null>(null);
   const attempt = useRef<{ body: string; key: string } | null>(null);
 
   const bank = banks.find((b) => b.code === bankCode);
@@ -112,6 +119,10 @@ export function NewRecipientForm({ banks }: { banks: Bank[] }) {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    await save();
+  }
+
+  async function save(stepUpToken?: string) {
     if (!canSave || !names) return;
     const body = JSON.stringify({
       bankCode,
@@ -127,7 +138,11 @@ export function NewRecipientForm({ banks }: { banks: Bank[] }) {
     try {
       const res = await fetch('/api/recipients', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'idempotency-key': attempt.current.key },
+        headers: {
+          'content-type': 'application/json',
+          'idempotency-key': attempt.current.key,
+          ...(stepUpToken ? { 'x-step-up-token': stepUpToken } : {}),
+        },
         body,
       });
       if (res.ok) {
@@ -135,7 +150,11 @@ export function NewRecipientForm({ banks }: { banks: Bank[] }) {
         router.refresh();
         return;
       }
-      const { code, confirmable } = await problemCode(res);
+      const { code, confirmable, challengeId } = await problemCode(res);
+      if (code === 'STEP_UP_REQUIRED' && challengeId) {
+        setStepUp({ challengeId });
+        return;
+      }
       if (code === 'NAME_MISMATCH') setProblem(confirmable ? 'partial' : 'mismatch');
       else if (code === 'INVALID_ACCOUNT_NUMBER') setProblem('invalid');
       else if (code === 'PROVIDER_UNAVAILABLE') setProblem('service');
@@ -149,6 +168,23 @@ export function NewRecipientForm({ banks }: { banks: Bank[] }) {
 
   const holder = check.kind === 'found' ? check.holder : '';
   const bankName = bank?.name ?? '';
+
+  if (stepUp) {
+    return (
+      <StepUpForm
+        verify={(code) => verifyStepUpCode(stepUp.challengeId, code)}
+        onVerified={(token) => {
+          setStepUp(null);
+          void save(token);
+        }}
+        onRestart={() => {
+          setStepUp(null);
+          void save();
+        }}
+        onCancel={() => setStepUp(null)}
+      />
+    );
+  }
 
   return (
     <form onSubmit={onSubmit} className="flex max-w-[520px] flex-col gap-4" noValidate>

@@ -84,6 +84,59 @@ describe('Pay by card (W06, M24)', () => {
     expect(push).toHaveBeenCalledWith(`/transfers/${TRANSFER}`);
   });
 
+  it('OQ-72: asks for the emailed code, then repeats the payment once with the token and the same key', async () => {
+    const payCalls: Request[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/cards/mock/token') return json({ token: 'tok_mock_x' });
+      if (url.endsWith('/payment')) {
+        payCalls.push(new Request('http://test/pay', init));
+        return payCalls.length === 1
+          ? json({ code: 'STEP_UP_REQUIRED', challengeId: 'c-1', methods: ['otp'] }, 403)
+          : json({ status: 'CAPTURED' });
+      }
+      if (url === '/api/step-up/c-1/verify') {
+        return JSON.parse(String(init?.body)).code === '123456'
+          ? json({ token: 'step-token-1', expiresAt: '2026-12-18T10:05:00Z' })
+          : json({ code: 'VALIDATION_FAILED', remainingAttempts: 4 }, 400);
+      }
+      return json({ code: 'NOT_FOUND' }, 404);
+    });
+    renderForm();
+    const user = await typeCard('4242 4242 4242 4242');
+    await user.click(screen.getByRole('button', { name: /Pay £302\.40/ }));
+    // The customer is asked for the code; nothing has been taken and no payment page is shown.
+    expect(await screen.findByRole('heading', { name: 'Confirm it is you' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Pay £/ })).toBeNull();
+    expect(payCalls).toHaveLength(1);
+    expect(payCalls[0]?.headers.get('x-step-up-token')).toBeNull();
+    // A wrong code is answered in place; the right one repeats the payment.
+    await user.type(screen.getByLabelText('6-digit code'), '000000');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('4 tries left');
+    await user.type(screen.getByLabelText('6-digit code'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText('Payment received')).toBeTruthy();
+    expect(payCalls).toHaveLength(2);
+    expect(payCalls[1]?.headers.get('x-step-up-token')).toBe('step-token-1');
+    // The same attempt: same key, so the API can never charge twice.
+    expect(payCalls[1]?.headers.get('idempotency-key')).toBe(
+      payCalls[0]?.headers.get('idempotency-key'),
+    );
+    expect(push).toHaveBeenCalledWith(`/transfers/${TRANSFER}`);
+  });
+
+  it('OQ-72: cancelling the code step goes back to the form with nothing taken', async () => {
+    payAnswer = json({ code: 'STEP_UP_REQUIRED', challengeId: 'c-2', methods: ['otp'] }, 403);
+    renderForm();
+    const user = await typeCard('4242 4242 4242 4242');
+    await user.click(screen.getByRole('button', { name: /Pay £302\.40/ }));
+    await screen.findByRole('heading', { name: 'Confirm it is you' });
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: /Pay £302\.40/ })).toBeTruthy();
+    expect(screen.queryByText('Payment received')).toBeNull();
+    expect(push).not.toHaveBeenCalled();
+  });
+
   it('EC-PI-08: an unanswered payment says it is being confirmed, with no second Pay', async () => {
     payAnswer = json({ status: 'PROCESSING' });
     renderForm([

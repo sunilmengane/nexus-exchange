@@ -3,6 +3,7 @@
 // permission, tenant mode, the transfer's state and the Idempotency-Key; this only passes them on.
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
+import type { StepUpResult } from '@nexus/web-auth/step-up-result';
 import { transfersSource } from '../../../../lib/api/transfers-source';
 import type { ReleaseState } from '../../../../components/transactions/release-hold';
 
@@ -10,6 +11,8 @@ const input = z.object({
   transferId: z.uuid(),
   idempotencyKey: z.string().min(8).max(128),
   reason: z.string().trim().min(10).max(500),
+  // 🔐 (OQ-80): set on the repeat after the staff member entered the emailed code.
+  stepUpToken: z.string().max(128).optional(),
 });
 
 export async function releaseTransfer(
@@ -20,14 +23,28 @@ export async function releaseTransfer(
     transferId: form.get('transferId'),
     idempotencyKey: form.get('idempotencyKey'),
     reason: form.get('reason'),
+    stepUpToken: form.get('stepUpToken') || undefined,
   });
   if (!parsed.success) return { error: 'reason' };
   const outcome = await transfersSource().release(
     parsed.data.transferId,
     parsed.data.reason,
     parsed.data.idempotencyKey,
+    parsed.data.stepUpToken,
   );
-  if (!outcome.ok) return { error: outcome.error };
+  if (!outcome.ok) {
+    return outcome.error === 'stepUp'
+      ? { error: 'stepUp', challengeId: outcome.challengeId }
+      : { error: outcome.error };
+  }
   revalidatePath('/t/[tenantSlug]/transactions', 'page');
   return { error: null, released: true };
+}
+
+/** Checks the code that was emailed to the signed-in staff member for a release (OQ-80). */
+export async function verifyReleaseCode(challengeId: string, code: string): Promise<StepUpResult> {
+  if (!z.uuid().safeParse(challengeId).success || !/^\d{6}$/.test(code)) {
+    return { kind: 'wrong', remaining: null };
+  }
+  return transfersSource().verifyStepUp(challengeId, code);
 }

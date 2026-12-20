@@ -13,3 +13,13 @@ export {
   type DeactivateAccountInput,
   type DeactivatedAccount,
 } from './deactivate-account';
+export {
+  STEP_UP_METHODS,
+  createStepUp,
+  type StepUpChallenge,
+  type StepUpDeps,
+  type StepUpMethod,
+  type StepUpService,
+  type StepUpSummary,
+  type VerifyOutcome,
+} from './step-up';

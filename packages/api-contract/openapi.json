@@ -1641,6 +1641,22 @@
           "expiresIn"
         ]
       },
+      "StepUpToken": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "token",
+          "expiresAt"
+        ]
+      },
       "CustomerProfile": {
         "type": "object",
         "properties": {
@@ -2994,7 +3010,7 @@
           "tenant"
         ],
         "summary": "Release a held transfer after review (T3-03, 04b T4-03)",
-        "description": "First-line compliance only: the tenant must be in FIRST_LINE mode and the caller hold tenant.compliance.review. The reason is audited and never shown to the customer. The transfer moves to READY_FOR_FX and the worker continues it.",
+        "description": "First-line compliance only: the tenant must be in FIRST_LINE mode and the caller hold tenant.compliance.review. A step-up is required (🔐, OQ-80): without a valid X-Step-Up-Token the answer is 403 STEP_UP_REQUIRED and the transfer stays on hold. The reason is audited and never shown to the customer. The transfer moves to READY_FOR_FX and the worker continues it.",
         "security": [
           {
             "bearer": []
@@ -3018,6 +3034,17 @@
             },
             "required": true,
             "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "Token from POST /v1/me/step-up/{challengeId}/verify, after a 403 STEP_UP_REQUIRED. Works once, for this action and person only."
+            },
+            "required": false,
+            "description": "Token from POST /v1/me/step-up/{challengeId}/verify, after a 403 STEP_UP_REQUIRED. Works once, for this action and person only.",
+            "name": "x-step-up-token",
             "in": "header"
           }
         ],
@@ -3179,6 +3206,17 @@
             "required": true,
             "name": "idempotency-key",
             "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "Token from POST /v1/me/step-up/{challengeId}/verify, after a 403 STEP_UP_REQUIRED. Works once, for this action and person only."
+            },
+            "required": false,
+            "description": "Token from POST /v1/me/step-up/{challengeId}/verify, after a 403 STEP_UP_REQUIRED. Works once, for this action and person only.",
+            "name": "x-step-up-token",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -3272,7 +3310,7 @@
             }
           },
           "403": {
-            "description": "Not a customer",
+            "description": "Not a customer, or STEP_UP_REQUIRED (🔐: verify the emailed code, repeat with X-Step-Up-Token)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5266,6 +5304,113 @@
         }
       }
     },
+    "/v1/me/step-up/{challengeId}/verify": {
+      "post": {
+        "tags": [
+          "customer",
+          "tenant"
+        ],
+        "summary": "Answer a step-up challenge with the code that was emailed (11 §3)",
+        "description": "Returns a token for the action the challenge was made for. Send it as X-Step-Up-Token when you repeat that request. It works once, for the same person and tenant, and expires after the step-up life setting (security.stepup_ttl_seconds). A wrong code answers 400 with remainingAttempts; after the last one the challenge is dead (429).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "challengeId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^\\d{6}$"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The code was right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request, or a wrong code (remainingAttempts says how many tries are left)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such challenge for you, or it has expired or was already answered",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes: the challenge is dead; repeat the action to get a new one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/me/profile": {
       "get": {
         "tags": [
@@ -5829,6 +5974,17 @@
             "required": true,
             "name": "idempotency-key",
             "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "Token from POST /v1/me/step-up/{challengeId}/verify, after a 403 STEP_UP_REQUIRED. Works once, for this action and person only."
+            },
+            "required": false,
+            "description": "Token from POST /v1/me/step-up/{challengeId}/verify, after a 403 STEP_UP_REQUIRED. Works once, for this action and person only.",
+            "name": "x-step-up-token",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -5883,7 +6039,7 @@
             }
           },
           "403": {
-            "description": "Not a customer, CUSTOMER_NOT_ACTIVE or CUSTOMER_FROZEN",
+            "description": "Not a customer, STEP_UP_REQUIRED (🔐: verify the emailed code, repeat with X-Step-Up-Token), CUSTOMER_NOT_ACTIVE or CUSTOMER_FROZEN",
             "content": {
               "application/problem+json": {
                 "schema": {

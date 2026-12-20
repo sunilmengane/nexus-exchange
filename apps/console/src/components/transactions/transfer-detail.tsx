@@ -10,7 +10,7 @@ import NextLink from 'next/link';
 import type { ReactNode } from 'react';
 import type { TenantTransferDetail } from '../../lib/api/schemas';
 import { CountryTag, PAY_IN } from './transactions-table';
-import { ReleaseHold, type ReleaseAction } from './release-hold';
+import { ReleaseHold, type ReleaseAction, type ReleaseVerify } from './release-hold';
 
 type Step = TenantTransferDetail['timeline'][number];
 type Attempt = TenantTransferDetail['payoutAttempts'][number];
@@ -78,10 +78,13 @@ export function TransferDetail({
   now,
   customerHref,
   release,
+  verifyCode,
 }: {
   detail: TenantTransferDetail;
   /** The server action behind the Release button; without it no action button renders. */
   release?: ReleaseAction;
+  /** Checks the emailed step-up code the release asks for (OQ-80). */
+  verifyCode?: ReleaseVerify;
   now: Date;
   /** Customer 360 link (T2-02); without it the name is plain text. */
   customerHref?: string;
@@ -91,7 +94,7 @@ export function TransferDetail({
   return (
     <>
       {release && detail.actions.includes('RELEASE') ? (
-        <ReleaseHold transferId={detail.id} action={release} />
+        <ReleaseHold transferId={detail.id} action={release} verifyCode={verifyCode} />
       ) : null}
       {rejected && detail.staffStatus.group === 'NEEDS_ACTION' ? (
         <Alert tone="danger" className="mb-4">

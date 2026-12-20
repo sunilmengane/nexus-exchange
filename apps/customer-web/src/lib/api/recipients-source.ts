@@ -36,7 +36,13 @@ async function accessToken(): Promise<string | null> {
 /** A call to the API as the signed-in customer; null token means signed out. */
 export async function callApi(
   path: string,
-  init: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown; idempotencyKey?: string } = {},
+  init: {
+    method?: 'GET' | 'POST' | 'DELETE';
+    body?: unknown;
+    idempotencyKey?: string;
+    /** P1-03: the token from a completed step-up, for a 🔐 call. */
+    stepUpToken?: string;
+  } = {},
 ): Promise<Response> {
   const baseUrl = process.env.NEXUS_API_URL;
   if (!baseUrl) {
@@ -53,6 +59,7 @@ export async function callApi(
       authorization: `Bearer ${token}`,
       ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
       ...(init.idempotencyKey ? { 'idempotency-key': init.idempotencyKey } : {}),
+      ...(init.stepUpToken ? { 'x-step-up-token': init.stepUpToken } : {}),
     },
     ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     cache: 'no-store',

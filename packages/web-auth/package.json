@@ -6,7 +6,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./server": "./src/server.ts",
-    "./two-step": "./src/two-step.tsx"
+    "./two-step": "./src/two-step.tsx",
+    "./step-up": "./src/step-up.tsx",
+    "./step-up-result": "./src/step-up-result.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

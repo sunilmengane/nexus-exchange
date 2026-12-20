@@ -17,6 +17,8 @@ import {
   tenantKeys,
 } from '../../security';
 import { databaseActorResolver } from '../auth';
+import { STEP_UP_HEADER } from '../step-up';
+import { recordedStepUp, tokenFromRefusal, withStepUpRetry } from './step-up-test-support';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -68,6 +70,9 @@ const provider = envKeyProvider(randomBytes(32).toString('base64'));
 let admin: Kysely<unknown>;
 let db: Kysely<unknown>;
 let app: ReturnType<typeof createApp>;
+let stepUpSent: ReturnType<typeof recordedStepUp>['sent'];
+/** False in the tests that look at the raw 🔐 refusal; otherwise a refusal is answered like the website does. */
+let autoStepUp = true;
 
 /** The mock acquirer, slowed so that a second request arrives while the first is at the acquirer. */
 const acquirer = mockCard({
@@ -180,13 +185,17 @@ beforeAll(async () => {
     }),
     resolveActor: databaseActorResolver(db),
   };
+  const recorded = recordedStepUp(db);
+  stepUpSent = recorded.sent;
   app = createApp({
+    stepUp: { db, auth, stepUp: recorded.stepUp },
     quotes: { db, auth, rates, settings },
     transfers: {
       db,
       auth,
       rates,
       settings,
+      stepUp: recorded.stepUp,
       card,
       keyring: tenantKeyring(provider),
       idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
@@ -196,6 +205,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   for (const table of [
+    'identity.step_up_challenge',
     'jobs.idempotency_record',
     'audit.audit_event',
     'jobs.outbox_event',
@@ -218,7 +228,11 @@ afterAll(async () => {
       .execute(admin)
       .catch(() => {});
   }
-  for (const table of ['customer.customer_user', 'customer.customer']) {
+  for (const table of [
+    'identity.step_up_challenge',
+    'customer.customer_user',
+    'customer.customer',
+  ]) {
     await sql`delete from ${sql.table(table)} where tenant_id = ${OTHER_TENANT}`.execute(admin);
   }
   await sql`delete from identity.user_account where tenant_id = ${OTHER_TENANT}`.execute(admin);
@@ -235,16 +249,23 @@ afterAll(async () => {
   await Promise.all([admin?.destroy(), db?.destroy()]);
 });
 
-const post = (who: string, path: string, body?: unknown, key?: string) =>
+const rawPost = (who: string, path: string, body?: unknown, key?: string, extra = {}) =>
   app.request(path, {
     method: 'POST',
     headers: {
       authorization: `Bearer x.${who}.y`,
       'content-type': 'application/json',
       ...(key ? { 'idempotency-key': key } : {}),
+      ...extra,
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
+const post = (who: string, path: string, body?: unknown, key?: string) =>
+  autoStepUp
+    ? withStepUpRetry(app, `Bearer x.${who}.y`, stepUpSent, (extra) =>
+        rawPost(who, path, body, key, extra),
+      )
+    : rawPost(who, path, body, key);
 
 async function indicative(amountMinor: string, who: string = PEOPLE.tunde[0]): Promise<string> {
   const res = await post(who, '/v1/customer/quotes/indicative', {
@@ -440,6 +461,75 @@ describe('POST /v1/customer/transfers/{id}/payment (C8-02)', () => {
         where purpose_id = ${transferId}::uuid order by created_at`.execute(admin)
     ).rows;
 
+  it('OQ-72 payment without a step-up token returns STEP_UP_REQUIRED and takes nothing', async () => {
+    const id = await transfer();
+    const before = charges;
+    autoStepUp = false;
+    try {
+      const res = await pay(id);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({
+        code: 'STEP_UP_REQUIRED',
+        methods: ['otp'],
+        challengeId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      });
+      // A bad or foreign token is the same refusal.
+      const bad = await rawPost(tunde, `/v1/customer/transfers/${id}/payment`, body(), key(), {
+        [STEP_UP_HEADER]: 'x'.repeat(43),
+      });
+      expect([bad.status, await codeOf(bad)]).toEqual([403, 'STEP_UP_REQUIRED']);
+    } finally {
+      autoStepUp = true;
+    }
+    expect(charges).toBe(before);
+    expect(await intents(id)).toEqual([]);
+    const status = await sql<{ status: string }>`
+      select status from transfer.transfer where id = ${id}::uuid`.execute(admin);
+    expect(status.rows[0]?.status).toBe('AWAITING_PAYMENT');
+  });
+
+  it('I2 the emailed code names the amount and the masked payee, never the whole account number', async () => {
+    const id = await transfer();
+    autoStepUp = false;
+    try {
+      await pay(id);
+    } finally {
+      autoStepUp = true;
+    }
+    const text = stepUpSent.at(-1)?.text ?? '';
+    expect(text).toContain('13.00');
+    expect(text).toMatch(/••••\d{4}/);
+    expect(text).not.toMatch(/\d{10}/);
+  });
+
+  it('OQ-72 a token is spent by the payment it was made for, and by nothing else', async () => {
+    const id = await transfer();
+    const other = await transfer();
+    autoStepUp = false;
+    try {
+      const refused = await pay(id);
+      const token = await tokenFromRefusal(app, `Bearer x.${tunde}.y`, refused, stepUpSent);
+      // Not for another transfer.
+      const wrong = await rawPost(tunde, `/v1/customer/transfers/${other}/payment`, body(), key(), {
+        [STEP_UP_HEADER]: token,
+      });
+      expect([wrong.status, await codeOf(wrong)]).toEqual([403, 'STEP_UP_REQUIRED']);
+      // A payment that is refused for its own reasons does not spend it.
+      await expireLock(id);
+      const expired = await rawPost(tunde, `/v1/customer/transfers/${id}/payment`, body(), key(), {
+        [STEP_UP_HEADER]: token,
+      });
+      expect([expired.status, await codeOf(expired)]).toEqual([409, 'QUOTE_EXPIRED']);
+    } finally {
+      autoStepUp = true;
+    }
+    const used = await sql<{ used_at: Date | null }>`
+      select used_at from identity.step_up_challenge where action = ${`transfer.pay:${id}`}`.execute(
+      admin,
+    );
+    expect(used.rows.map((r) => r.used_at)).toEqual([null]);
+  });
+
   it('a tampered total does not change the amount charged', async () => {
     const id = await transfer();
     const res = await pay(
@@ -458,8 +548,15 @@ describe('POST /v1/customer/transfers/{id}/payment (C8-02)', () => {
     const k = key();
     const before = charges;
     expect((await pay(id, b, k)).status).toBe(200);
+    const emails = stepUpSent.length;
     const again = await pay(id, b, k);
     expect([again.status, again.headers.get('Idempotent-Replayed')]).toEqual([200, 'true']);
+    // M5: the replay of a paid request asks for no new code and spends no token.
+    expect(stepUpSent).toHaveLength(emails);
+    const spent = await sql<{ n: string }>`
+      select count(*)::text as n from identity.step_up_challenge
+      where action = ${`transfer.pay:${id}`} and used_at is not null`.execute(admin);
+    expect(spent.rows[0]?.n).toBe('1');
     const second = await pay(id);
     expect([second.status, await codeOf(second)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
     expect(charges - before).toBe(1);
@@ -469,7 +566,27 @@ describe('POST /v1/customer/transfers/{id}/payment (C8-02)', () => {
   it('two pay requests at once charge the card once', async () => {
     const id = await transfer();
     const before = charges;
-    const results = await Promise.all([pay(id), pay(id)]);
+    // Two step-up tokens for the same payment, so both requests get past the 🔐 check.
+    autoStepUp = false;
+    const results = await (async () => {
+      try {
+        const tokens: string[] = [];
+        for (let i = 0; i < 2; i++) {
+          tokens.push(
+            await tokenFromRefusal(app, `Bearer x.${tunde}.y`, await pay(id), stepUpSent),
+          );
+        }
+        return await Promise.all(
+          tokens.map((token) =>
+            rawPost(tunde, `/v1/customer/transfers/${id}/payment`, body(), key(), {
+              [STEP_UP_HEADER]: token,
+            }),
+          ),
+        );
+      } finally {
+        autoStepUp = true;
+      }
+    })();
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(charges - before).toBe(1);
     expect((await intents(id)).map((i) => i.status)).toEqual(['CAPTURED']);

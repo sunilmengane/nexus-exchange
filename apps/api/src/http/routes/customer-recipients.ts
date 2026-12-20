@@ -16,17 +16,22 @@ import type {
 import type { SettingsService } from '../../modules/platform-settings';
 import type { IdempotencyStore } from '../../modules/jobs';
 import {
+  RECIPIENT_FIELD,
   RELATIONSHIPS,
   addRecipient,
   checkAccount,
   listBanks,
   listRecipients,
 } from '../../modules/recipients';
+import type { StepUpService } from '../../modules/identity';
 import type { TenantKeyring } from '../../security';
 import { authenticate, requireCustomer, tenantContextOf, type AuthDeps } from '../auth';
 import type { AppEnv } from '../context';
 import { idempotency } from '../idempotency';
 import { problemSchema } from '../problem';
+import { searchHash } from '../../security';
+import { requireStepUp } from '../step-up';
+import { STEP_UP_HEADER_SCHEMA } from '../step-up-schema';
 
 export interface CustomerRouteDeps {
   auth: AuthDeps;
@@ -46,6 +51,8 @@ export interface CustomerRouteDeps {
   settings?: Pick<SettingsService, 'get'>;
   /** Idempotency-Key records (rule 5); without it POST /v1/customer/recipients answers 503. */
   idempotency?: IdempotencyStore;
+  /** Step-up (P1-03): adding a recipient needs a token; without the service it answers 503. */
+  stepUp?: StepUpService;
 }
 
 const recipientSchema = z
@@ -257,7 +264,10 @@ export function registerAddRecipientRoutes(app: OpenAPIHono<AppEnv>, deps?: Cust
     security: [{ bearer: [] }],
     middleware: [requireCustomer(), idem] as const,
     request: {
-      headers: z.object({ 'idempotency-key': z.string().min(8).max(128) }),
+      headers: z.object({
+        'idempotency-key': z.string().min(8).max(128),
+        ...STEP_UP_HEADER_SCHEMA,
+      }),
       body: { content: { 'application/json': { schema: addBody } } },
     },
     responses: {
@@ -268,7 +278,7 @@ export function registerAddRecipientRoutes(app: OpenAPIHono<AppEnv>, deps?: Cust
       ...problems({
         400: 'Invalid request or missing Idempotency-Key',
         401: 'Not signed in',
-        403: 'Not a customer',
+        403: 'Not a customer, or STEP_UP_REQUIRED (🔐: verify the emailed code, repeat with X-Step-Up-Token)',
         409: 'IDEMPOTENCY_KEY_REUSED / IDEMPOTENCY_KEY_IN_USE',
         422: 'INVALID_ACCOUNT_NUMBER, BANK_DISABLED, or NAME_MISMATCH (confirmable: true when the customer may confirm a partial match)',
         503: 'PROVIDER_UNAVAILABLE',
@@ -281,15 +291,38 @@ export function registerAddRecipientRoutes(app: OpenAPIHono<AppEnv>, deps?: Cust
     if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
     const ctx = tenantContextOf(actor);
     const { requestId, ip, userAgent } = c.get('ctx');
-    const added = await addRecipient(
-      need(deps.nameEnquiry),
+    const body = c.req.valid('json');
+    // 🔐 (11 §3, 13 §2: adding a recipient is a step-up action, OQ-72). The token is bound to this
+    // very payee (bank and account number, as a keyed hash: the number itself is never in the
+    // action), so a code approved for one payee cannot add another. The body is already validated.
+    const payeeKey = await withTenant(deps.db, ctx, async (trx) =>
+      searchHash(
+        await deps.keyring.forTenant(trx, ctx.tenantId),
+        RECIPIENT_FIELD.accountNumber,
+        `${body.bankCode}|${body.accountNumber}`,
+      ),
+    );
+    const added = await requireStepUp(
+      c,
+      deps.stepUp,
       ctx,
-      { requestId, ip, userAgent },
-      c.req.valid('json'),
-      (fn) =>
-        withTenant(deps.db, ctx, async (trx) =>
-          fn(trx, await deps.keyring.forTenant(trx, ctx.tenantId)),
+      `recipient.add:${payeeKey}`,
+      (check) =>
+        addRecipient(
+          need(deps.nameEnquiry),
+          ctx,
+          { requestId, ip, userAgent },
+          body,
+          (fn) =>
+            withTenant(deps.db, ctx, async (trx) =>
+              fn(trx, await deps.keyring.forTenant(trx, ctx.tenantId)),
+            ),
+          check,
         ),
+      async () => ({
+        kind: 'recipient',
+        payee: `${body.firstName} ${body.lastName} ••••${body.accountNumber.slice(-4)}`,
+      }),
     );
     return c.json(
       {

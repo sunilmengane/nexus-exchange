@@ -17,6 +17,8 @@ import {
 import { createIdempotencyStore, type IdempotencyDb } from '../../modules/jobs';
 import { listTenantTransfers } from '../../modules/transfers';
 import { databaseActorResolver } from '../auth';
+import { STEP_UP_HEADER } from '../step-up';
+import { recordedStepUp, tokenFromRefusal, withStepUpRetry } from './step-up-test-support';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -53,6 +55,7 @@ const provider = envKeyProvider(randomBytes(32).toString('base64'));
 let admin: Kysely<unknown>;
 let db: Kysely<unknown>;
 let app: ReturnType<typeof createApp>;
+let stepUpSent: ReturnType<typeof recordedStepUp>['sent'];
 let aal: 'aal1' | 'aal2' = 'aal2';
 
 /** Transfer ids by where they stand. */
@@ -232,16 +235,21 @@ beforeAll(async () => {
     values (${TENANT_A}, ${ids.delivered}, 1, 'MOCKPAY', ${`PO-${HOLD}`}, 'SUCCEEDED', 98800000, 'NGN',
       0, ${HOLD}, 'PSK-1', now())`.execute(admin);
 
+  const auth = {
+    // The bearer token is the auth user id here; real signature checks are in auth.test.ts.
+    verifyToken: async (token: string) => ({ authUserId: token.split('.')[1] ?? '', aal }),
+    resolveActor: databaseActorResolver(db),
+  };
+  const recorded = recordedStepUp(db);
+  stepUpSent = recorded.sent;
   app = createApp({
+    stepUp: { db, auth, stepUp: recorded.stepUp },
     tenant: {
       db,
       keyring: tenantKeyring(provider),
       idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
-      auth: {
-        // The bearer token is the auth user id here; real signature checks are in auth.test.ts.
-        verifyToken: async (token) => ({ authUserId: token.split('.')[1] ?? '', aal }),
-        resolveActor: databaseActorResolver(db),
-      },
+      stepUp: recorded.stepUp,
+      auth,
     },
   });
 });
@@ -249,6 +257,7 @@ beforeAll(async () => {
 afterAll(async () => {
   const tenants = sql`(${TENANT_A}, ${TENANT_B})`;
   for (const table of [
+    'identity.step_up_challenge',
     'payout.payout_attempt',
     'compliance.transfer_check',
     'transfer.transfer_status_history',
@@ -626,11 +635,12 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
     }
     return id;
   }
-  const release = (
+  const rawRelease = (
     who: { auth: string },
     id: string,
     body: unknown = { reason: REASON },
     key: string | null = `rel-${++n}-${randomUUID()}`,
+    extra: Record<string, string> = {},
   ) =>
     app.request(`/v1/tenant/transfers/${id}/release`, {
       method: 'POST',
@@ -638,9 +648,20 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
         authorization: `Bearer a.${who.auth}.b`,
         'content-type': 'application/json',
         ...(key ? { 'idempotency-key': key } : {}),
+        ...extra,
       },
       body: JSON.stringify(body),
     });
+  /** Releases the way the console does: a 🔐 refusal is answered with the emailed code, then retried. */
+  const release = (
+    who: { auth: string },
+    id: string,
+    body: unknown = { reason: REASON },
+    key: string | null = `rel-${++n}-${randomUUID()}`,
+  ) =>
+    withStepUpRetry(app, `Bearer a.${who.auth}.b`, stepUpSent, (extra) =>
+      rawRelease(who, id, body, key, extra),
+    );
   const statusOf = async (id: string) =>
     (
       await sql<{ status: string }>`select status from transfer.transfer where id = ${id}`.execute(
@@ -671,6 +692,46 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
     const queued = await sql`select 1 from jobs.outbox_event
       where aggregate_id = ${id} and event_type = 'transfer.release'`.execute(admin);
     expect(queued.rows).toHaveLength(1);
+  });
+
+  it('OQ-80 release without a step-up token is refused and the transfer stays ON_HOLD', async () => {
+    const id = await held();
+    const res = await rawRelease(ADMIN_A, id);
+    expect(res.status).toBe(403);
+    expect(await json(res.clone())).toMatchObject({ code: 'STEP_UP_REQUIRED', methods: ['otp'] });
+    // I2: the code's email names the transfer it is for.
+    const ref = await sql<{
+      ref: string;
+    }>`select ref from transfer.transfer where id = ${id}::uuid`.execute(admin);
+    expect(stepUpSent.at(-1)?.text).toContain(ref.rows[0]?.ref);
+    // The staff member answers the challenge now (the code is the latest email).
+    const mine = await tokenFromRefusal(app, `Bearer a.${ADMIN_A.auth}.b`, res, stepUpSent);
+    expect(await statusOf(id)).toBe('ON_HOLD');
+    const none = await sql`select 1 from audit.audit_event
+      where target_id = ${id} and action = 'transfer.release'`.execute(admin);
+    expect(none.rows).toHaveLength(0);
+    // A token made for another transfer, or by another staff member, does not release it.
+    const other = await held();
+    const otherRefusal = await rawRelease(ADMIN_A, other);
+    const token = await tokenFromRefusal(
+      app,
+      `Bearer a.${ADMIN_A.auth}.b`,
+      otherRefusal,
+      stepUpSent,
+    );
+    const wrongTransfer = await rawRelease(ADMIN_A, id, undefined, undefined, {
+      [STEP_UP_HEADER]: token,
+    });
+    expect((await json(wrongTransfer)).code).toBe('STEP_UP_REQUIRED');
+    expect(await statusOf(id)).toBe('ON_HOLD');
+    // The token of the right transfer works once, for the right person.
+    expect(
+      (await rawRelease(SUPPORT_A, id, undefined, undefined, { [STEP_UP_HEADER]: mine })).status,
+    ).toBe(403);
+    expect(await statusOf(id)).toBe('ON_HOLD');
+    const ok = await rawRelease(ADMIN_A, id, undefined, undefined, { [STEP_UP_HEADER]: mine });
+    expect(ok.status).toBe(200);
+    expect(await statusOf(id)).toBe('READY_FOR_FX');
   });
 
   it('without permission 403 and no action offered', async () => {
@@ -767,8 +828,18 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
 
   it('two releases with different keys at once: one wins, the other is 409', async () => {
     const id = await held();
-    const [a, b] = await Promise.all([release(ADMIN_A, id), release(ADMIN_A, id)]);
-    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    // Two step-up tokens for the same release, so both requests get past the 🔐 check.
+    const tokens: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const refused = await rawRelease(ADMIN_A, id);
+      tokens.push(await tokenFromRefusal(app, `Bearer a.${ADMIN_A.auth}.b`, refused, stepUpSent));
+    }
+    const results = await Promise.all(
+      tokens.map((token) =>
+        rawRelease(ADMIN_A, id, undefined, undefined, { [STEP_UP_HEADER]: token }),
+      ),
+    );
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(await statusOf(id)).toBe('READY_FOR_FX');
     const audit = await sql`select 1 from audit.audit_event
       where target_id = ${id} and action = 'transfer.release'`.execute(admin);

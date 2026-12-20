@@ -102,6 +102,10 @@
 | `security.newdev` | Approve new devices | bool | On | Reason + 2nd approver | All customers | C2-07 |
 | `security.pwd` | Minimum password length | int | 12 characters | Confirm | Everyone | Plus breached-password check |
 | `security.sesscust_web` | Customer web session timeout | enum (5/15/30 minutes) | 15 minutes | Confirm | All customers | **Added** from W01 rule |
+| `security.stepup_ttl_seconds` | Step-up code and token life | int (seconds, 60 to 900) | 300 | Confirm | Everyone | **Added** (P1-03): 11 §3, 13 §2; the code and the token it yields each live this long |
+| `security.stepup_max_attempts` | Wrong step-up codes before the challenge ends | int (3 to 10) | 5 | Confirm | Everyone | **Added** (P1-03): after this many wrong codes a new challenge is needed |
+| `security.stepup_max_challenges_per_hour` | New step-up challenges per person per hour | int (3 to 30) | 10 | Confirm | Everyone | **Added** (P1-03 review): guessing across challenges; dead ones count; over the cap the answer is 429 and an alert is logged |
+| `security.stepup_reuse_window_seconds` | Asking for a step-up code again reuses the open one for (seconds) | int (10 to 300) | 60 | Confirm | Everyone | **Added** (P1-03 review): no second email inside this window |
 
 ### 2.8 Notifications (`notify`)
 

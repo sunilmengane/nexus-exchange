@@ -28,6 +28,10 @@ export async function POST(request: Request) {
     method: 'POST',
     body: { country: 'NG', ...parsed.data },
     idempotencyKey: key,
+    // 🔐 (OQ-72): the token from the step-up goes to the API unchanged.
+    ...(request.headers.get('x-step-up-token')
+      ? { stepUpToken: request.headers.get('x-step-up-token') as string }
+      : {}),
   });
   return new Response(res.body, {
     status: res.status,

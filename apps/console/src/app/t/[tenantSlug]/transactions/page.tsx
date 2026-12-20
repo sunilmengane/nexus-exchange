@@ -19,7 +19,7 @@ import { TransferDrawer } from '../../../../components/transactions/transfer-dra
 import type { TransferFilter } from '../../../../lib/api/tenant-api';
 import type { TransferGroup } from '../../../../lib/api/schemas';
 import { transfersSource } from '../../../../lib/api/transfers-source';
-import { releaseTransfer } from './actions';
+import { releaseTransfer, verifyReleaseCode } from './actions';
 import { listHref, parseId, parseListQuery } from '../../../../lib/list-params';
 
 export const metadata: Metadata = { title: t('console.nav.transactions') };
@@ -148,6 +148,7 @@ export default async function TransactionsPage({
               detail={detail}
               now={now}
               release={releaseTransfer}
+              verifyCode={verifyReleaseCode}
               customerHref={`/t/${tenantSlug}/customers/${detail.customer.id}`}
             />
           ) : null}

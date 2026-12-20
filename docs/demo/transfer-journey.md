@@ -3,7 +3,7 @@
 Presenter script for the transfer journey: a customer sends money from the UK to Nigeria, pays by card
 and sees it delivered; a second transfer is held for review, a member of staff releases it, and it
 completes. Everything runs on one laptop. **Fake data and mock providers only** (`CONNECTOR_MODE=mock`):
-no real money, no real bank, no real customer. Total time: about 8 minutes for both scenes.
+no real money, no real bank, no real customer. Total time: about 9 minutes for both scenes.
 
 ## 1. Before the day (once per laptop)
 
@@ -55,6 +55,14 @@ Use the development servers (`pnpm dev`); they start fastest and the warm-up bel
 `pnpm demo:code customer` or `pnpm demo:code staff` (valid for the 30-second window it shows; a code
 can be used once, so for the second sign-in wait for the next window).
 
+**Second check on sensitive actions (step-up).** Paying a transfer, adding a recipient and releasing a
+held transfer each ask for one more thing: a 6-digit code that the product emails to the person
+("Confirm it is you"). In the demo nothing is really emailed; the message lands in the mock outbox
+(`MOCK_OUTBOX_DIR`, default the temp folder's `nexus-mock-outbox`). Print the newest code with
+`pnpm demo:code stepup customer` (Tunde) or `pnpm demo:code stepup staff` (Grace), right after the page
+asks for it. The code is for that one action, works once, and lasts 5 minutes by default (setting `security.stepup_ttl_seconds`); five wrong codes end it
+(the page then offers a new code). It needs `CONNECTOR_MODE=mock` (already in the env file above).
+
 **Warm up** (development servers compile each page the first time, which takes 5 to 10 seconds):
 sign in to both windows now, then in the customer window visit Home, Send money, Recipients and Activity once,
 and in the staff window visit Overview, Transactions and Customers once. Then reload Send money.
@@ -100,6 +108,9 @@ Transactions says "0 transfers".
    payment". Click **Pay by card · £53.00**.
 4. On the card page, type: card number **4242 4242 4242 4242**, expiry **12/30**, security code **123**, name
    **Tunde Adebayo**. Click **Pay £53.00**. *Say: "Debit cards only, and no card surcharge."*
+   The page now says **Confirm it is you** and asks for a 6-digit code (nothing has been taken yet).
+   Run `pnpm demo:code stepup customer`, type the code, click **Confirm**. *Say: "Moving money asks
+   for one more proof, a code sent to his email, tied to this payment only."*
 5. The transfer page opens and updates by itself (no reloading):
    **Payment received** (a few seconds) -> **Sending to bank** -> **Delivered: ₦98,800.00 delivered**,
    all six steps Done. It takes about 22 seconds from Pay (Sending to bank shows after about 10);
@@ -118,7 +129,8 @@ sanctions-list entry, and money does not move until a person decides."*
 
 1. **Customer window, Send money.** Click **Test Sanction** (GTBank ending 4515). Type **100**,
    reason **Family support**. The panel shows **₦197,600.00**. Click **Confirm and pay · £103.00**, then
-   **Pay by card**, same card as before (4242 4242 4242 4242, 12/30, 123, Tunde Adebayo), **Pay £103.00**.
+   **Pay by card**, same card as before (4242 4242 4242 4242, 12/30, 123, Tunde Adebayo), **Pay £103.00**,
+   then the emailed code as in scene 1 (`pnpm demo:code stepup customer`).
 2. The transfer page shows **Under review** within about 5 seconds of Pay: Payment received is Done,
    **Security checks: Under review**, the rest "Not yet". *Say: "The customer is told only that it is
    under review. He is never told why, and never sees compliance reasons."*
@@ -127,7 +139,9 @@ sanctions-list entry, and money does not move until a person decides."*
    "Compliance: Under review".
 4. In **Reason for releasing** type: `Name checked against the list: a different person, safe to
    release.` (at least 10 characters; the reason is kept in the audit log and is never shown to the customer).
-   Click **Release transfer**.
+   Click **Release transfer**. The panel asks **Confirm it is you**: run `pnpm demo:code stepup staff`,
+   type the code, click **Confirm**. *Say: "Releasing a held transfer is a decision that moves money,
+   so it needs the same extra proof, bound to this staff member and this transfer."*
 5. The money moves on: the panel re-reads itself every 3 seconds, so it goes **Sending to bank** ->
    **Delivered** 20 to 30 seconds after the release without touching it. The timeline
    now has "Checks passed ... by staff" (the person who released it), Converted, Sent to the bank,
@@ -161,8 +175,9 @@ providers are simulated; the overview figures are sample." That is the honest su
 
 ## 6. Known limits (say these before someone asks)
 
-- **Release has no extra security step.** The strong-authentication step-up on release (open question
-  OQ-80, OQ-72) is not built: any signed-in staff member with the permission can release. Demo and local data only until it exists.
+- **Step-up codes come from the mock outbox, not a real inbox.** The email and its sender are simulated; a live
+  email provider is a separate story. Passkeys are not offered yet: the only method is the emailed code.
+  Editing an existing recipient is not built yet, so there is nothing to show for it.
 - **Pay by bank and GBP wallet** are shown on Send money but are not connected: only the debit card
   pays. The Send page says so if chosen.
 - **3-D Secure** (the bank's approval screen) is not shown in this demo; the card 4242 passes without it.
@@ -178,6 +193,8 @@ providers are simulated; the overview figures are sample." That is the honest su
 | What you see | What to do |
 | --- | --- |
 | Transfer stays on "Payment received" or "Sending to bank" for more than 90 seconds | The worker is off. Check `pnpm dev` is running and `JOB_TOKEN_SECRET` and `CRON_SECRET` are in `apps/api/.env.local`; restart `pnpm dev`. Then reload the transfer page. |
+| "Confirm it is you" appears but `pnpm demo:code stepup ...` finds no code | The API is not in mock mode or writes its outbox elsewhere: check `CONNECTOR_MODE=mock` and `MOCK_OUTBOX_DIR` in `apps/api/.env.local` (and in your shell, for the command), restart `pnpm dev`, then start the payment again. |
+| "That code can no longer be used" | Five wrong codes, or five minutes passed. Click **Send a new code**, then run `pnpm demo:code stepup ...` again. |
 | Sign-in code refused | It was already used in this 30-second window. Wait for the next window and run `pnpm demo:code ...` again. |
 | Staff window shows the customer's session, or you are signed out of one | Use `localhost:3000` for the customer and `127.0.0.1:3001` for staff; never the same host for both. |
 | A page is very slow the first time | Development servers compile on first visit. Warm up as in section 2. |
@@ -191,7 +208,8 @@ Before the end of the day: stop `pnpm dev` with Ctrl+C. `supabase stop` if the l
 ## 8. The automated version
 
 `pnpm test:e2e:journey` plays both scenes in a browser against production builds, with no human
-(needs the same env files and `pnpm demo:reset`). Differences from this script: it opens the staff panel
+(needs the same env files and `pnpm demo:reset`). It reads each step-up code from the mock outbox
+(`e2e/mock-outbox.ts`) the way `pnpm demo:code stepup` does. Differences from this script: it opens the staff panel
 for the first scene's transfer by its direct address (`?transfer=<id>`) rather than by clicking, and
 then clicks the row in the list once to check that works; it signs in from saved sessions. It is not
 part of `pnpm test:e2e`, because that run has no worker and no sample data in CI yet.
