@@ -156,6 +156,13 @@
 | `payments.card_unconfirmed_minutes` | Minutes before an unconfirmed card payment is checked with the acquirer | int (minutes, 5 to 120) | 15 **Placeholder** | Confirm | All tenants | **Added** (C7-09): EC-PI-08, rule 6; invented value (OQ-84). Owner by category: Client (Product/Ops) |
 | `payments.card_unconfirmed_max_hours` | Longest wait at 3-D Secure when the transfer's lock end cannot be found; then the intent expires | int (hours, 1 to 72) | 24 **Placeholder** | Confirm | All tenants | **Added** (C7-09 review): EC-PI-08; invented value (OQ-84) |
 
+### 2.13 Refunds (`refund`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `refund.maker_checker_threshold_gbp` | A refund above this needs a second approver | money (GBP) | £1,000.00 | Reason + 2nd approver | All tenants | **Added** (P6-04): BR-RF-08. Any other currency is always treated as above it (no rate source in the refund path) |
+| `refund.fee_refund_after_fx` | A customer-side refund after the currency was bought also refunds the fee | bool | On **Placeholder** | Reason + 2nd approver | All tenants | **Added** (P6-04): BR-RF-02, BR-RF-05, OQ-17 (stated default: fee refunded); Finance to confirm (OQ-86) |
+
 ## 3. Settings that live elsewhere
 - Provider keys, webhooks, sandbox/live, failover order: **S15 Integrations** ([12 §9](12-integrations.md)).
 - Corridor-level overrides (quote lock, margin floor/cap, limits, delivery times): **S07/S08**.
