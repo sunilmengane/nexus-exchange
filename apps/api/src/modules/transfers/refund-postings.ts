@@ -9,6 +9,7 @@
 // Keys: `{EVENT}:{transferId}[:{attempt}]`, e.g. REFUND_BEFORE_FX:{id}, REFUND_AFTER_FX:{id}:2,
 // REFUND_SETTLED:{id}:RF-1. One key = one refund (a partial refund needs its own attempt suffix).
 import {
+  LedgerRejection,
   RefundRejection,
   planRefundAfterFx,
   planRefundBeforeFx,
@@ -22,8 +23,11 @@ import { LedgerService } from '../ledger';
 import { quoteRevenue } from '../pricing';
 
 const REFUNDING = ['REFUND_BEFORE_FX', 'REFUND_AFTER_FX'];
+/** 07 §1: the states in which a refund of converted money is posted (payout failed, or refunding). */
+const REFUND_AFTER_FX_STATES: readonly string[] = ['PAYOUT_FAILED', 'REFUND_PENDING'];
 
 interface TransferFacts {
+  readonly status: string;
   readonly customerId: string;
   readonly quoteId: string;
   readonly fundsReceived: boolean;
@@ -40,6 +44,7 @@ async function lockTransfer(
   transferId: string,
 ): Promise<TransferFacts> {
   const { rows } = await sql<{
+    status: string;
     customer_id: string;
     quote_id: string;
     funded: boolean;
@@ -48,7 +53,7 @@ async function lockTransfer(
     receive: string;
     receive_currency: CurrencyCode;
   }>`
-    select customer_id, quote_id, funds_received_at is not null as funded,
+    select status, customer_id, quote_id, funds_received_at is not null as funded,
       fx_booked_at is not null as booked, send_currency, receive_minor::text as receive,
       receive_currency
     from transfer.transfer
@@ -56,6 +61,7 @@ async function lockTransfer(
   const t = rows[0];
   if (!t) throw new RefundRejection('NO_SUCH_TRANSFER');
   return {
+    status: t.status,
     customerId: t.customer_id,
     quoteId: t.quote_id,
     fundsReceived: t.funded,
@@ -86,6 +92,47 @@ function total(
     ...(eventTypes && { eventTypes }),
     excludeKey: idemKey,
   });
+}
+
+/**
+ * 10 §1.3: a journal that already exists under this key is returned as it is, before anything is
+ * recomputed, so a replay after a rate change or a later part-refund still answers. A key that
+ * belongs to another event or reference is a caller bug and is refused.
+ */
+async function replayed(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  transferId: string,
+  idemKey: string,
+  eventType: string,
+  currency: CurrencyCode,
+): Promise<PostedRefund | null> {
+  const found = await LedgerService.journalByKey(trx, tenantId, idemKey);
+  if (!found) return null;
+  if (
+    found.eventType !== eventType ||
+    found.reference.type !== 'transfer' ||
+    found.reference.id !== transferId
+  ) {
+    throw new LedgerRejection([{ reason: 'IDEMPOTENCY_KEY_REUSED' }]);
+  }
+  const refundMinor =
+    eventType === 'REFUND_SETTLED' ? found.refundDebitMinor : found.refundCreditMinor;
+  return { journalId: found.id, refundMinor, currency };
+}
+
+/** What the customer paid in for this transfer: its own pay-ins plus suspense matched into it. */
+async function received(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  transferId: string,
+  idemKey: string,
+  currency: CurrencyCode,
+): Promise<bigint> {
+  return (
+    (await total(trx, tenantId, transferId, idemKey, 'TRANSFER_PAYABLE', 'CREDIT', currency)) +
+    (await LedgerService.matchedIntoTransfer(trx, tenantId, transferId, currency))
+  );
 }
 
 async function toJournalLines(
@@ -151,19 +198,13 @@ export async function postRefundBeforeFx(
 ): Promise<PostedRefund> {
   const { tenantId } = ctx;
   const t = await lockTransfer(trx, tenantId, transferId);
+  const ccy = t.sendCurrency;
+  const again = await replayed(trx, tenantId, transferId, idemKey, 'REFUND_BEFORE_FX', ccy);
+  if (again) return again;
   if (!t.fundsReceived) throw new RefundRejection('NOT_FUNDED');
   if (t.fxBooked) throw new RefundRejection('ALREADY_FX_BOOKED');
-  const ccy = t.sendCurrency;
   const plan = planRefundBeforeFx({
-    receivedMinor: await total(
-      trx,
-      tenantId,
-      transferId,
-      idemKey,
-      'TRANSFER_PAYABLE',
-      'CREDIT',
-      ccy,
-    ),
+    receivedMinor: await received(trx, tenantId, transferId, idemKey, ccy),
     refundedMinor: await total(
       trx,
       tenantId,
@@ -183,8 +224,16 @@ export async function postRefundBeforeFx(
 export type RefundAfterFxOptions =
   /** BR-RF-04: provider or our fault, the customer gets everything back (or a part, BR-RF-07). */
   | { readonly fault?: 'PROVIDER'; readonly amountMinor?: bigint }
-  /** BR-RF-05: the customer's fault; `refundFee` is the setting "fee per config" (no default). */
-  | { readonly fault: 'CUSTOMER'; readonly refundFee: boolean };
+  /**
+   * BR-RF-05: the customer's fault. `rateAtRefund` is the customer's current sell rate (sets the
+   * refund); `positionRate` values the naira position (default `rateAtRefund`); `refundFee` is the
+   * fee-after-FX choice (OQ-17; default true, "fee refunded", until the setting is wired).
+   */
+  | {
+      readonly fault: 'CUSTOMER';
+      readonly refundFee?: boolean;
+      readonly positionRate?: string;
+    };
 
 /**
  * P-09: a refund of money already converted. `rateAtRefund` is the rate of the day (receive units
@@ -202,23 +251,34 @@ export async function postRefundAfterFx(
 ): Promise<PostedRefund> {
   const { tenantId } = ctx;
   const t = await lockTransfer(trx, tenantId, transferId);
-  if (!t.fundsReceived) throw new RefundRejection('NOT_FUNDED');
-  if (!t.fxBooked) throw new RefundRejection('NOT_FX_BOOKED');
-  const quote = await quoteRevenue(trx, tenantId, t.quoteId);
-  if (!quote) throw new RefundRejection('BAD_PLAN');
   const send = t.sendCurrency;
   const receive = t.receiveCurrency;
+  const again = await replayed(trx, tenantId, transferId, idemKey, 'REFUND_AFTER_FX', send);
+  if (again) return again;
+  if (!t.fundsReceived) throw new RefundRejection('NOT_FUNDED');
+  if (!t.fxBooked) throw new RefundRejection('NOT_FX_BOOKED');
+  // Only a transfer whose payout failed for good, or one in a refund, may be reversed after FX. A
+  // payout that is submitted, in flight, unknown or completed still owes (or has paid) the
+  // recipient: reversing PAYOUT_PAYABLE and DEFERRED_REVENUE then would count them twice.
+  if (!REFUND_AFTER_FX_STATES.includes(t.status)) {
+    throw new RefundRejection('REFUND_NOT_ALLOWED_STATE');
+  }
+  const paidOut = await total(
+    trx,
+    tenantId,
+    transferId,
+    idemKey,
+    'PAYOUT_PAYABLE',
+    'DEBIT',
+    receive,
+    ['PAYOUT_COMPLETED'],
+  );
+  if (paidOut > 0n) throw new RefundRejection('PAYOUT_COMPLETED');
+  const quote = await quoteRevenue(trx, tenantId, t.quoteId);
+  if (!quote) throw new RefundRejection('BAD_PLAN');
   const plan = planRefundAfterFx({
     fault: opts.fault ?? 'PROVIDER',
-    receivedMinor: await total(
-      trx,
-      tenantId,
-      transferId,
-      idemKey,
-      'TRANSFER_PAYABLE',
-      'CREDIT',
-      send,
-    ),
+    receivedMinor: await received(trx, tenantId, transferId, idemKey, send),
     refundedMinor: await total(
       trx,
       tenantId,
@@ -240,7 +300,6 @@ export async function postRefundAfterFx(
       'PAYOUT_PAYABLE',
       'DEBIT',
       receive,
-      ['REFUND_AFTER_FX'],
     ),
     deferredRevenueMinor: quote.feeMinor + quote.tenantFxRevenueMinor + quote.clientFxRevenueMinor,
     releasedDeferredMinor: await total(
@@ -251,12 +310,14 @@ export async function postRefundAfterFx(
       'DEFERRED_REVENUE',
       'DEBIT',
       send,
-      ['REFUND_AFTER_FX'],
     ),
     feeMinor: quote.feeMinor,
     rateAtRefund,
     ...(opts.fault === 'CUSTOMER'
-      ? { refundFee: opts.refundFee }
+      ? {
+          ...(opts.refundFee !== undefined && { refundFee: opts.refundFee }),
+          ...(opts.positionRate !== undefined && { positionRate: opts.positionRate }),
+        }
       : opts.amountMinor !== undefined && { amountMinor: opts.amountMinor }),
   });
   return postPlan(trx, ctx, transferId, idemKey, 'REFUND_AFTER_FX', plan, send);
@@ -281,11 +342,12 @@ export async function postRefundSettled(
   const { tenantId } = ctx;
   const t = await lockTransfer(trx, tenantId, transferId);
   const ccy = t.sendCurrency;
+  const again = await replayed(trx, tenantId, transferId, idemKey, 'REFUND_SETTLED', ccy);
+  if (again) return again;
+  // Net of every credit and debit on the payable (a reversal subtracts), whatever the event.
   const owed =
-    (await total(trx, tenantId, transferId, idemKey, 'REFUND_PAYABLE', 'CREDIT', ccy, REFUNDING)) -
-    (await total(trx, tenantId, transferId, idemKey, 'REFUND_PAYABLE', 'DEBIT', ccy, [
-      'REFUND_SETTLED',
-    ]));
+    (await total(trx, tenantId, transferId, idemKey, 'REFUND_PAYABLE', 'CREDIT', ccy)) -
+    (await total(trx, tenantId, transferId, idemKey, 'REFUND_PAYABLE', 'DEBIT', ccy));
   const amount = opts.amountMinor ?? owed;
   if (amount <= 0n)
     throw new RefundRejection(owed <= 0n ? 'SETTLED_EXCEEDS_OWED' : 'AMOUNT_NOT_POSITIVE');

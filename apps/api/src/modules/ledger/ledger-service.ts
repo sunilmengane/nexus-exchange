@@ -396,10 +396,66 @@ async function referenceTotal<DB>(trx: Transaction<DB>, q: ReferenceTotalQuery):
   return BigInt(rows[0]?.total ?? '0');
 }
 
+/** A tenant's journal found by idempotency key, with what it moved on REFUND_PAYABLE. */
+export interface FoundJournal {
+  readonly id: string;
+  readonly eventType: string;
+  readonly reference: { readonly type: string; readonly id: string };
+  readonly refundCreditMinor: bigint;
+  readonly refundDebitMinor: bigint;
+}
+
+/**
+ * Platform work only: the tenant's journal with this idempotency key, or null. Callers return it
+ * BEFORE recomputing anything, so a replay never depends on figures that have moved since (10 §1.3).
+ */
+async function journalByKey<DB>(
+  trx: Transaction<DB>,
+  tenantId: string,
+  key: string,
+): Promise<FoundJournal | null> {
+  const { rows } = await sql<{
+    id: string;
+    event_type: string;
+    reference_type: string;
+    reference_id: string;
+    refund_credit: string;
+    refund_debit: string;
+  }>`
+    select id, event_type, reference_type, reference_id, refund_credit::text, refund_debit::text
+    from ledger.journal_by_key(${tenantId}::uuid, ${key})`.execute(trx);
+  const r = rows[0];
+  return r
+    ? {
+        id: r.id,
+        eventType: r.event_type,
+        reference: { type: r.reference_type, id: r.reference_id },
+        refundCreditMinor: BigInt(r.refund_credit),
+        refundDebitMinor: BigInt(r.refund_debit),
+      }
+    : null;
+}
+
+/** Platform work only: what suspense matches credited to one transfer (counts as received). */
+async function matchedIntoTransfer<DB>(
+  trx: Transaction<DB>,
+  tenantId: string,
+  transferId: string,
+  currency: CurrencyCode,
+): Promise<bigint> {
+  const { rows } = await sql<{ total: string }>`
+    select ledger.matched_into_transfer(${tenantId}::uuid, ${transferId}, ${currency})::text as total`.execute(
+    trx,
+  );
+  return BigInt(rows[0]?.total ?? '0');
+}
+
 /** CLAUDE.md rule 2: post only through LedgerService.post() (and postPlatform for platform work). */
 export const LedgerService = {
   balance,
   referenceTotal,
+  journalByKey,
+  matchedIntoTransfer,
   post,
   postPlatform,
   resolveAccount,

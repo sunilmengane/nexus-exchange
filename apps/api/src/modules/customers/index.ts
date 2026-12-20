@@ -14,7 +14,12 @@ export {
   type MoneyJson,
   type TierLimit,
 } from './get-customer';
-export { customerType, sendingProfile, type SendingProfile } from './customer-type';
+export {
+  customerInTenant,
+  customerType,
+  sendingProfile,
+  type SendingProfile,
+} from './customer-type';
 export { customerLegalName } from './customer-name';
 export { ownProfile, type OwnProfile } from './own-profile';
 export {

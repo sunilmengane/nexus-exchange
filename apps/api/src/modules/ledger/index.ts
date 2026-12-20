@@ -3,6 +3,7 @@ export {
   LedgerService,
   type LedgerBalance,
   type PlacedHold,
+  type FoundJournal,
   type ReferenceTotalQuery,
 } from './ledger-service';
 export { referenceHasReversal } from './reference-reversal';

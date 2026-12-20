@@ -156,6 +156,29 @@ describe('P-09 refund after FX', () => {
     expect(show(lines)).toContain('CREDIT EXP_FX_SLIPPAGE GBP 452');
     expect(balanced(lines)).toBe(true);
   });
+  it('BR-RF-05 customer fault takes two rates: the customer rate sets the refund, the position rate values FX_TRADING', () => {
+    const lines = planRefundAfterFx({
+      ...base,
+      fault: 'CUSTOMER',
+      refundFee: false,
+      rateAtRefund: '1976',
+      positionRate: '1994',
+    });
+    // refund 988,000 / 1,976 = 500.00; position 988,000 / 1,994 = 495.49; 7.52 + 495.49 - 500.00
+    expect(show(lines)).toEqual([
+      'CREDIT EXP_FX_SLIPPAGE GBP 301',
+      'CREDIT FX_TRADING NGN 98800000',
+      'CREDIT REFUND_PAYABLE GBP 50000',
+      'DEBIT DEFERRED_REVENUE GBP 752',
+      'DEBIT FX_TRADING GBP 49549',
+      'DEBIT PAYOUT_PAYABLE NGN 98800000',
+    ]);
+    expect(balanced(lines)).toBe(true);
+  });
+  it('BR-RF-05 without a stated choice the fee is refunded (OQ-17 default)', () => {
+    const lines = planRefundAfterFx({ ...base, fault: 'CUSTOMER', rateAtRefund: '1976' });
+    expect(show(lines)).toContain('CREDIT REFUND_PAYABLE GBP 50300');
+  });
   it('BR-RF-05 customer fault never refunds more than was received', () => {
     expect(() =>
       planRefundAfterFx({ ...base, fault: 'CUSTOMER', refundFee: true, rateAtRefund: '1900' }),

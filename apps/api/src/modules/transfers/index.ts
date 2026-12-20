@@ -92,3 +92,9 @@ export {
   type RefundJobDeps,
   type RefundJobEvent,
 } from './refund-job';
+export {
+  matchSuspense,
+  postUnmatchedFunds,
+  type SuspenseTarget,
+  type UnmatchedOptions,
+} from './suspense-postings';

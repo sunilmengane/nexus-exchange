@@ -31,7 +31,6 @@ export {
   type ProviderEventMessage,
 } from './card-webhook';
 export { cancelOpenPayments, type CancelledPayments } from './cancel-payments';
-export { matchSuspense, postUnmatchedFunds, type SuspenseTarget } from './suspense';
 export {
   attachApproval,
   getRefund,

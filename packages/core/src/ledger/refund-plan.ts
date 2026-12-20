@@ -19,6 +19,10 @@ export const REFUND_REJECTION_REASONS = [
   'NOT_CAPTURED',
   'EXCEEDS_UNMATCHED',
   'SETTLED_EXCEEDS_OWED',
+  'PAYOUT_COMPLETED',
+  'REFUND_NOT_ALLOWED_STATE',
+  'CUSTOMER_NOT_IN_TENANT',
+  'ALREADY_FUNDED_BY_INTENT',
 ] as const;
 export type RefundRejectionReason = (typeof REFUND_REJECTION_REASONS)[number];
 
@@ -103,7 +107,12 @@ export interface RefundAfterFxInput {
    * rate, which also sets the refund. OQ-78 / OQ-85: cost = receive / rate, half-even.
    */
   readonly rateAtRefund: string;
-  /** BR-RF-05 only: refund the fee too (a setting, "fee per config", no value in the specs). */
+  /**
+   * BR-RF-05 only: the rate that values the naira position in FX_TRADING (the provider-side rate of
+   * the day). Defaults to `rateAtRefund`; give it so the slippage line shows the real gain.
+   */
+  readonly positionRate?: string;
+  /** BR-RF-05 only: refund the fee too ("fee per config", OQ-17). Default true: fee refunded. */
   readonly refundFee?: boolean;
   /** BR-RF-07, provider fault only: a part of what is still refundable. */
   readonly amountMinor?: bigint;
@@ -131,7 +140,7 @@ export function planRefundAfterFx(input: RefundAfterFxInput): PlannedLine[] {
     position = input.receiveMinor - input.releasedReceiveMinor;
     deferred = input.deferredRevenueMinor - input.releasedDeferredMinor;
     const atRate = costAtRate({ minor: position, currency: rcv }, input.rateAtRefund, ccy).minor;
-    refund = atRate + (input.refundFee === true ? input.feeMinor : 0n);
+    refund = atRate + (input.refundFee === false ? 0n : input.feeMinor);
     if (refund > received) throw new RefundRejection('EXCEEDS_RECEIVED');
     if (refund <= 0n) throw new RefundRejection('AMOUNT_NOT_POSITIVE');
   } else {
@@ -142,7 +151,8 @@ export function planRefundAfterFx(input: RefundAfterFxInput): PlannedLine[] {
     if (deferred < 0n || position < 0n) throw new RefundRejection('BAD_PLAN');
   }
 
-  const value = costAtRate({ minor: position, currency: rcv }, input.rateAtRefund, ccy).minor;
+  const valueRate = customer ? (input.positionRate ?? input.rateAtRefund) : input.rateAtRefund;
+  const value = costAtRate({ minor: position, currency: rcv }, valueRate, ccy).minor;
   const lines: PlannedLine[] = [];
   const add = (l: PlannedLine) => {
     if (l.amountMinor > 0n) lines.push(l);
