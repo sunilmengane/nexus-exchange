@@ -35,6 +35,7 @@ import {
   CARD_CHECK_EVENT,
   CARD_STARTED_EVENT,
   checkUnconfirmedCardPayment,
+  type CardCheckDeps,
   processCardProviderEvent,
   scheduleCardCheck,
 } from '../modules/payments';
@@ -84,7 +85,12 @@ export function cardCheckSchedulerConsumer(): HandleConsumer {
 }
 
 /** A due check: the acquirer is asked about the payment by our reference (never assumed). */
-export function cardCheckConsumer(deps: { card: () => CardPort; now?: () => Date }): RunConsumer {
+export function cardCheckConsumer(deps: {
+  card: () => CardPort;
+  now?: () => Date;
+  /** Test seam: where the price lock end comes from (default: the transfer's quote). */
+  lockEnds?: CardCheckDeps['lockEnds'];
+}): RunConsumer {
   return {
     name: 'payment.card-check',
     queue: 'q_payment_events',
@@ -94,7 +100,8 @@ export function cardCheckConsumer(deps: { card: () => CardPort; now?: () => Date
         {
           card: deps.card(),
           transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
-          lockEnds: transferLockEnds,
+          lockEnds: deps.lockEnds ?? transferLockEnds,
+          maxHours: (trx) => readSetting(trx, 'payments.card_unconfirmed_max_hours'),
           ...(deps.now ? { now: deps.now } : {}),
         },
         event,

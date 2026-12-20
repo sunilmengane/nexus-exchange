@@ -9,6 +9,7 @@
 //                              intent then expires, so the transfer can be cancelled (BR-QT-06
 //                              asks for a refreshed quote to pay). While the lock runs the check is
 //                              set again for the lock's end, and the same page can still be resumed.
+//                              If the lock end is unknown it expires after payments.card_unconfirmed_max_hours.
 //   anything else (not found, a refund, a chargeback, or no answer) is UNKNOWN: nothing moves, the
 //   message fails and, after its retries, dead-letters for Ops (rule 7 in spirit, EC-PI-08).
 // Never a second charge: this only moves OUR record, and a new payment for the transfer needs the
@@ -59,6 +60,8 @@ export interface CardCheckDeps {
     purpose: string,
     purposeId: string,
   ) => Promise<Date | null>;
+  /** payments.card_unconfirmed_max_hours: the longest an intent may wait at 3-D Secure (M4). */
+  readonly maxHours: (trx: Transaction<unknown>) => Promise<number>;
   readonly now?: () => Date;
 }
 
@@ -132,8 +135,27 @@ export async function checkUnconfirmedCardPayment(
           await moveIntent(trx, ctx, intent, 'expired', 'EXPIRED');
           return;
         }
-        // Still inside the price lock (or the end is unknown): look again when the lock ends.
-        const wait = lockEnds ? (lockEnds.getTime() - now.getTime()) / 1000 + 5 : 15 * 60;
+        // The lock end is unknown (not a transfer, or its quote is gone): never wait for ever.
+        // The intent expires once it is older than payments.card_unconfirmed_max_hours (M4).
+        let giveUpAt: Date | null = null;
+        if (!lockEnds) {
+          const { rows } = await sql<{ created_at: Date }>`
+            select created_at from payment.payment_intent where id = ${intentId}::uuid`.execute(
+            trx,
+          );
+          const created = rows[0]?.created_at;
+          if (!created) return unknown('card payment has no creation time', tenantId, intentId);
+          giveUpAt = new Date(created.getTime() + (await deps.maxHours(trx)) * 3_600_000);
+          if (giveUpAt <= now) {
+            await moveIntent(trx, ctx, intent, 'expired', 'EXPIRED');
+            return;
+          }
+        }
+        // Still inside the price lock: look again when it ends. Lock end unknown: look again in 15
+        // minutes, and no later than the give-up time.
+        const wait = lockEnds
+          ? (lockEnds.getTime() - now.getTime()) / 1000 + 5
+          : Math.min(15 * 60, ((giveUpAt as Date).getTime() - now.getTime()) / 1000 + 5);
         await scheduleCardCheck(
           trx,
           { tenantId, intentId, delaySeconds: Math.max(wait, 60) },

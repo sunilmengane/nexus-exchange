@@ -702,6 +702,49 @@ describe('unconfirmed card payments (C7-09)', () => {
     await cleanQueues();
   });
 
+  it('EC-PI-08 an intent at 3-D Secure whose lock end is unknown expires after payments.card_unconfirmed_max_hours, not before (M4)', async () => {
+    const id = await newTransfer();
+    const r = await withPort(port, () => pay(id, { pan: '4000000000003220' }));
+    expect(r.status).toBe('REQUIRES_ACTION');
+    const checkAt = async (now: Date) => {
+      const consumers: Consumer[] = [
+        cardCheckSchedulerConsumer(),
+        cardCheckConsumer({
+          card: () => acquirer('REQUIRES_ACTION'),
+          now: () => now,
+          lockEnds: async () => null,
+        }),
+        paymentConsumer({ rates: () => ratesOf('1994', '2000') }),
+        nextStep,
+      ];
+      await drain(platform, { consumers });
+      await sql`update pgmq.q_q_payment_events set vt = now()
+        where message->>'event_type' = 'payment.card_check' and message->>'tenant_id' = ${T}`.execute(
+        admin,
+      );
+      return drain(platform, { consumers });
+    };
+    // 23 hours in: still waiting, and the next look is no later than the 24 h mark.
+    await checkAt(new Date(Date.now() + 23 * 3_600_000));
+    expect(await intentStatus(r.paymentIntentId)).toBe('REQUIRES_ACTION');
+    const { rows } = await sql<{ seconds: number }>`
+      select round(extract(epoch from vt - now()))::int as seconds from pgmq.q_q_payment_events
+      where message->>'event_type' = 'payment.card_check' and message->>'tenant_id' = ${T}`.execute(
+      admin,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.seconds).toBeLessThanOrEqual(15 * 60 + 5);
+    // 25 hours in: expired, and the transfer can be cancelled. No new check is set.
+    await checkAt(new Date(Date.now() + 25 * 3_600_000));
+    expect(await intentStatus(r.paymentIntentId)).toBe('EXPIRED');
+    const { rows: none } = await sql`select 1 from pgmq.q_q_payment_events
+      where message->>'event_type' = 'payment.card_check' and message->>'tenant_id' = ${T}`.execute(
+      admin,
+    );
+    expect(none).toHaveLength(0);
+    await cleanQueues();
+  });
+
   describe('card webhook intake (OQ-71)', () => {
     const capturedBy = (reference: string) =>
       signMockCardWebhook(SECRET, [
