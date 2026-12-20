@@ -9,6 +9,7 @@ import {
   formatRate,
   parseAmountInput,
   parseRate,
+  shareOf,
   toDecimalString,
   toMinor,
 } from './index';
@@ -137,5 +138,29 @@ describe('costAtRate (P4-01, 10 §3 P-03)', () => {
   it('refuses a rate that is not above zero', () => {
     expect(() => costAtRate(ngn, '0', 'GBP')).toThrow(RangeError);
     expect(() => costAtRate(ngn, '-1', 'GBP')).toThrow(RangeError);
+  });
+});
+
+describe("BR-MN-03 shareOf (pro-rata, banker's rounding)", () => {
+  it('a share of the whole is the whole, a zero share is zero', () => {
+    expect(shareOf(752n, 50300n, 50300n)).toBe(752n);
+    expect(shareOf(752n, 0n, 50300n)).toBe(0n);
+  });
+  it('rounds half to even, never by float', () => {
+    expect(shareOf(5n, 1n, 2n)).toBe(2n); // 2.5 -> 2
+    expect(shareOf(7n, 1n, 2n)).toBe(4n); // 3.5 -> 4
+    expect(shareOf(10n, 1n, 3n)).toBe(3n);
+    expect(shareOf(10n, 2n, 3n)).toBe(7n);
+  });
+  it('is exact beyond 2^53', () => {
+    const big = 9_007_199_254_740_993n;
+    expect(shareOf(big, 1n, 1n)).toBe(big);
+    expect(shareOf(big, 1n, 3n)).toBe(3_002_399_751_580_331n);
+  });
+  it('refuses a share outside 0..whole and a non-positive whole', () => {
+    expect(() => shareOf(10n, 5n, 4n)).toThrow(RangeError);
+    expect(() => shareOf(10n, -1n, 4n)).toThrow(RangeError);
+    expect(() => shareOf(10n, 0n, 0n)).toThrow(RangeError);
+    expect(() => shareOf(-1n, 1n, 2n)).toThrow(RangeError);
   });
 });
