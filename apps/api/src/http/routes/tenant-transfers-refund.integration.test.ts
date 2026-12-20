@@ -21,6 +21,7 @@ import {
   createSettingsService,
   type SettingsDb,
 } from '../../modules/platform-settings';
+import { LedgerService } from '../../modules/ledger';
 import { REFUND_NOT_AVAILABLE } from '../../modules/transfers';
 import { databaseActorResolver } from '../auth';
 import { recordedStepUp, withStepUpRetry } from './step-up-test-support';
@@ -116,6 +117,26 @@ async function transfer(path: readonly (readonly [string, string])[], send = 50_
       ${send + 320}, 98800000, 'NGN', 1976, ${recipient}, ${version}, 'WALLET', ${randomUUID()},
       now() + interval '24 hours', 'WEB')`.execute(admin);
   for (const [event, to] of path) await move(id, event, to);
+  // The pay-in (P-01) is in the ledger: what can be refunded is what the ledger received.
+  await platform.transaction().execute(async (trx) => {
+    const bank = await LedgerService.resolvePlatformAccount(trx, 'SAFEGUARD_BANK', {
+      currency: 'GBP',
+    });
+    const payable = await LedgerService.resolvePlatformAccount(trx, 'TRANSFER_PAYABLE', {
+      currency: 'GBP',
+      tenantId: TENANT_A,
+    });
+    await LedgerService.postPlatform(trx, {
+      idempotencyKey: `PAYIN_SETTLED:${id}`,
+      eventType: 'PAYIN_SETTLED',
+      tenantId: TENANT_A,
+      reference: { type: 'transfer', id },
+      lines: [
+        { account: bank, side: 'DEBIT', amountMinor: BigInt(send + 320), currency: 'GBP' },
+        { account: payable, side: 'CREDIT', amountMinor: BigInt(send + 320), currency: 'GBP' },
+      ],
+    });
+  });
   return id;
 }
 

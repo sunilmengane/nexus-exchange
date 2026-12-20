@@ -1,6 +1,7 @@
 // story: P22-03-T2, C8-02 · The consumer registry: every queue consumer the worker runs. Each
 // consumer is added with the story that needs it, together with its jobs.event_route rows
 // (migration).
+import type { CurrencyCode } from '@nexus/core';
 import { sql, type Kysely, type Transaction } from '@nexus/db';
 import { withPlatform } from '@nexus/db/platform';
 import { randomUUID } from 'node:crypto';
@@ -26,7 +27,8 @@ import {
   executeRefund,
   handlePaymentEvent,
   onRefundApproval,
-  onRefundCallback,
+  applyRefundCallback,
+  pollRefund,
   startRefundFromEvent,
   onTransferTimer,
   payOutTransfer,
@@ -332,7 +334,11 @@ export function refundExecuteConsumer(deps: RefundConsumerDeps): RunConsumer {
     name: 'refund.execute',
     queue: 'q_transfer_steps',
     eventTypes: ['refund.approved', 'refund.poll'],
-    run: (event, db) => executeRefund(refundJobDeps(deps, db), event),
+    // Only refund.poll asks the provider; a redelivered refund.approved never does.
+    run: (event, db) =>
+      event.event_type === 'refund.poll'
+        ? pollRefund(refundJobDeps(deps, db), event)
+        : executeRefund(refundJobDeps(deps, db), event),
   };
 }
 
@@ -345,7 +351,9 @@ export function refundCallbackConsumer(deps: RefundConsumerDeps): RunConsumer {
     run: async (event, db) => {
       const provider = deps.card().provider;
       const job = refundJobDeps(deps, db);
-      const reference = await job.transaction(async (trx) => {
+      // One transaction: the event is marked processed together with the settlement, so a crash
+      // between the two can neither lose the callback nor settle twice.
+      await job.transaction(async (trx) => {
         const { rows } = await sql<{ payload: Record<string, unknown>; processed_at: Date | null }>`
           select payload, processed_at from integration.provider_event
           where id = ${event.aggregate_id}::uuid and provider = ${provider} for update`.execute(
@@ -353,14 +361,25 @@ export function refundCallbackConsumer(deps: RefundConsumerDeps): RunConsumer {
         );
         const stored = rows[0];
         const ref = String(stored?.payload['reference'] ?? '');
-        if (!stored || stored.processed_at || stored.payload['type'] !== 'payment.refunded')
-          return null;
-        if (!ref.startsWith('RF-')) return null;
+        if (!stored || stored.processed_at || stored.payload['type'] !== 'payment.refunded') return;
+        if (!ref.startsWith('RF-')) return;
+        const amount = stored.payload['amount'] as
+          { minor?: unknown; currency?: unknown } | undefined;
+        await applyRefundCallback(
+          job,
+          trx,
+          ref,
+          'SETTLED',
+          amount
+            ? {
+                minor: BigInt(String(amount.minor)),
+                currency: String(amount.currency) as CurrencyCode,
+              }
+            : undefined,
+        );
         await sql`update integration.provider_event set processed_at = now()
                   where id = ${event.aggregate_id}::uuid`.execute(trx);
-        return ref;
       });
-      if (reference) await onRefundCallback(job, reference, 'SETTLED');
     },
   };
 }

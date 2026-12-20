@@ -16,7 +16,7 @@ import { RefundRejection, type Money } from '@nexus/core';
 import type { TenantContext, Transaction } from '@nexus/db';
 import { sql } from '@nexus/db';
 import type { FxRatePort } from '../integrations';
-import { referenceHasReversal } from '../ledger';
+import { LedgerService, referenceHasReversal } from '../ledger';
 import {
   askProvider,
   bumpRefundChecks,
@@ -24,7 +24,6 @@ import {
   getRefund,
   moveRefund,
   refundByReference,
-  refundedSoFar,
   setRefundRate,
   sourcePayment,
   type RefundPorts,
@@ -97,10 +96,13 @@ const money = (r: RefundRecord): Money => ({
 
 /** The step 1 outcome: what the run does next, outside the transaction. */
 type Next =
-  | { kind: 'CALL'; refund: RefundRecord; providerPaymentId: string | null }
-  | { kind: 'ASK'; refund: RefundRecord }
-  | { kind: 'DONE' };
+  { kind: 'CALL'; refund: RefundRecord; providerPaymentId: string | null } | { kind: 'DONE' };
 
+/**
+ * A `refund.approved` message: posts and pays an APPROVED refund. A redelivery for a refund that is
+ * already under way does NOTHING (it must not ask the provider or start another poll chain: only
+ * `refund.poll` messages ask, see pollRefund).
+ */
 export async function executeRefund(deps: RefundJobDeps, event: RefundJobEvent): Promise<void> {
   const tenantId = event.tenant_id;
   if (!tenantId) return;
@@ -125,7 +127,6 @@ export async function executeRefund(deps: RefundJobDeps, event: RefundJobEvent):
 
   const next = await deps.transaction((trx) => prepare(deps, trx, ctx, id));
   if (next.kind === 'DONE') return;
-  if (next.kind === 'ASK') return void (await ask(deps, ctx, next.refund));
 
   const outcome = await callProvider(
     deps.ports,
@@ -148,6 +149,18 @@ export async function executeRefund(deps: RefundJobDeps, event: RefundJobEvent):
       alert('refund.unknown', row);
     }
   });
+}
+
+/**
+ * A `refund.poll` message: asks the provider by OUR reference about a refund that is SUBMITTED or
+ * UNKNOWN (never calls it again, rule 7) and settles, fails or schedules the next check.
+ */
+export async function pollRefund(deps: RefundJobDeps, event: RefundJobEvent): Promise<void> {
+  const tenantId = event.tenant_id;
+  if (!tenantId) return;
+  const row = await deps.transaction((trx) => getRefund(trx, tenantId, event.aggregate_id));
+  if (!row || (row.status !== 'SUBMITTED' && row.status !== 'UNKNOWN')) return;
+  await ask(deps, SYSTEM(tenantId), row);
 }
 
 /** After FX only: today's customer rate (BR-RF-02), asked of the rate port outside any transaction. */
@@ -187,9 +200,6 @@ async function prepare(
       );
       alert('refund.unknown', row);
       return { kind: 'DONE' };
-    case 'SUBMITTED':
-    case 'UNKNOWN':
-      return { kind: 'ASK', refund: row };
     case 'APPROVED':
       break;
     default:
@@ -197,20 +207,30 @@ async function prepare(
   }
 
   // Everything is checked again under the transfer's lock (BR-RF-06, rule 7, coordinator review).
+  // A refusal closes the refund (REJECTED, nothing was posted): left APPROVED it would block every
+  // later refund of the transfer (one open refund per transfer). Ops is alerted and decides.
   try {
-    await assertRefundable(trx, ctx.tenantId, row.transferId, row.initiatedByType);
+    await assertRefundable(
+      trx,
+      ctx.tenantId,
+      row.transferId,
+      row.initiatedByType,
+      row.postingJournalId !== null,
+    );
   } catch {
-    alert('refund.not_allowed', row);
+    await close(trx, ctx, row, 'refund.not_allowed');
     return { kind: 'DONE' };
   }
   if (await referenceHasReversal(trx, ctx.tenantId, { type: 'transfer', id: row.transferId })) {
-    alert('refund.reversed_journal', row);
+    await close(trx, ctx, row, 'refund.reversed_journal');
     return { kind: 'DONE' };
   }
   const booked = await fxBooked(trx, ctx.tenantId, row.transferId);
+  // No refund-day rate yet (the rate port had none): not a refusal. The message fails and is
+  // retried; the refund stays APPROVED and nothing is posted.
   if (booked && row.rateAtRefund === null) {
     alert('refund.no_rate', row);
-    return { kind: 'DONE' };
+    throw new Error('no rate for the refund day yet');
   }
 
   let posted;
@@ -234,7 +254,7 @@ async function prepare(
   } catch (error) {
     // The ledger refused (more than was received, nothing received): nothing was posted.
     if (!(error instanceof RefundRejection)) throw error;
-    alert('refund.posting_refused', row, { reason: error.reason });
+    await close(trx, ctx, row, 'refund.posting_refused', { reason: error.reason });
     return { kind: 'DONE' };
   }
   const submitting = await moveRefund(trx, ctx, row, 'SUBMITTING', {
@@ -250,6 +270,18 @@ async function prepare(
     ? await sourcePayment(trx, ctx.tenantId, submitting.sourceIntentId)
     : null;
   return { kind: 'CALL', refund: submitting, providerPaymentId: source?.providerPaymentId ?? null };
+}
+
+/** The job's own check refused an APPROVED refund: close it so it cannot block a later one. */
+async function close(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  row: RefundRecord,
+  name: string,
+  extra: Record<string, unknown> = {},
+): Promise<void> {
+  await moveRefund(trx, ctx, row, 'REJECTED', { failureReason: name });
+  alert(name, row, extra);
 }
 
 const fxBooked = async (trx: Transaction<unknown>, tenantId: string, transferId: string) => {
@@ -315,12 +347,11 @@ async function settle(
   // An answer to an unanswered refund ("it was paid") goes through SUBMITTED, like any other.
   const accepted = row.status === 'UNKNOWN' ? await moveRefund(trx, ctx, row, 'SUBMITTED') : row;
   await moveRefund(trx, ctx, accepted, 'SETTLED', { settledJournalId: posted.journalId });
-  // The transfer is REFUNDED once everything paid has gone back; a partial refund leaves it open.
-  const { rows } = await sql<{ total: string }>`
-    select total_minor::text as total from transfer.transfer
-    where id = ${row.transferId}::uuid and tenant_id = ${ctx.tenantId}::uuid`.execute(trx);
-  const back = await refundedSoFar(trx, ctx.tenantId, row.transferId);
-  if (rows[0] && back >= BigInt(rows[0].total)) {
+  // The transfer is REFUNDED when a FULL refund settled, or when nothing more is refundable by the
+  // ledger (received less refunds = 0). After FX with the fee kept, the fee is not refundable and
+  // that is still the end: the customer has had everything they are owed (BR-RF-05).
+  const left = await LedgerService.refundableMinor(trx, ctx.tenantId, row.transferId, row.currency);
+  if (row.kind === 'FULL' || left <= 0n) {
     await advanceTransfer(trx, ctx, row.transferId, 'refundSettled', 'REFUNDED');
   }
   if (row.approvalRequestId) {
@@ -339,24 +370,42 @@ async function settle(
 export type RefundCallback = 'SETTLED' | 'REJECTED';
 
 /**
- * The provider's callback for a refund, found by OUR reference. A replay finds the refund already
- * SETTLED or FAILED and does nothing (Review-1: it refunds once).
+ * The provider's callback for a refund, found by OUR reference, inside the caller's transaction (the
+ * consumer marks the event processed in the same one). A replay finds the refund already SETTLED or
+ * FAILED and does nothing (Review-1). A callback that names another amount than we refunded settles
+ * nothing: Ops is alerted and the poll (by our reference) decides.
  */
-export async function onRefundCallback(
+export async function applyRefundCallback(
+  deps: RefundJobDeps,
+  trx: Transaction<unknown>,
+  reference: string,
+  outcome: RefundCallback,
+  amount?: Money,
+): Promise<void> {
+  const found = await refundByReference(trx, reference);
+  if (!found) return;
+  const ctx = SYSTEM(found.tenantId);
+  const row = await getRefund(trx, found.tenantId, found.id, true);
+  if (!row || (row.status !== 'SUBMITTED' && row.status !== 'UNKNOWN')) return;
+  if (
+    outcome === 'SETTLED' &&
+    amount &&
+    (amount.minor !== row.refundedMinor || amount.currency !== row.currency)
+  ) {
+    alert('refund.callback_amount_mismatch', row);
+    return;
+  }
+  if (outcome === 'SETTLED') await settle(deps, trx, ctx, row);
+  else await fail(trx, ctx, row, 'refused by the provider');
+}
+
+export const onRefundCallback = (
   deps: RefundJobDeps,
   reference: string,
   outcome: RefundCallback,
-): Promise<void> {
-  await deps.transaction(async (trx) => {
-    const found = await refundByReference(trx, reference);
-    if (!found) return;
-    const ctx = SYSTEM(found.tenantId);
-    const row = await getRefund(trx, found.tenantId, found.id, true);
-    if (!row || (row.status !== 'SUBMITTED' && row.status !== 'UNKNOWN')) return;
-    if (outcome === 'SETTLED') await settle(deps, trx, ctx, row);
-    else await fail(trx, ctx, row, 'refused by the provider');
-  });
-}
+  amount?: Money,
+): Promise<void> =>
+  deps.transaction((trx) => applyRefundCallback(deps, trx, reference, outcome, amount));
 
 /** An approval request for a refund was decided (approval.approved / rejected / expired / withdrawn). */
 export async function onRefundApproval(

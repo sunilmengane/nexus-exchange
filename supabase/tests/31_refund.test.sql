@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(17);
+select plan(19);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -113,6 +113,16 @@ select throws_ok(
 select set_config('app.actor_type', 'CUSTOMER', true);
 select set_config('app.customer_id', 'e0000000-0000-4000-8000-0000000000ff', true);
 select is_empty($$ select 1 from payment.refund $$, 'a customer sees only their own refunds');
+
+-- What can still be refunded is asked of the ledger, for the session's own tenant only.
+select is(
+  ledger.refundable_minor('a0000000-0000-4000-8000-00000000000a', '10000000-0000-4000-8000-00000000000a', 'GBP'),
+  0::bigint, 'a tenant session may ask for its own tenant: nothing received, nothing to refund'
+);
+select throws_ok(
+  $$ select ledger.refundable_minor('b0000000-0000-4000-8000-00000000000b', '10000000-0000-4000-8000-00000000000b', 'GBP') $$,
+  '42501', null, 'a tenant session cannot ask for another tenant'
+);
 
 reset role;
 select ok(

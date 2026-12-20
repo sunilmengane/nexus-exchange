@@ -13,6 +13,7 @@ describe('P6-04 refund state machine', () => {
         'PENDING_APPROVAL>APPROVED',
         'PENDING_APPROVAL>REJECTED',
         'APPROVED>SUBMITTING',
+        'APPROVED>REJECTED',
         'SUBMITTING>SUBMITTED',
         'SUBMITTING>SETTLED',
         'SUBMITTING>UNKNOWN',

@@ -14,12 +14,12 @@ import { randomUUID } from 'node:crypto';
 import { AppError, type CurrencyCode, type TransferStatus } from '@nexus/core';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import type { AuditRequestMeta } from '../audit';
+import { LedgerService } from '../ledger';
 import { advanceTransfer } from './advance';
 import {
   attachApproval,
   insertRefund,
   openRefund,
-  refundedSoFar,
   retryFailedRefund,
   type RefundInitiator,
   type RefundKind,
@@ -63,12 +63,10 @@ export interface StartedRefund {
 interface TransferFacts {
   status: TransferStatus;
   customer_id: string;
-  funds_received_at: Date | null;
   fx_booked_at: Date | null;
   pay_in_method: 'OPEN_BANKING' | 'CARD' | 'BANK_TRANSFER' | 'WALLET';
   payment_intent_id: string | null;
   send_currency: CurrencyCode;
-  total_minor: string;
 }
 
 const refuse = () => new AppError('INVALID_STATE_TRANSITION', { detail: REFUND_NOT_AVAILABLE });
@@ -93,14 +91,13 @@ export function needsApproval(
  * to settle first (BR-TR-24, rule 7); a card or bank refund needs the payment it goes back to.
  */
 export function isRefundBlocked(
-  t: Pick<
-    TransferFacts,
-    'status' | 'funds_received_at' | 'fx_booked_at' | 'pay_in_method' | 'payment_intent_id'
-  >,
+  t: Pick<TransferFacts, 'status' | 'fx_booked_at' | 'pay_in_method' | 'payment_intent_id'>,
   attemptStatuses: readonly string[],
   initiator: RefundInitiator,
+  /** What the ledger says can still go back (received less refunds): 0 = nothing was received or all is back. */
+  refundableMinor: bigint,
 ): boolean {
-  if (t.status !== 'REFUND_PENDING' || !t.funds_received_at) return true;
+  if (t.status !== 'REFUND_PENDING' || refundableMinor <= 0n) return true;
   if (t.fx_booked_at && initiator !== 'STAFF') return true;
   if (attemptStatuses.length > 0) return true;
   return refundMethodOf(t.pay_in_method) !== 'WALLET' && !t.payment_intent_id;
@@ -115,24 +112,35 @@ export async function assertRefundable(
   tenantId: string,
   transferId: string,
   initiator: RefundInitiator,
-): Promise<TransferFacts> {
+  /** A retry of a refund whose liability is already in the ledger: nothing is left to "receive" for it. */
+  alreadyPosted = false,
+): Promise<TransferFacts & { refundable: bigint }> {
   const { rows } = await sql<TransferFacts>`
-    select status, customer_id, funds_received_at, fx_booked_at, pay_in_method, payment_intent_id,
-           send_currency, total_minor::text as total_minor
+    select status, customer_id, fx_booked_at, pay_in_method, payment_intent_id,
+           send_currency
     from transfer.transfer
     where id = ${transferId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
   const t = rows[0];
   if (!t) throw new AppError('NOT_FOUND');
   const attempts = await transferAttempts(trx, tenantId, transferId);
+  // Funded or not is the ledger's word (what was received), never a timestamp: an underpaid
+  // transfer waiting for a top-up has money in the ledger and must be refundable (P6-04 review).
+  const refundable = await LedgerService.refundableMinor(
+    trx,
+    tenantId,
+    transferId,
+    t.send_currency,
+  );
   if (
     isRefundBlocked(
       t,
       attempts.map((x) => x.status),
       initiator,
+      alreadyPosted ? 1n : refundable,
     )
   )
     throw refuse();
-  return t;
+  return { ...t, refundable };
 }
 
 /** Idempotent: a second call for the same transfer returns its refund (or moves it on, see below). */
@@ -143,14 +151,20 @@ export async function startRefund(
   request: RefundRequest,
   deps: StartRefundDeps,
 ): Promise<StartedRefund> {
-  const t = await assertRefundable(trx, ctx.tenantId, transferId, request.initiator);
   const existing = await openRefund(trx, ctx.tenantId, transferId, true);
+  const t = await assertRefundable(
+    trx,
+    ctx.tenantId,
+    transferId,
+    request.initiator,
+    existing?.postingJournalId != null,
+  );
   if (existing)
     return { refund: await continueRefund(trx, ctx, existing, request, deps), created: false };
 
-  const paid = BigInt(t.total_minor);
-  const remaining = paid - (await refundedSoFar(trx, ctx.tenantId, transferId));
-  if (remaining <= 0n) throw refuse();
+  // What the ledger received less what refunds already owe: the limit for the amount and the figure
+  // the maker-checker threshold looks at (not the quote's total, which an underpaid transfer never reached).
+  const remaining = t.refundable;
   // BR-RF-05: after the currency was bought the whole position goes back once, at today's rate.
   if (t.fx_booked_at && request.kind !== 'FULL') {
     throw new AppError('VALIDATION_FAILED', {

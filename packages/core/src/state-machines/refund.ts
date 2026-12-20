@@ -1,6 +1,7 @@
 // story: P6-04 · rule 3 · 07 §2 (refund) · BR-RF-06, BR-RF-08, BR-TR-24, rule 7 · 09 payment.refund
 //   PENDING_APPROVAL -> APPROVED     a second person approved (BR-RF-08)       (or REJECTED)
 //   APPROVED   -> SUBMITTING         the refund job took it: its posting is made, the call is next
+//   APPROVED   -> REJECTED           the job's re-check refused it (nothing was posted): closed, so it cannot block a later refund
 //   SUBMITTING -> SUBMITTED          the provider accepted it; the money moves, a callback settles it
 //   SUBMITTING -> SETTLED            no provider call (wallet): paid at once
 //   SUBMITTING -> UNKNOWN            the call timed out or the job died mid-call: NEVER repeated
@@ -27,6 +28,7 @@ const TRANSITIONS: ReadonlySet<string> = new Set([
   'PENDING_APPROVAL>APPROVED',
   'PENDING_APPROVAL>REJECTED',
   'APPROVED>SUBMITTING',
+  'APPROVED>REJECTED',
   'SUBMITTING>SUBMITTED',
   'SUBMITTING>SETTLED',
   'SUBMITTING>UNKNOWN',

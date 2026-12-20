@@ -46,6 +46,7 @@ import {
 import {
   executeRefund,
   onRefundCallback,
+  pollRefund,
   type RefundJobDeps,
 } from '../modules/transfers/refund-job';
 
@@ -99,14 +100,20 @@ const run = <R>(fn: (trx: Transaction<unknown>) => Promise<R>) =>
 
 /** A funded transfer: paid from the wallet, the pay-in (P-01) posted. */
 type Method = 'WALLET' | 'CARD' | 'OPEN_BANKING';
-async function funded(method: Method = 'WALLET', late = false): Promise<string> {
+async function funded(
+  method: Method = 'WALLET',
+  late = false,
+  short: { received: bigint; send: number } | null = null,
+): Promise<string> {
   const quote = randomUUID();
   const id = randomUUID();
   const intent = method === 'WALLET' ? null : randomUUID();
+  const send = short?.send ?? 50000;
+  const paid = short?.received ?? BigInt(send + 300);
   if (intent) {
     await sql`insert into payment.payment_intent (id, tenant_id, customer_id, purpose, purpose_id,
         method, provider, provider_payment_id, amount_minor, currency, status, card_fingerprint)
-      values (${intent}, ${T}, ${C}, 'TRANSFER', ${id}, ${method}, 'mock-card', ${`pay_${id}`}, 50300,
+      values (${intent}, ${T}, ${C}, 'TRANSFER', ${id}, ${method}, 'mock-card', ${`pay_${id}`}, ${paid},
         'GBP', 'SETTLED', ${method === 'CARD' ? 'fp_it_refund_1' : null})`.execute(admin);
   }
   await sql`insert into pricing.quote (id, tenant_id, customer_id, corridor_id, type, send_minor,
@@ -114,8 +121,8 @@ async function funded(method: Method = 'WALLET', late = false): Promise<string> 
       client_margin_bps, tenant_margin_bps, mid_stale, client_fee_minor, cost_recovery_minor,
       tenant_fee_minor, fee_minor, total_minor, tenant_fx_revenue_minor, client_fx_revenue_minor,
       client_fee_share_minor, base_pricing_id, locked_at, expires_at)
-    values (${quote}, ${T}, ${C}, ${CORRIDOR}, 'LOCKED', 50000, 'GBP', 98800000, 'NGN', 'SEND',
-      1994, 1976, 50, 40, true, 300, 200, 0, 300, 50300, 201, 251, 100, ${PRICING},
+    values (${quote}, ${T}, ${C}, ${CORRIDOR}, 'LOCKED', ${send}, 'GBP', 98800000, 'NGN', 'SEND',
+      1994, 1976, 50, 40, true, 300, 200, 0, 300, ${send + 300}, 201, 251, 100, ${PRICING},
       now(), now() + interval '15 minutes')`.execute(admin);
   const ref = `NX-261216-${Array.from({ length: 6 }, () => '0123456789'[randomInt(10)]).join('')}`;
   await sql`insert into transfer.transfer (id, tenant_id, customer_id, ref, corridor_id, status,
@@ -123,10 +130,14 @@ async function funded(method: Method = 'WALLET', late = false): Promise<string> 
       receive_minor, receive_currency, customer_rate, recipient_id, recipient_version_id,
       pay_in_method, payment_intent_id, created_by_user_id, expires_at, channel)
     values (${id}, ${T}, ${C}, ${ref}, ${CORRIDOR}, 'AWAITING_PAYMENT', 'create', ${quote},
-      'GIFT', 50000, 'GBP', 300, 50300, 98800000, 'NGN', 1976, ${RECIPIENT}, ${VERSION},
+      'GIFT', ${send}, 'GBP', 300, ${send + 300}, 98800000, 'NGN', 1976, ${RECIPIENT}, ${VERSION},
       ${method}, ${intent}, ${randomUUID()}, now() + interval '24 hours', 'WEB')`.execute(admin);
   await platform.transaction().execute(async (trx) => {
-    if (late) {
+    if (short) {
+      // Paid less than due (BR-TR-12): the transfer waits for a top-up.
+      await advanceTransfer(trx, system, id, 'payInInitiated', 'PAYMENT_PROCESSING');
+      await advanceTransfer(trx, system, id, 'fundsShort', 'AWAITING_TOP_UP');
+    } else if (late) {
       // Money that settled after the price lock and beyond the tolerance (BR-TR-12): REQUOTE_REQUIRED.
       await advanceTransfer(trx, system, id, 'payInInitiated', 'PAYMENT_PROCESSING');
       await advanceTransfer(trx, system, id, 'fundsSettled', 'REQUOTE_REQUIRED');
@@ -146,8 +157,8 @@ async function funded(method: Method = 'WALLET', late = false): Promise<string> 
       tenantId: T,
       reference: { type: 'transfer', id },
       lines: [
-        { account: bank, side: 'DEBIT', amountMinor: 50300n, currency: 'GBP' },
-        { account: payable, side: 'CREDIT', amountMinor: 50300n, currency: 'GBP' },
+        { account: bank, side: 'DEBIT', amountMinor: paid, currency: 'GBP' },
+        { account: payable, side: 'CREDIT', amountMinor: paid, currency: 'GBP' },
       ],
     });
   });
@@ -323,6 +334,8 @@ const startAsStaff = (id: string, req: Partial<RefundRequest> = {}, policy = POL
   run((trx) => startRefund(trx, staffCtx, id, request(req), { policy }));
 const execute = (deps: RefundJobDeps, refundId: string) =>
   executeRefund(deps, { tenant_id: T, aggregate_id: refundId });
+const poll = (deps: RefundJobDeps, refundId: string) =>
+  pollRefund(deps, { tenant_id: T, aggregate_id: refundId });
 const refundRow = async (id: string) =>
   (await run((trx) => getRefund(trx, T, id))) as NonNullable<Awaited<ReturnType<typeof getRefund>>>;
 
@@ -434,7 +447,7 @@ describe('BR-RF-01 refund before FX', () => {
       amount: { minor: 50300n, currency: 'GBP' },
     });
     // The poll asks the provider by our reference and settles what it says is paid.
-    await execute(deps, refund.id);
+    await poll(deps, refund.id);
     expect(await refundRow(refund.id)).toMatchObject({ status: 'SETTLED' });
     expect(spy).toHaveBeenCalledTimes(1);
   });
@@ -634,8 +647,10 @@ describe('Review-1 replays', () => {
     const card = scriptedCard();
     const deps = jobDeps(card.port);
     await execute(deps, a.refund.id);
-    await execute(deps, a.refund.id); // the same message delivered again: asks, never calls again
+    const chains = polls.length;
+    await execute(deps, a.refund.id); // the same message delivered again: does nothing at all
     expect(card.refund).toHaveBeenCalledTimes(1);
+    expect(polls).toHaveLength(chains);
 
     await onRefundCallback(deps, `RF-${id}-1`, 'SETTLED');
     await onRefundCallback(deps, `RF-${id}-1`, 'SETTLED');
@@ -706,13 +721,12 @@ describe('BR-RF-06 refusals', () => {
 
   it('a transfer whose payout is in flight, unknown or paid is not refunded (rule 7, BR-TR-24)', async () => {
     const base = {
-      funds_received_at: new Date(),
       fx_booked_at: new Date(),
       pay_in_method: 'CARD',
       payment_intent_id: 'i',
     } as const;
     const refundPending = { ...base, status: 'REFUND_PENDING' } as const;
-    expect(isRefundBlocked(refundPending, [], 'STAFF')).toBe(false);
+    expect(isRefundBlocked(refundPending, [], 'STAFF', 1n)).toBe(false);
     for (const attempt of [
       'SUBMITTING',
       'SUBMITTED',
@@ -721,7 +735,7 @@ describe('BR-RF-06 refusals', () => {
       'RETURNED',
       'FAILED',
     ]) {
-      expect(isRefundBlocked(refundPending, [attempt], 'STAFF')).toBe(true);
+      expect(isRefundBlocked(refundPending, [attempt], 'STAFF', 1n)).toBe(true);
     }
     for (const status of [
       'COMPLETED',
@@ -734,16 +748,19 @@ describe('BR-RF-06 refusals', () => {
       'REJECTED',
       'FX_BOOKED',
     ] as const) {
-      expect(isRefundBlocked({ ...base, status }, [], 'STAFF')).toBe(true);
+      expect(isRefundBlocked({ ...base, status }, [], 'STAFF', 1n)).toBe(true);
     }
+    // Nothing received (or all of it already refunded): nothing can go back.
+    expect(isRefundBlocked(refundPending, [], 'STAFF', 0n)).toBe(true);
     // After FX only a person decides; before FX a card refund needs its payment.
-    expect(isRefundBlocked(refundPending, [], 'SYSTEM')).toBe(true);
-    expect(isRefundBlocked({ ...refundPending, fx_booked_at: null }, [], 'SYSTEM')).toBe(false);
+    expect(isRefundBlocked(refundPending, [], 'SYSTEM', 1n)).toBe(true);
+    expect(isRefundBlocked({ ...refundPending, fx_booked_at: null }, [], 'SYSTEM', 1n)).toBe(false);
     expect(
       isRefundBlocked(
         { ...refundPending, fx_booked_at: null, payment_intent_id: null },
         [],
         'STAFF',
+        1n,
       ),
     ).toBe(true);
   });
@@ -768,7 +785,9 @@ describe('BR-RF-06 refusals', () => {
     await execute(jobDeps(card.port), refundId);
     expect(card.refund).not.toHaveBeenCalled();
     expect(await lines(id, 'REFUND_BEFORE_FX')).toEqual([]);
-    expect(await refundRow(refundId)).toMatchObject({ status: 'APPROVED', postingJournalId: null });
+    // Closed, not left APPROVED: a stuck row would block every later refund (one open per transfer).
+    expect(await refundRow(refundId)).toMatchObject({ status: 'REJECTED', postingJournalId: null });
+    expect(await openRefund_(id)).toBeNull();
     expect(alerts().some((a) => a.includes('refund.not_allowed'))).toBe(true);
   });
 
@@ -803,7 +822,7 @@ describe('BR-RF-06 refusals', () => {
     await execute(jobDeps(card.port), refund.id);
     expect(card.refund).not.toHaveBeenCalled();
     expect(await refundRow(refund.id)).toMatchObject({
-      status: 'APPROVED',
+      status: 'REJECTED',
       postingJournalId: null,
     });
     expect(alerts().some((a) => a.includes('refund.reversed_journal'))).toBe(true);
@@ -908,9 +927,13 @@ describe('rule 7 unknown outcomes', () => {
     expect(polls).toEqual([{ refundId: refund.id, delay: 60 }]);
     expect(alerts().some((a) => a.includes('refund.unknown'))).toBe(true);
 
-    // The poll asks by our reference. "Not found" is not permission to call again.
+    // A redelivered refund.approved message neither asks nor starts another poll chain: only
+    // refund.poll messages ask, by our reference. "Not found" is not permission to call again.
     await execute(deps, refund.id);
-    await execute(deps, refund.id);
+    expect(card.getRefund).not.toHaveBeenCalled();
+    expect(polls).toHaveLength(1);
+    await poll(deps, refund.id);
+    await poll(deps, refund.id);
     expect(card.getRefund).toHaveBeenCalledWith(`RF-${id}-1`);
     expect(card.refund).toHaveBeenCalledTimes(1);
     expect(await refundRow(refund.id)).toMatchObject({ status: 'UNKNOWN', checks: 2 });
@@ -918,7 +941,7 @@ describe('rule 7 unknown outcomes', () => {
 
     // Once the acquirer says it was paid, the refund settles.
     answer = 'SETTLED';
-    await execute(deps, refund.id);
+    await poll(deps, refund.id);
     expect(await refundRow(refund.id)).toMatchObject({ status: 'SETTLED' });
     expect(card.refund).toHaveBeenCalledTimes(1);
     await everyJournalBalances();
@@ -978,6 +1001,124 @@ describe('BR-RF-07 limits', () => {
     });
     expect(await statusOf(id)).toBe('REFUNDED');
     await everyJournalBalances();
+  });
+});
+
+/** A card payment of 200.00 that fell short of what was due: the transfer waits for a top-up. */
+const underpaid = (received = 20_000n, send = 50_000) => funded('CARD', false, { received, send });
+
+describe('I1 the transfer reaches REFUNDED when nothing more can be refunded', () => {
+  it('I1 after FX with the fee kept: £500.00 back ends REFUNDED and offers no second refund', async () => {
+    const id = await cancelledAfterFx('CARD');
+    const { refund } = await startAsStaff(id);
+    const row = await refundRow(refund.id);
+    await run((trx) =>
+      import('../modules/payments').then((m) => m.setRefundRate(trx, row, '1976')),
+    );
+    const card = scriptedCard();
+    const deps = jobDeps(card.port, { refundFee: async () => false });
+    await execute(deps, refund.id);
+    expect(await refundRow(refund.id)).toMatchObject({
+      refundedMinor: 50000n,
+      status: 'SUBMITTED',
+    });
+    await onRefundCallback(deps, `RF-${id}-1`, 'SETTLED');
+    expect(await refundRow(refund.id)).toMatchObject({ status: 'SETTLED' });
+    // The £3.00 fee stays with us, yet the customer has had everything they are owed.
+    expect(await statusOf(id)).toBe('REFUNDED');
+    expect(await openRefund_(id)).toBeNull();
+    expect(await code(startAsStaff(id))).toMatch(/^INVALID_STATE_TRANSITION/);
+    await everyJournalBalances();
+  });
+
+  it('I1 a refund of everything received ends REFUNDED although less than the total was paid', async () => {
+    const id = await underpaid();
+    await move(id, 'customerChoseRefund', 'REFUND_PENDING');
+    const { refund } = await run((trx) =>
+      startRefund(trx, staffCtx, id, request({ initiator: 'CUSTOMER' }), { policy: POLICY }),
+    );
+    const card = scriptedCard();
+    const deps = jobDeps(card.port);
+    await execute(deps, refund.id);
+    await onRefundCallback(deps, `RF-${id}-1`, 'SETTLED');
+    expect(await statusOf(id)).toBe('REFUNDED');
+    await everyJournalBalances();
+  });
+});
+
+describe('I2 an underpaid transfer can be refunded', () => {
+  it('I2 the customer chose a refund while waiting for a top-up: P-08 posts what was received, the card gets it back', async () => {
+    const id = await underpaid();
+    expect(await statusOf(id)).toBe('AWAITING_TOP_UP');
+    await move(id, 'customerChoseRefund', 'REFUND_PENDING');
+    await run((trx) =>
+      startRefundFromEvent(
+        trx,
+        { event_type: 'transfer.customer_chose_refund', tenant_id: T, aggregate_id: id },
+        POLICY,
+      ),
+    );
+    const refund = await openRefund_(id);
+    if (!refund) throw new Error('no refund was started');
+    expect(refund).toMatchObject({ kind: 'FULL', initiatedByType: 'CUSTOMER', status: 'APPROVED' });
+    const card = scriptedCard();
+    await execute(jobDeps(card.port), refund.id);
+    expect(await lines(id, 'REFUND_BEFORE_FX')).toEqual([
+      'CREDIT REFUND_PAYABLE:T:GBP 20000',
+      'DEBIT TRANSFER_PAYABLE:T:GBP 20000',
+    ]);
+    expect(card.refund.mock.calls[0]?.[0]).toMatchObject({ amount: { minor: 20000n } });
+    await everyJournalBalances();
+  });
+
+  it('I2 the 48 h decision timeout refunds an underpaid transfer too', async () => {
+    const id = await underpaid();
+    await move(id, 'decisionTimeout', 'REFUND_PENDING');
+    await run((trx) =>
+      startRefundFromEvent(
+        trx,
+        { event_type: 'transfer.decision_timeout', tenant_id: T, aggregate_id: id },
+        POLICY,
+      ),
+    );
+    const refund = await openRefund_(id);
+    expect(refund).toMatchObject({ initiatedByType: 'SYSTEM', status: 'APPROVED' });
+  });
+});
+
+describe('I3 limits come from the ledger, not from the quote', () => {
+  it('I3 a partial refund above what the ledger received is refused up front; none is left stuck', async () => {
+    const id = await underpaid();
+    await move(id, 'customerChoseRefund', 'REFUND_PENDING');
+    // Above the 200.00 received, below the 503.00 the quote says.
+    expect(await code(startAsStaff(id, { kind: 'PARTIAL', amountMinor: 20001n }))).toMatch(
+      /^VALIDATION_FAILED/,
+    );
+    expect(await openRefund_(id)).toBeNull();
+    const ok = await startAsStaff(id, { kind: 'PARTIAL', amountMinor: 20000n });
+    expect(ok.refund.status).toBe('APPROVED');
+  });
+
+  it('I3 the threshold looks at what will be refunded: 200.00 received of a 1,503.20 quote needs no second approver', async () => {
+    const id = await underpaid(20_000n, 150_000);
+    await move(id, 'customerChoseRefund', 'REFUND_PENDING');
+    const { refund } = await startAsStaff(id);
+    expect(refund).toMatchObject({ approvalRequired: false, status: 'APPROVED' });
+  });
+});
+
+describe('callbacks', () => {
+  it('a callback for another amount is alerted and settles nothing; the poll decides', async () => {
+    const id = await cancelledBeforeFx('CARD');
+    const { refund } = await startAsStaff(id);
+    const card = scriptedCard();
+    const deps = jobDeps(card.port);
+    await execute(deps, refund.id);
+    await onRefundCallback(deps, `RF-${id}-1`, 'SETTLED', { minor: 100n, currency: 'GBP' });
+    expect(await refundRow(refund.id)).toMatchObject({ status: 'SUBMITTED' });
+    expect(alerts().some((a) => a.includes('refund.callback_amount_mismatch'))).toBe(true);
+    await onRefundCallback(deps, `RF-${id}-1`, 'SETTLED', { minor: 50300n, currency: 'GBP' });
+    expect(await refundRow(refund.id)).toMatchObject({ status: 'SETTLED' });
   });
 });
 

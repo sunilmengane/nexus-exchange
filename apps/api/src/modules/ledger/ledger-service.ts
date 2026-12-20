@@ -450,12 +450,31 @@ async function matchedIntoTransfer<DB>(
   return BigInt(rows[0]?.total ?? '0');
 }
 
+/**
+ * What can still be refunded for a transfer: received (its own pay-ins plus suspense matched into
+ * it) less what refunds already owe, from the ledger. A tenant session (withTenant) gets its own
+ * tenant's answer only; a worker (withPlatform) may ask for any tenant. P6-04.
+ */
+async function refundableMinor<DB>(
+  trx: Transaction<DB>,
+  tenantId: string,
+  transferId: string,
+  currency: CurrencyCode,
+): Promise<bigint> {
+  const { rows } = await sql<{ total: string }>`
+    select ledger.refundable_minor(${tenantId}::uuid, ${transferId}, ${currency})::text as total`.execute(
+    trx,
+  );
+  return BigInt(rows[0]?.total ?? '0');
+}
+
 /** CLAUDE.md rule 2: post only through LedgerService.post() (and postPlatform for platform work). */
 export const LedgerService = {
   balance,
   referenceTotal,
   journalByKey,
   matchedIntoTransfer,
+  refundableMinor,
   post,
   postPlatform,
   resolveAccount,

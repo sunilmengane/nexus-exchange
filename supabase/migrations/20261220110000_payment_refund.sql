@@ -113,7 +113,7 @@ begin
     raise exception 'refund % was changed by someone else', old.id using errcode = '40001';
   end if;
   if new.status is distinct from old.status and (old.status || '>' || new.status) not in (
-    'PENDING_APPROVAL>APPROVED', 'PENDING_APPROVAL>REJECTED', 'APPROVED>SUBMITTING',
+    'PENDING_APPROVAL>APPROVED', 'PENDING_APPROVAL>REJECTED', 'APPROVED>SUBMITTING', 'APPROVED>REJECTED',
     'SUBMITTING>SUBMITTED', 'SUBMITTING>SETTLED', 'SUBMITTING>UNKNOWN', 'SUBMITTING>FAILED',
     'UNKNOWN>SUBMITTED', 'UNKNOWN>FAILED', 'SUBMITTED>SETTLED', 'SUBMITTED>FAILED',
     'FAILED>APPROVED'
