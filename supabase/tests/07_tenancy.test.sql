@@ -4,7 +4,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(13);
+select plan(21);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country, status) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'Brand A Ltd', 'Brand A', 'GB', 'LIVE'),
@@ -36,6 +36,35 @@ select throws_ok(
 );
 update tenancy.tenant set brand_name = 'Brand A plc' where slug = 'brand-a';
 select is((select version from tenancy.tenant where slug = 'brand-a'), 1, 'an update bumps the version');
+
+-- C7-09 (OQ-73, review M5): a real tenant never has a loopback, local or IP-literal host name, so a
+-- card return URL cannot be pointed at one. Demo tenants (the local seed) may.
+insert into tenancy.tenant (id, slug, legal_name, brand_name, country, status, is_demo) values
+  ('c0000000-0000-4000-8000-00000000000c', 'demo-c', 'Demo C Ltd', 'Demo C', 'GB', 'LIVE', true);
+select throws_ok(
+  $$ insert into tenancy.tenant_domain (tenant_id, hostname, type) values ('a0000000-0000-4000-8000-00000000000a', 'localhost', 'CUSTOM') $$,
+  '23514', null, 'a real tenant cannot have localhost as a domain');
+select throws_ok(
+  $$ insert into tenancy.tenant_domain (tenant_id, hostname, type) values ('a0000000-0000-4000-8000-00000000000a', 'app.localhost', 'CUSTOM') $$,
+  '23514', null, 'a real tenant cannot have a .localhost domain');
+select throws_ok(
+  $$ insert into tenancy.tenant_domain (tenant_id, hostname, type) values ('a0000000-0000-4000-8000-00000000000a', '127.0.0.1', 'CUSTOM') $$,
+  '23514', null, 'a real tenant cannot have an IP address as a domain');
+select throws_ok(
+  $$ insert into tenancy.tenant_domain (tenant_id, hostname, type) values ('a0000000-0000-4000-8000-00000000000a', '10.1.2.3', 'CUSTOM') $$,
+  '23514', null, 'a private IP address is refused too');
+select throws_ok(
+  $$ update tenancy.tenant_domain set hostname = 'localhost' where hostname = 'pay.brand-a.test' $$,
+  '23514', null, 'renaming a real tenant domain to localhost is refused');
+select lives_ok(
+  $$ insert into tenancy.tenant_domain (tenant_id, hostname, type) values ('b0000000-0000-4000-8000-00000000000b', 'app2.brand-b.test', 'CUSTOM') $$,
+  'an ordinary host name is accepted');
+select lives_ok(
+  $$ insert into tenancy.tenant_domain (tenant_id, hostname, type) values ('c0000000-0000-4000-8000-00000000000c', '192.168.0.9', 'SUBDOMAIN') $$,
+  'a demo tenant may use an IP host (the local seed uses localhost)');
+select lives_ok(
+  $$ insert into tenancy.tenant_domain (tenant_id, hostname, type) values ('c0000000-0000-4000-8000-00000000000c', 'demo.localhost', 'SUBDOMAIN') $$,
+  'a demo tenant may use a .localhost host');
 
 -- app_user in tenant A's context, like withTenant(). The grants roll back.
 grant app_user to postgres;

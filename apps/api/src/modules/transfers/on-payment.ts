@@ -1,13 +1,24 @@
-// story: C8-02, P4-01 · 07 §1.2 · 10 §3 P-01 · BR-TR-11, BR-TR-12, BR-TR-15 · rules 2, 3, 5, 6
+// story: C8-02, P4-01, C7-09 · 07 §1.2 · 10 §3 P-01 · BR-TR-11, BR-TR-12, BR-TR-15 · rules 2, 3, 5, 6
 // What a card payment event does to its transfer. Captured: AWAITING_PAYMENT -> PAYMENT_PROCESSING
 // -> FUNDS_RECEIVED and the pay-in posted to the ledger, in one transaction. Failed: back to
 // AWAITING_PAYMENT (EXPIRED once the lock has passed). The stored payment intent is the source of
 // truth, not the event payload. Every check reads the current state first, so a repeat is a no-op.
 // Anything that should not happen is logged as an alert for Ops; nothing is posted for it.
+//
+// Funds that settle after the quote lock (BR-TR-12, C7-09): the customer's current rate Rc is
+// worked out from fresh rates fetched BEFORE the transaction opens (handlePaymentEvent: no provider
+// call inside a transaction). Within the tolerance (setting limits.requote_tolerance_bps) the
+// transfer continues at the locked rate, with alert transfer.settled_after_lock. Beyond it the money
+// is received and posted (P-01) but the transfer waits for the customer: fundsSettled ->
+// REQUOTE_REQUIRED, and the decision timer is set from that event (schedule-timers.ts). With no
+// usable current rate the message fails and dead-letters: nothing moves and Ops decides.
+import { withinRequoteTolerance } from '@nexus/core';
 import { LedgerService } from '../ledger';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
+import type { FxRatePort } from '../integrations';
 import { hasLivePayment, paymentFacts, type PaymentFacts } from '../payments';
-import { quoteLockExpiresAt } from '../pricing';
+import { readSetting } from '../platform-settings';
+import { currentCustomerRate, quoteLockExpiresAt, repriceBasis } from '../pricing';
 import { advanceTransfer } from './advance';
 
 export interface PaymentEvent {
@@ -69,12 +80,17 @@ async function postPayIn(
   });
 }
 
+/** What a late capture needs besides the database: today's customer rate, from fresh rates. */
+export interface LateSettlement {
+  readonly currentRate: string;
+}
+
 async function captured(
   trx: Transaction<unknown>,
   ctx: TenantContext,
   transfer: TransferRow,
   intent: PaymentFacts,
-  mock: boolean,
+  late: LateSettlement | undefined,
 ): Promise<void> {
   const { id, status } = transfer;
   if (status === 'CANCELLED' || status === 'EXPIRED') {
@@ -103,17 +119,24 @@ async function captured(
   }
 
   const lockEnds = await quoteLockExpiresAt(trx, ctx.tenantId, transfer.quote_id);
-  if (!lockEnds || !intent.capturedAt || intent.capturedAt > lockEnds) {
+  let outcome: 'FUNDS_RECEIVED' | 'REQUOTE_REQUIRED' = 'FUNDS_RECEIVED';
+  if (isLate(lockEnds, intent)) {
     alert('transfer.settled_after_lock', ctx.tenantId, intent.id, id);
-    // BR-TR-12's tolerance and requote branches are not built (OQ-69). Outside mock mode the
-    // message fails and dead-letters, so Ops decides; nothing moves.
-    if (!mock) throw new Error('funds settled after the quote lock: not supported yet');
+    // No usable current rate (or no way to price one): the message fails and dead-letters, so Ops
+    // decides. Nothing has moved or posted.
+    if (!late) throw new Error('funds settled after the quote lock without a current rate');
+    const basis = await repriceBasis(trx, ctx.tenantId, transfer.quote_id);
+    if (!basis) throw new Error('funds settled after the quote lock: no rate safety to price with');
+    const tolerance = await readSetting(trx, 'limits.requote_tolerance_bps');
+    if (!withinRequoteTolerance(basis.lockedRate, late.currentRate, tolerance)) {
+      outcome = 'REQUOTE_REQUIRED';
+    }
   }
 
   if (status === 'AWAITING_PAYMENT') {
     await advanceTransfer(trx, ctx, id, 'payInInitiated', 'PAYMENT_PROCESSING');
   }
-  const funded = await advanceTransfer(trx, ctx, id, 'fundsSettled', 'FUNDS_RECEIVED', undefined, {
+  const funded = await advanceTransfer(trx, ctx, id, 'fundsSettled', outcome, undefined, {
     paymentIntentId: intent.id,
   });
   if (!funded) throw new Error('transfer could not be funded');
@@ -136,14 +159,18 @@ async function failed(
   await advanceTransfer(trx, ctx, transfer.id, 'paymentFailed', to);
 }
 
+/** BR-TR-12: no lock to compare with, or captured after it ended, is late. */
+const isLate = (lockEnds: Date | null, intent: PaymentFacts) =>
+  !lockEnds || !intent.capturedAt || intent.capturedAt > lockEnds;
+
 /**
  * Handles payment.captured and payment.failed for transfers. `trx` is the worker's app_platform
- * transaction; `mock` is CONNECTOR_MODE=mock.
+ * transaction; `late` is given when the capture was after the lock (see handlePaymentEvent).
  */
 export async function onPaymentEvent(
   trx: Transaction<unknown>,
   event: PaymentEvent,
-  { mock }: { readonly mock: boolean },
+  { late }: { readonly late?: LateSettlement } = {},
 ): Promise<void> {
   const tenantId = event.tenant_id;
   const intentId = event.payload['paymentIntentId'];
@@ -164,6 +191,46 @@ export async function onPaymentEvent(
   }
 
   const ctx: TenantContext = { tenantId, actorType: 'SYSTEM', actorId: null };
-  if (event.event_type === 'payment.captured') await captured(trx, ctx, transfer, intent, mock);
+  if (event.event_type === 'payment.captured') await captured(trx, ctx, transfer, intent, late);
   else if (event.event_type === 'payment.failed') await failed(trx, ctx, transfer);
+}
+
+export interface PaymentEventDeps {
+  readonly rates: FxRatePort;
+  /** The worker's app_platform transactions. */
+  readonly transaction: <T>(fn: (trx: Transaction<unknown>) => Promise<T>) => Promise<T>;
+  readonly now?: () => Date;
+}
+
+/**
+ * The worker's entry: a capture that arrived after its quote lock is priced from fresh rates first
+ * (outside any transaction), then the event is applied in one transaction. Any other event goes
+ * straight to the transaction. Safe to run again: onPaymentEvent reads the current state first.
+ */
+export async function handlePaymentEvent(
+  deps: PaymentEventDeps,
+  event: PaymentEvent,
+): Promise<void> {
+  let late: LateSettlement | undefined;
+  const tenantId = event.tenant_id;
+  const intentId = event.payload['paymentIntentId'];
+  if (event.event_type === 'payment.captured' && tenantId && typeof intentId === 'string') {
+    const basis = await deps.transaction(async (trx) => {
+      const intent = await paymentFacts(trx, tenantId, intentId);
+      if (!intent || intent.purpose !== 'TRANSFER') return null;
+      const { rows } = await sql<{ status: string; quote_id: string }>`
+        select status, quote_id from transfer.transfer
+        where id = ${intent.purposeId}::uuid and tenant_id = ${tenantId}::uuid`.execute(trx);
+      const t = rows[0];
+      if (!t || (t.status !== 'AWAITING_PAYMENT' && t.status !== 'PAYMENT_PROCESSING')) return null;
+      if (intent.status !== 'CAPTURED' && intent.status !== 'SETTLED') return null;
+      if (!isLate(await quoteLockExpiresAt(trx, tenantId, t.quote_id), intent)) return null;
+      return repriceBasis(trx, tenantId, t.quote_id);
+    });
+    if (basis) {
+      const rates = await deps.rates.rates({ from: basis.from, to: basis.to });
+      late = { currentRate: currentCustomerRate(basis, rates, deps.now?.() ?? new Date()) };
+    }
+  }
+  await deps.transaction((trx) => onPaymentEvent(trx, event, late ? { late } : {}));
 }

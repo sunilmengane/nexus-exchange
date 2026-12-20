@@ -47,8 +47,11 @@ const PAY_IN_SETTING = {
 } as const;
 
 /** The 07 §1.2 moves a customer may start from each state (11 §5 Transfer.actions). */
-const CUSTOMER_ACTIONS: Partial<Record<TransferStatus, readonly ('PAY' | 'CANCEL')[]>> = {
+const CUSTOMER_ACTIONS: Partial<
+  Record<TransferStatus, readonly ('PAY' | 'CANCEL' | 'ACCEPT_REQUOTE' | 'REFUND')[]>
+> = {
   AWAITING_PAYMENT: ['PAY', 'CANCEL'],
+  REQUOTE_REQUIRED: ['ACCEPT_REQUOTE', 'REFUND'],
 };
 
 /** Transfers in these states no longer count towards the 30-day allowance. */
@@ -83,7 +86,7 @@ export interface CustomerTransferView {
   readonly send: MoneyJson;
   readonly receive: MoneyJson;
   readonly createdAt: string;
-  readonly actions: ('PAY' | 'CANCEL')[];
+  readonly actions: ('PAY' | 'CANCEL' | 'ACCEPT_REQUOTE' | 'REFUND')[];
 }
 
 export interface CreatedTransferView extends CustomerTransferView {

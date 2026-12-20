@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(14);
+select plan(18);
 
 create temporary table enc as select 'enc:v1:AAAAAAAAAAAAAAAA:BBBBBBBBBBBBBBBBBBBBBB:Q0lQSEVS'::text as v;
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
@@ -87,6 +87,29 @@ select throws_ok(
   $$ update transfer.transfer set send_minor = 1, version = version + 1
      where id = '71000000-0000-4000-8000-00000000000a' $$,
   '42501', null, 'the amounts never change');
+
+-- C11-04 · BR-TR-12: the receive amount and rate change only when the customer accepts a new rate.
+update transfer.transfer set status = 'PAYMENT_PROCESSING', last_event = 'payInInitiated', version = version + 1
+  where id = '71000000-0000-4000-8000-00000000000b';
+select throws_ok(
+  $$ update transfer.transfer set receive_minor = receive_minor - 1, version = version + 1
+     where id = '71000000-0000-4000-8000-00000000000b' $$,
+  '42501', null, 'the receive amount does not change on its own');
+update transfer.transfer set status = 'REQUOTE_REQUIRED', last_event = 'fundsSettled', version = version + 1
+  where id = '71000000-0000-4000-8000-00000000000b';
+select throws_ok(
+  $$ update transfer.transfer set receive_minor = receive_minor - 1, version = version + 1
+     where id = '71000000-0000-4000-8000-00000000000b' $$,
+  '42501', null, 'nor while it waits for the customer');
+select throws_ok(
+  $$ update transfer.transfer set status = 'FUNDS_RECEIVED', last_event = 'requoteAccepted', send_minor = send_minor + 1,
+       version = version + 1 where id = '71000000-0000-4000-8000-00000000000b' $$,
+  '42501', null, 'accepting a new rate never changes what was sent');
+select lives_ok(
+  $$ update transfer.transfer set status = 'FUNDS_RECEIVED', last_event = 'requoteAccepted',
+       receive_minor = receive_minor - 1, customer_rate = customer_rate - 1, version = version + 1
+     where id = '71000000-0000-4000-8000-00000000000b' $$,
+  'accepting a new rate links the new receive amount and rate');
 
 grant app_user to postgres;
 grant usage on schema extensions to app_user;

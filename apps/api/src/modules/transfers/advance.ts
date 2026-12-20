@@ -15,6 +15,12 @@ import { recordAudit, type AuditDb } from '../audit';
 
 export interface TransferPatch {
   readonly paymentIntentId?: string;
+  /** requoteAccepted only (BR-TR-12): the new quote snapshot, its receive amount and rate. */
+  readonly requote?: {
+    readonly quoteId: string;
+    readonly receiveMinor: bigint;
+    readonly customerRate: string;
+  };
   /** A reason for the audit event only: never stored on the transfer or its history (rule 12). */
   readonly auditReason?: string;
 }
@@ -40,6 +46,9 @@ export async function advanceTransfer(
     update transfer.transfer set status = ${move.to}, last_event = ${move.event},
       version = version + 1, status_reason = ${reason ?? null},
       payment_intent_id = coalesce(${patch.paymentIntentId ?? null}::uuid, payment_intent_id),
+      quote_id = coalesce(${patch.requote?.quoteId ?? null}::uuid, quote_id),
+      receive_minor = coalesce(${patch.requote?.receiveMinor.toString() ?? null}::bigint, receive_minor),
+      customer_rate = coalesce(${patch.requote?.customerRate ?? null}::numeric, customer_rate),
       funds_received_at = case when ${move.to} = 'FUNDS_RECEIVED'
         then coalesce(funds_received_at, now()) else funds_received_at end,
       fx_booked_at = case when ${move.to} = 'FX_BOOKED'

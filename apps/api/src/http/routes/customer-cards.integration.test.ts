@@ -81,6 +81,7 @@ async function pay(who: keyof typeof PEOPLE, card: { token: string; save: boolea
       amount: { minor: 50300n, currency: 'GBP' },
       card,
       returnUrl: 'http://localhost:3000/send/pay/card',
+      returnUrlPolicy: { domains: [], localDevelopment: true },
     },
     { creditAllowed: false, declinesBeforeBlock: 3 },
     (fn) =>

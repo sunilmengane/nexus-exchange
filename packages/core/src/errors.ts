@@ -42,6 +42,11 @@ export const ERRORS = define({
   CORRIDOR_PAUSED: { status: 503, title: 'Corridor paused' },
   RATES_UNAVAILABLE: { status: 503, title: 'Rates unavailable' },
   QUOTE_EXPIRED: { status: 409, title: 'Quote expired' },
+  /**
+   * C11-04 · BR-TR-12: the new rate got worse than the amount the customer agreed to. Nothing was
+   * stored; `newReceiveMinor`, `newReceiveCurrency` and `newRate` are the fresh offer (no reasons).
+   */
+  REQUOTE_CHANGED: { status: 409, title: 'The new rate changed' },
   QUOTE_ALREADY_USED: { status: 409, title: 'Quote already used' },
   EXPOSURE_CAP_REACHED: { status: 503, title: 'Temporarily unavailable' },
   PROMO_INVALID: { status: 422, title: 'Promo code not valid' },

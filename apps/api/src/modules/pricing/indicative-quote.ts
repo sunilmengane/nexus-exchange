@@ -389,3 +389,39 @@ export async function prepareQuoteLock(
     );
   };
 }
+
+/**
+ * C11-04 · BR-TR-12: a new LOCKED snapshot for money that has already arrived (the customer chose
+ * "accept the new rate"). Same send amount and pay-in method as the transfer; priced from fresh
+ * rates fetched here, outside any transaction. Nothing is consumed: no indicative quote is used.
+ */
+export async function prepareRequote(
+  deps: QuoteDeps,
+  ctx: TenantContext,
+  input: {
+    readonly amount: Money;
+    readonly from: CurrencyCode;
+    readonly to: CurrencyCode;
+    readonly payInMethod: string;
+  },
+): Promise<(trx: Transaction<unknown>) => Promise<{ view: QuoteView; snapshot: QuoteSnapshot }>> {
+  if (!ctx.customerId) throw new AppError('FORBIDDEN');
+  const now = deps.now?.() ?? new Date();
+  const rates = await deps.rates.rates({ from: input.from, to: input.to });
+  const limits = await platformLimits(deps.settings);
+  return (trx) =>
+    priceAndStore(
+      trx,
+      ctx,
+      {
+        amount: input.amount,
+        from: input.from,
+        to: input.to,
+        mode: 'SEND',
+        payInMethod: input.payInMethod,
+      },
+      rates,
+      limits,
+      now,
+    );
+}

@@ -11,9 +11,9 @@
 //      REQUIRES_ACTION card intent for the same purpose is cancelled first: the customer is trying
 //      another card), audit;
 //   4. the acquirer, outside any transaction, with the intent id as the deterministic reference
-//      (rule 5). A timeout leaves the intent CREATED, never a second charge (EC-PI-08). Nothing
-//      settles it yet: card webhooks are not wired to the intake and nothing calls getPayment
-//      (OQ-71, blocks live pay-in);
+//      (rule 5). A timeout leaves the intent CREATED, never a second charge (EC-PI-08). The
+//      outbox event payment.card_started sets a delayed status check (card-check.ts: getPayment by
+//      our reference), and the acquirer's webhooks arrive through the intake (card-webhook.ts);
 //   5. one transaction: CAPTURED (funds received, BR-TR-15), REQUIRES_ACTION (3-D Secure redirect)
 //      or FAILED with the decline recorded. Each move writes payment.<event> to the outbox.
 // The fee never depends on the method (BR-PI-07): the amount comes from the caller's quote.
@@ -31,6 +31,7 @@ import { customerLegalName } from '../customers';
 import type { CardDetails, CardPaymentResult, CardPort } from '../integrations';
 import { encryptField, type TenantKeys } from '../../security';
 import { CARD_FIELD, loadCard, saveCard } from './cards';
+import { assertReturnUrlAllowed, type ReturnUrlPolicy } from './return-url';
 import { lockIntent, moveIntent, recentDeclines, recordDecline } from './intent-moves';
 
 export type CardChoice =
@@ -44,6 +45,8 @@ export interface CardPaymentInput {
   readonly amount: Money | ((trx: Transaction<unknown>) => Promise<Money>);
   readonly card: CardChoice;
   readonly returnUrl: string;
+  /** OQ-73: the page may only be on one of the tenant's verified domains. */
+  readonly returnUrlPolicy: ReturnUrlPolicy;
 }
 
 /** Settings read by the caller (rule 10): payin.credit and limits.card_declines_block. */
@@ -65,7 +68,7 @@ export type CardPaymentOutcome =
       readonly paymentIntentId: string;
       readonly retryAfter: Date | null;
     }
-  /** The acquirer did not answer: the intent stays CREATED (EC-PI-08, OQ-71). */
+  /** The acquirer did not answer: the intent stays CREATED until the check resolves it (EC-PI-08). */
   | { readonly status: 'PROCESSING'; readonly paymentIntentId: string };
 
 type Run = <T>(fn: (trx: Transaction<unknown>, keys: TenantKeys) => Promise<T>) => Promise<T>;
@@ -162,6 +165,14 @@ async function prepare(
   const intentId = rows[0]?.id;
   if (!intentId) throw new AppError('INTERNAL_ERROR');
 
+  // EC-PI-08: the worker sets a delayed check from this event (card-check.ts), so a payment the
+  // acquirer never answers does not stay unconfirmed forever.
+  await sql`
+    insert into jobs.outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+    values (${ctx.tenantId}, 'payment_intent', ${intentId}, 'payment.card_started',
+            ${JSON.stringify({ paymentIntentId: intentId, purpose: input.purpose })}::jsonb)`.execute(
+    trx,
+  );
   await recordAudit(trx as Transaction<AuditDb>, ctx, meta, {
     action: 'payment.card_start',
     targetType: 'payment_intent',
@@ -245,6 +256,8 @@ export async function startCardPayment(
   run: Run,
   now: () => Date = () => new Date(),
 ): Promise<CardPaymentOutcome> {
+  // OQ-73: refused before anything is created or sent to the acquirer.
+  assertReturnUrlAllowed(input.returnUrl, input.returnUrlPolicy);
   // Step 1: a new token is described by the acquirer before any transaction opens.
   let fresh: { token: string; details: CardDetails } | null = null;
   if ('token' in input.card) {

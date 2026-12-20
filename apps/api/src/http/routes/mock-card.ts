@@ -3,9 +3,9 @@
 //   POST /v1/internal/mocks/card/tokens     its hosted fields: a TEST card number in, a token out
 //   POST /v1/internal/mocks/card/challenge  its 3-D Secure page: pass or fail, then its webhook
 // Registered only with the mock card port (CONNECTOR_MODE=mock), which production refuses at boot.
-// Plain routes, outside the public contract. The challenge applies the signed event the way the
-// webhook processor does (parse -> intent's tenant -> applyCardEvent), so local flows complete
-// before the webhook intake is wired to cards.
+// Plain routes, outside the public contract. The challenge applies the signed event directly, the way the
+// webhook consumer does (parse -> intent's tenant -> applyCardEvent), so a local flow completes at
+// once without waiting for the worker; a real acquirer's webhooks use the intake (C7-09, OQ-71).
 import { AppError } from '@nexus/core';
 import { withTenant, type Kysely } from '@nexus/db';
 import type { Hono } from 'hono';

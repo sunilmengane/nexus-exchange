@@ -3,10 +3,19 @@ export {
   INDICATIVE_QUOTE_SECONDS,
   createIndicativeQuote,
   prepareQuoteLock,
+  prepareRequote,
   type IndicativeQuoteInput,
   type QuoteDeps,
   type QuoteLock,
   type QuoteSnapshot,
   type QuoteView,
 } from './indicative-quote';
-export { quoteLockExpiresAt, quoteRevenue, releaseQuote, type QuoteRevenue } from './quote-lock';
+export {
+  currentCustomerRate,
+  quoteLockExpiresAt,
+  quoteRevenue,
+  releaseQuote,
+  repriceBasis,
+  type QuoteRevenue,
+  type RepriceBasis,
+} from './quote-lock';

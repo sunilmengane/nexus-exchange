@@ -65,9 +65,9 @@ test.describe('customer web (signed in)', () => {
     // A valid NUBAN; the mock name check says CHINEDU NWANKWO holds it (FAKE).
     await page.getByLabel('Account number').fill('3000000018');
     await expect(page.getByText('says this account belongs to CHINEDU NWANKWO')).toBeVisible();
+    // P1-03 (OQ-72): saving a recipient is a 🔐 action; the code is in the mock outbox.
     const started = Date.now();
     await page.getByRole('button', { name: 'Save and continue' }).click();
-    // P1-03: adding a recipient asks for the code emailed to the customer (mock outbox).
     await expect(page.getByRole('heading', { name: 'Confirm it is you' })).toBeVisible();
     await page
       .getByLabel('6-digit code')

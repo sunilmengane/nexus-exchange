@@ -5,9 +5,14 @@ import { sql, type Kysely, type Transaction } from '@nexus/db';
 import { withPlatform } from '@nexus/db/platform';
 import { randomUUID } from 'node:crypto';
 import {
+  PROVIDER_EVENT_RECEIVED,
+  cardPort,
+  fxRatePort,
   fxTradePort,
   payoutPort,
   screeningPort,
+  type CardPort,
+  type FxRatePort,
   type FxTradePort,
   type PayoutPort,
   type ScreeningPort,
@@ -15,26 +20,109 @@ import {
 import {
   bookTransferFx,
   confirmPayout,
-  onPaymentEvent,
+  handlePaymentEvent,
   onTransferTimer,
   payOutTransfer,
   scheduleTransferTimers,
+  transferLockEnds,
   screenTransfer,
   type PayOutDeps,
   type PayoutPollRef,
 } from '../modules/transfers';
 import { envKeyProvider, tenantKeyring, type TenantKeyring } from '../security';
 import { onTimer, TIMER_EVENT } from '../modules/jobs';
+import {
+  CARD_CHECK_EVENT,
+  CARD_STARTED_EVENT,
+  checkUnconfirmedCardPayment,
+  type CardCheckDeps,
+  processCardProviderEvent,
+  scheduleCardCheck,
+} from '../modules/payments';
 import { readSetting } from '../modules/platform-settings';
 import type { Consumer, HandleConsumer, RunConsumer } from './drain';
 
-/** A card payment funds (or releases) its transfer. */
-export function paymentConsumer(connectorMode: () => string | undefined): HandleConsumer {
+/**
+ * A card payment funds (or releases) its transfer. A capture after the quote lock is priced from
+ * fresh rates first (BR-TR-12), which is a provider call, so this owns its transactions.
+ */
+export function paymentConsumer(deps: { rates: () => FxRatePort; now?: () => Date }): RunConsumer {
   return {
     name: 'transfer.on-payment',
     queue: 'q_transfer_steps',
     eventTypes: ['payment.captured', 'payment.failed'],
-    handle: (event, trx) => onPaymentEvent(trx, event, { mock: connectorMode() === 'mock' }),
+    run: (event, db) =>
+      handlePaymentEvent(
+        {
+          rates: deps.rates(),
+          transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
+          ...(deps.now ? { now: deps.now } : {}),
+        },
+        event,
+      ),
+  };
+}
+
+/**
+ * EC-PI-08: a started card payment gets a delayed status check, set `payments.card_unconfirmed_minutes`
+ * after it started (rule 6: a delayed message, not a timer in memory).
+ */
+export function cardCheckSchedulerConsumer(): HandleConsumer {
+  return {
+    name: 'payment.schedule-card-check',
+    queue: 'q_payment_events',
+    eventTypes: [CARD_STARTED_EVENT],
+    handle: async (event, trx) => {
+      if (!event.tenant_id) return;
+      const minutes = await readSetting(trx, 'payments.card_unconfirmed_minutes');
+      await scheduleCardCheck(
+        trx,
+        { tenantId: event.tenant_id, intentId: event.aggregate_id, delaySeconds: minutes * 60 },
+        () => new Date(event.created_at),
+      );
+    },
+  };
+}
+
+/** A due check: the acquirer is asked about the payment by our reference (never assumed). */
+export function cardCheckConsumer(deps: {
+  card: () => CardPort;
+  now?: () => Date;
+  /** Test seam: where the price lock end comes from (default: the transfer's quote). */
+  lockEnds?: CardCheckDeps['lockEnds'];
+}): RunConsumer {
+  return {
+    name: 'payment.card-check',
+    queue: 'q_payment_events',
+    eventTypes: [CARD_CHECK_EVENT],
+    run: (event, db) =>
+      checkUnconfirmedCardPayment(
+        {
+          card: deps.card(),
+          transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
+          lockEnds: deps.lockEnds ?? transferLockEnds,
+          maxHours: (trx) => readSetting(trx, 'payments.card_unconfirmed_max_hours'),
+          ...(deps.now ? { now: deps.now } : {}),
+        },
+        event,
+      ),
+  };
+}
+
+/** A verified card acquirer webhook, stored once by the intake, is applied to its payment (BR-PI-05). */
+export function cardWebhookConsumer(deps: { card: () => CardPort }): RunConsumer {
+  return {
+    name: 'payment.card-webhook',
+    queue: 'q_payment_events',
+    eventTypes: [PROVIDER_EVENT_RECEIVED],
+    run: (event, db) =>
+      processCardProviderEvent(
+        {
+          provider: deps.card().provider,
+          transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
+        },
+        event,
+      ),
   };
 }
 
@@ -86,6 +174,7 @@ export function timerSchedulingConsumer(): HandleConsumer {
       'transfer.create',
       'transfer.funds_settled',
       'transfer.wallet_debited',
+      'transfer.requote_accepted',
       'transfer.funds_short',
     ],
     handle: (event, trx) => scheduleTransferTimers(trx, event, readSetting),
@@ -159,6 +248,17 @@ export function payoutPollConsumer(deps: PayoutConsumerDeps): RunConsumer {
 // The mock trade book lives as long as the worker instance.
 let workerTrades: FxTradePort | undefined;
 
+// One card acquirer adapter for the worker; mock mode needs the same local webhook secret as the API.
+let workerCard: CardPort | undefined;
+const cardFromEnv = () =>
+  (workerCard ??= cardPort(process.env.CONNECTOR_MODE, {
+    mockWebhookSecret: process.env.MOCK_CARD_WEBHOOK_SECRET,
+    mockChallengeUrl: process.env.MOCK_CARD_CHALLENGE_URL,
+  }));
+
+// One FX rate adapter for the worker (late settlement is priced from fresh rates, BR-TR-12).
+let workerRates: FxRatePort | undefined;
+
 // One partner adapter for the worker (the mock keeps its payouts in files).
 let workerPayouts: PayoutPort | undefined;
 const payoutsFromEnv = () => (workerPayouts ??= payoutPort(process.env.CONNECTOR_MODE));
@@ -169,7 +269,10 @@ const keyringFromEnv = () =>
   (workerKeyring ??= tenantKeyring(envKeyProvider(process.env.FIELD_ENC_KEY ?? '')));
 
 export const consumers: readonly Consumer[] = [
-  paymentConsumer(() => process.env.CONNECTOR_MODE),
+  paymentConsumer({ rates: () => (workerRates ??= fxRatePort(process.env.CONNECTOR_MODE)) }),
+  cardCheckSchedulerConsumer(),
+  cardCheckConsumer({ card: cardFromEnv }),
+  cardWebhookConsumer({ card: cardFromEnv }),
   timerSchedulingConsumer(),
   timerConsumer(),
   screeningConsumer({

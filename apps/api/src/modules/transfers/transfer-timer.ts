@@ -72,7 +72,7 @@ export async function onTransferTimer(
     case 'DECISION_TIMEOUT': {
       if (transfer.status !== timer.status) return;
       // The transfer only moves to REFUND_PENDING here: the money going back is the refund
-      // service's (Task 5 of the fail-safe plan; OQ-69 covers the top-up and requote branches).
+      // service's (Task 5 of the fail-safe plan; the choice of a refund is OQ-69).
       await advanceTransfer(
         trx,
         ctx,

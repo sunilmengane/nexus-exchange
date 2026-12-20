@@ -21,6 +21,9 @@ export function TransferActions({
   const [cancelling, setCancelling] = useState(false);
   const canPay = transfer.actions.includes('PAY');
   const canCancel = transfer.actions.includes('CANCEL');
+  // C11-04: the money arrived after the rate lock; the choice is made on M19.
+  const canAnswerRate =
+    transfer.actions.includes('ACCEPT_REQUOTE') || transfer.actions.includes('REFUND');
 
   async function cancel() {
     setCancelling(true);
@@ -39,7 +42,7 @@ export function TransferActions({
     }
   }
 
-  if (!canPay && !canCancel && !error) return null;
+  if (!canPay && !canCancel && !canAnswerRate && !error) return null;
   return (
     <div className="flex flex-col gap-2">
       {error ? (
@@ -57,6 +60,13 @@ export function TransferActions({
             })}
           >
             {t('send.pay.card', { amount: formatMoney(transfer.total) })}
+          </NextLink>
+        </Button>
+      ) : null}
+      {canAnswerRate ? (
+        <Button asChild size="lg">
+          <NextLink href={`/send/expired?transfer=${encodeURIComponent(transfer.id)}`}>
+            {t('requote.review')}
           </NextLink>
         </Button>
       ) : null}
