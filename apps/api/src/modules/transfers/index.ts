@@ -61,3 +61,11 @@ export {
   type RequoteOffer,
 } from './requote';
 export { transferLockEnds } from './lock-end';
+export {
+  postRefundAfterFx,
+  postRefundBeforeFx,
+  postRefundSettled,
+  type PostedRefund,
+  type RefundAfterFxOptions,
+  type RefundDestination,
+} from './refund-postings';
