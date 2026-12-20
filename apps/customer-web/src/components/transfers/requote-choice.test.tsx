@@ -57,6 +57,8 @@ describe('RequoteChoice (M19)', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(`/api/transfers/${ID}/requote/accept`);
     expect(init.method).toBe('POST');
+    // BR-TR-12: the amount shown is what the customer agrees to.
+    expect(JSON.parse(String(init.body))).toEqual({ expectedReceiveMinor: '94000000' });
     expect((init.headers as Record<string, string>)['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
   });
 
@@ -66,6 +68,34 @@ describe('RequoteChoice (M19)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Refund me instead' }));
     await waitFor(() => expect(router.push).toHaveBeenCalled());
     expect((fetchMock.mock.calls[0] as [string])[0]).toBe(`/api/transfers/${ID}/requote/refund`);
+  });
+
+  it('BR-TR-12: if the rate fell again, the fresh amount replaces the old and nothing is accepted', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          code: 'REQUOTE_CHANGED',
+          newReceiveMinor: '93000000',
+          newReceiveCurrency: 'NGN',
+          newRate: '1860.00',
+        }),
+        { status: 409 },
+      ),
+    );
+    fetchMock.mockResolvedValueOnce(new Response('{}', { status: 200 }));
+    show(['ACCEPT_REQUOTE', 'REFUND']);
+    await userEvent.click(screen.getByRole('button', { name: 'Use new rate and continue' }));
+    expect(await screen.findByText('₦930,000.00')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toMatch(/moved again/);
+    expect(router.push).not.toHaveBeenCalled();
+    // Confirming again sends the new figure, with a new key.
+    await userEvent.click(screen.getByRole('button', { name: 'Use new rate and continue' }));
+    await waitFor(() => expect(router.push).toHaveBeenCalled());
+    const [first, second] = fetchMock.mock.calls as [string, RequestInit][];
+    expect(JSON.parse(String(second?.[1].body))).toEqual({ expectedReceiveMinor: '93000000' });
+    expect((second?.[1].headers as Record<string, string>)['idempotency-key']).not.toBe(
+      (first?.[1].headers as Record<string, string>)['idempotency-key'],
+    );
   });
 
   it('a refusal says so, keeps the buttons and does not leave the page', async () => {

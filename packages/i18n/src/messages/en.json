@@ -594,6 +594,7 @@
   "requote.accept": "Use new rate and continue",
   "requote.refund": "Refund me instead",
   "requote.review": "Review the new rate",
+  "requote.error.changed": "The rate moved again while you were looking. Check the new amount, then confirm.",
   "requote.error.gone": "That has already been answered, or can't be answered any more.",
   "requote.gone.title": "Nothing to answer",
   "requote.gone.body": "This transfer isn't waiting for a new rate.",

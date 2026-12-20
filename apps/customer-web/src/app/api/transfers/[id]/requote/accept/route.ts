@@ -6,5 +6,6 @@ import { problem } from '../../../../../../lib/api/wire';
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const key = request.headers.get('idempotency-key');
   if (!key) return problem(400, 'VALIDATION_FAILED', 'Idempotency-Key required');
-  return answerRequote((await params).id, 'accept', key);
+  // The amount the customer was shown (BR-TR-12): the API refuses if the rate has fallen below it.
+  return answerRequote((await params).id, 'accept', key, await request.json().catch(() => null));
 }

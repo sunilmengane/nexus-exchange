@@ -32,10 +32,11 @@ export async function answerRequote(
   transferId: string,
   choice: 'accept' | 'refund',
   idempotencyKey: string,
+  body?: unknown,
 ): Promise<Response> {
   const res = await callApi(
     `/v1/customer/transfers/${encodeURIComponent(transferId)}/requote/${choice}`,
-    { method: 'POST', idempotencyKey },
+    { method: 'POST', idempotencyKey, ...(body === undefined ? {} : { body }) },
   );
   return new Response(res.status === 204 ? null : await res.text(), {
     status: res.status,

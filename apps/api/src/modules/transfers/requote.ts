@@ -5,7 +5,9 @@
 //   offer   the price at today's rate for the same amount, shown on M19; nothing is stored
 //   accept  a new LOCKED quote snapshot at today's rate is stored and linked, and the transfer
 //           moves on (requoteAccepted -> FUNDS_RECEIVED, then screening as for any funded transfer).
-//           The send amount and fee must come out exactly as before: the money paid is fixed.
+//           The send amount and fee must come out exactly as before: the money paid is fixed. The
+//           customer sends the receive amount they were shown; if the new one is lower by more than
+//           limits.requote_tolerance_bps the answer is REQUOTE_CHANGED with the fresh figure.
 //   refund  customerChoseRefund -> REFUND_PENDING. Paying the money back is the refund service's
 //           (Task 5 of the fail-safe plan); until it exists the transfer waits in REFUND_PENDING
 //           with the `transfer.customer_chose_refund` event written, which Ops can see.
@@ -15,6 +17,7 @@ import {
   AppError,
   convertFloor,
   rateDisplay,
+  withinRequoteTolerance,
   type CurrencyCode,
   type Money,
   type TransferStatus,
@@ -110,10 +113,12 @@ export async function acceptRequote(
   deps: RequoteDeps,
   ctx: TenantContext,
   id: string,
+  expectedReceiveMinor: bigint,
   run: Run,
 ): Promise<void> {
   if (!ctx.customerId) throw new AppError('FORBIDDEN');
   const first = await run((trx) => ownRequoteRow(trx, ctx, id, false));
+  const tolerance = (await deps.settings.get('limits.requote_tolerance_bps')) as number;
   const lock = await prepareRequote(
     { rates: deps.rates, settings: deps.settings, ...(deps.now ? { now: deps.now } : {}) },
     ctx,
@@ -134,6 +139,23 @@ export async function acceptRequote(
     ) {
       throw new AppError('INVALID_STATE_TRANSITION', {
         detail: 'the price changed; choose a refund or contact support',
+      });
+    }
+    // The customer agreed to the amount they were shown (M19). A fall beyond the tolerance since
+    // then is theirs to see again; a rise is theirs to keep. Throwing rolls back the new snapshot.
+    if (
+      !withinRequoteTolerance(
+        expectedReceiveMinor.toString(),
+        snapshot.receive.minor.toString(),
+        tolerance,
+      )
+    ) {
+      throw new AppError('REQUOTE_CHANGED', {
+        extra: {
+          newReceiveMinor: snapshot.receive.minor.toString(),
+          newReceiveCurrency: snapshot.receive.currency,
+          newRate: rateDisplay(snapshot.customerRate, t.receive_currency),
+        },
       });
     }
     const moved = await advanceTransfer(

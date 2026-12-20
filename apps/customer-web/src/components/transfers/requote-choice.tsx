@@ -11,12 +11,16 @@ import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import type { RequoteOffer } from '../../lib/api/requote-source';
 import type { TransferAction } from '../../lib/api/schemas';
-import { postRequoteAnswer, TransferRequestError } from '../../lib/send/transfers-client';
+import {
+  postRequoteAnswer,
+  RequoteChangedError,
+  TransferRequestError,
+} from '../../lib/send/transfers-client';
 
 export function RequoteChoice({
   transferId,
   recipientName,
-  offer,
+  offer: firstOffer,
   actions,
 }: {
   transferId: string;
@@ -25,6 +29,9 @@ export function RequoteChoice({
   actions: readonly TransferAction[];
 }) {
   const router = useRouter();
+  // BR-TR-12: the figure the customer agrees to is the one on screen; if the rate falls again
+  // before they accept, the server refuses and the fresh figure replaces it here.
+  const [offer, setOffer] = useState(firstOffer);
   const [busy, setBusy] = useState<'accept' | 'refund' | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Rule 5: a retry of the same click repeats its key, so it never answers twice.
@@ -38,10 +45,27 @@ export function RequoteChoice({
     setError(null);
     keys.current[choice] ??= crypto.randomUUID();
     try {
-      await postRequoteAnswer(transferId, choice, keys.current[choice] ?? '');
+      await postRequoteAnswer(
+        transferId,
+        choice,
+        keys.current[choice] ?? '',
+        offer.newReceive.minor,
+      );
       router.push(`/transfers/${transferId}`);
       router.refresh();
     } catch (e) {
+      if (e instanceof RequoteChangedError) {
+        // A new amount is a new request: it needs its own key.
+        keys.current.accept = null;
+        setOffer({
+          ...offer,
+          newReceive: { minor: e.newReceiveMinor, currency: offer.newReceive.currency },
+          newRate: e.newRate,
+        });
+        setError(t('requote.error.changed'));
+        setBusy(null);
+        return;
+      }
       keys.current[choice] =
         e instanceof TransferRequestError && e.status < 500 ? null : keys.current[choice];
       setError(

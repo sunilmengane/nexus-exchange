@@ -428,7 +428,7 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
     401: 'Not signed in',
     403: 'Not a customer',
     404: 'Not found: unknown transfer, or another customer’s',
-    409: 'INVALID_STATE_TRANSITION (nothing to answer), IDEMPOTENCY_KEY_REUSED or CONFLICT_VERSION',
+    409: 'INVALID_STATE_TRANSITION (nothing to answer), REQUOTE_CHANGED (accept only: the new rate fell below the amount shown; carries newReceiveMinor, newReceiveCurrency, newRate), IDEMPOTENCY_KEY_REUSED or CONFLICT_VERSION',
   };
 
   const offerRoute = createRoute({
@@ -466,6 +466,9 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
     ...problems({ ...requoteProblems, 400: 'Missing Idempotency-Key', 503: 'RATES_UNAVAILABLE' }),
   };
 
+  // M19: the receive amount the customer was shown (offer.newReceive.amountMinor).
+  const acceptBody = z.object({ expectedReceiveMinor: z.string().regex(/^[1-9]\d{0,17}$/) });
+
   const acceptRoute = createRoute({
     method: 'post',
     path: '/v1/customer/transfers/{id}/requote/accept',
@@ -476,6 +479,7 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
     request: {
       ...requoteId,
       headers: z.object({ 'idempotency-key': z.string().min(8).max(128) }),
+      body: { content: { 'application/json': { schema: acceptBody } }, required: true },
     },
     responses: answerResponses,
   });
@@ -485,8 +489,13 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
     if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
     const ctx = tenantContextOf(actor);
     const { id } = c.req.valid('param');
-    await acceptRequote({ rates: deps.rates, settings: deps.settings }, ctx, id, (fn) =>
-      run(deps, ctx)((trx) => fn(trx)),
+    const { expectedReceiveMinor } = c.req.valid('json');
+    await acceptRequote(
+      { rates: deps.rates, settings: deps.settings },
+      ctx,
+      id,
+      BigInt(expectedReceiveMinor),
+      (fn) => run(deps, ctx)((trx) => fn(trx)),
     );
     return c.json(await getCustomerTransfer(reads(deps), ctx, id, run(deps, ctx)), 200);
   });

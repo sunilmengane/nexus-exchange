@@ -6225,7 +6225,7 @@
             }
           },
           "409": {
-            "description": "INVALID_STATE_TRANSITION (nothing to answer), IDEMPOTENCY_KEY_REUSED or CONFLICT_VERSION",
+            "description": "INVALID_STATE_TRANSITION (nothing to answer), REQUOTE_CHANGED (accept only: the new rate fell below the amount shown; carries newReceiveMinor, newReceiveCurrency, newRate), IDEMPOTENCY_KEY_REUSED or CONFLICT_VERSION",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6279,6 +6279,25 @@
             "in": "header"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedReceiveMinor": {
+                    "type": "string",
+                    "pattern": "^[1-9]\\d{0,17}$"
+                  }
+                },
+                "required": [
+                  "expectedReceiveMinor"
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "The transfer after the answer",
@@ -6331,7 +6350,7 @@
             }
           },
           "409": {
-            "description": "INVALID_STATE_TRANSITION (nothing to answer), IDEMPOTENCY_KEY_REUSED or CONFLICT_VERSION",
+            "description": "INVALID_STATE_TRANSITION (nothing to answer), REQUOTE_CHANGED (accept only: the new rate fell below the amount shown; carries newReceiveMinor, newReceiveCurrency, newRate), IDEMPOTENCY_KEY_REUSED or CONFLICT_VERSION",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6437,7 +6456,7 @@
             }
           },
           "409": {
-            "description": "INVALID_STATE_TRANSITION (nothing to answer), IDEMPOTENCY_KEY_REUSED or CONFLICT_VERSION",
+            "description": "INVALID_STATE_TRANSITION (nothing to answer), REQUOTE_CHANGED (accept only: the new rate fell below the amount shown; carries newReceiveMinor, newReceiveCurrency, newRate), IDEMPOTENCY_KEY_REUSED or CONFLICT_VERSION",
             "content": {
               "application/problem+json": {
                 "schema": {

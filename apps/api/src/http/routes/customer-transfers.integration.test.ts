@@ -95,6 +95,7 @@ const SETTINGS: Record<string, unknown> = {
   'limits.min': usd(200n),
   'limits.max': usd(2_500_000n),
   'limits.lock': 15,
+  'limits.requote_tolerance_bps': 25, // the registry default (BR-TR-12)
   'transfer.payment_timeout_hours': 24,
   'kyc.tier2': usd(100_000n), // $1,000 in 30 days (test value)
   'payin.ob': true,
@@ -727,6 +728,7 @@ describe('requote after late funds (C7-09, C11-04)', () => {
       version = version + 1 where id = ${id}::uuid`.execute(admin);
     return id;
   }
+  const expect1387310 = { expectedReceiveMinor: '1387310' };
   const row = async (id: string) =>
     (
       await sql<{
@@ -770,7 +772,7 @@ describe('requote after late funds (C7-09, C11-04)', () => {
     ratesNow.provider = '1400';
     ratesNow.mid = '1410';
     const k = key();
-    const res = await post(tunde, `/v1/customer/transfers/${id}/requote/accept`, undefined, k);
+    const res = await post(tunde, `/v1/customer/transfers/${id}/requote/accept`, expect1387310, k);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       receive: { amountMinor: '1387310', currency: 'NGN' },
@@ -799,10 +801,106 @@ describe('requote after late funds (C7-09, C11-04)', () => {
       order by created_at, event_type`.execute(admin);
     expect(events.rows.map((e) => e.event_type)).toContain('transfer.requote_accepted');
     // The same key replays; a new key finds nothing left to answer.
-    const again = await post(tunde, `/v1/customer/transfers/${id}/requote/accept`, undefined, k);
+    const again = await post(
+      tunde,
+      `/v1/customer/transfers/${id}/requote/accept`,
+      expect1387310,
+      k,
+    );
     expect(again.status).toBe(200);
-    const late = await post(tunde, `/v1/customer/transfers/${id}/requote/accept`, undefined, key());
+    const late = await post(
+      tunde,
+      `/v1/customer/transfers/${id}/requote/accept`,
+      expect1387310,
+      key(),
+    );
     expect([late.status, await codeOf(late)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
+  });
+
+  it('I1 rate moved between offer and accept: a worse rate beyond the tolerance is refused with a fresh offer, nothing is stored', async () => {
+    const id = await waitingForRate();
+    const before = await row(id);
+    // The offer showed N13,873.10; the rate then falls again (1300 - 1310 x 90 / 10 000 = 1288.21).
+    ratesNow.provider = '1300';
+    ratesNow.mid = '1310';
+    const res = await post(
+      tunde,
+      `/v1/customer/transfers/${id}/requote/accept`,
+      expect1387310,
+      key(),
+    );
+    expect([res.status, await codeOf(res.clone())]).toEqual([409, 'REQUOTE_CHANGED']);
+    expect(await res.json()).toMatchObject({
+      newReceiveMinor: '1288210',
+      newReceiveCurrency: 'NGN',
+      newRate: '1288.21',
+    });
+    expect(await row(id)).toEqual(before);
+    const { rows } = await sql`select 1 from pricing.quote where receive_minor = 1288210`.execute(
+      admin,
+    );
+    expect(rows).toHaveLength(0);
+    // The customer can still answer: the fresh figure is now the one they expect.
+    const ok = await post(
+      tunde,
+      `/v1/customer/transfers/${id}/requote/accept`,
+      { expectedReceiveMinor: '1288210' },
+      key(),
+    );
+    expect(ok.status).toBe(200);
+    expect((await row(id))?.receive_minor).toBe('1288210');
+  });
+
+  it('I1 a rate that moved in the customer’s favour is accepted', async () => {
+    const id = await waitingForRate();
+    ratesNow.provider = '1450';
+    ratesNow.mid = '1460';
+    const res = await post(
+      tunde,
+      `/v1/customer/transfers/${id}/requote/accept`,
+      expect1387310,
+      key(),
+    );
+    expect(res.status).toBe(200);
+    expect(Number((await row(id))?.receive_minor)).toBeGreaterThan(1387310);
+  });
+
+  it('I1 the tolerance edge: a shortfall of 19 bps is accepted, 26 bps is refused (limits.requote_tolerance_bps 25)', async () => {
+    const id = await waitingForRate();
+    ratesNow.provider = '1400';
+    ratesNow.mid = '1410';
+    // The new receive is N13,873.10. Expecting N13,910.00 would be 26.5 bps more: refused.
+    const refused = await post(
+      tunde,
+      `/v1/customer/transfers/${id}/requote/accept`,
+      { expectedReceiveMinor: '1391000' },
+      key(),
+    );
+    expect([refused.status, await codeOf(refused)]).toEqual([409, 'REQUOTE_CHANGED']);
+    expect((await row(id))?.status).toBe('REQUOTE_REQUIRED');
+    // Expecting N13,900.00 is 19.4 bps more: inside the tolerance.
+    const ok = await post(
+      tunde,
+      `/v1/customer/transfers/${id}/requote/accept`,
+      { expectedReceiveMinor: '1390000' },
+      key(),
+    );
+    expect(ok.status).toBe(200);
+    expect((await row(id))?.receive_minor).toBe('1387310');
+  });
+
+  it('I1 the expected amount is required and must be a whole number of minor units', async () => {
+    const id = await waitingForRate();
+    for (const body of [
+      undefined,
+      {},
+      { expectedReceiveMinor: '12.5' },
+      { expectedReceiveMinor: 5 },
+    ]) {
+      const res = await post(tunde, `/v1/customer/transfers/${id}/requote/accept`, body, key());
+      expect([res.status, await codeOf(res)]).toEqual([400, 'VALIDATION_FAILED']);
+    }
+    expect((await row(id))?.status).toBe('REQUOTE_REQUIRED');
   });
 
   it('BR-TR-12 requote refund moves to REFUND_PENDING', async () => {
@@ -814,14 +912,24 @@ describe('requote after late funds (C7-09, C11-04)', () => {
     const events = await sql<{ event_type: string }>`
       select event_type from jobs.outbox_event where aggregate_id = ${id}`.execute(admin);
     expect(events.rows.map((e) => e.event_type)).toContain('transfer.customer_chose_refund');
-    const late = await post(tunde, `/v1/customer/transfers/${id}/requote/accept`, undefined, key());
+    const late = await post(
+      tunde,
+      `/v1/customer/transfers/${id}/requote/accept`,
+      expect1387310,
+      key(),
+    );
     expect([late.status, await codeOf(late)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
   });
 
   it('another customer’s transfer is 404, for the offer, the accept and the refund', async () => {
     const id = await waitingForRate();
     for (const path of ['requote', 'requote/accept', 'requote/refund']) {
-      const res = await post(zed, `/v1/customer/transfers/${id}/${path}`, undefined, key());
+      const res = await post(
+        zed,
+        `/v1/customer/transfers/${id}/${path}`,
+        path === 'requote/accept' ? expect1387310 : undefined,
+        key(),
+      );
       expect([res.status, await codeOf(res)]).toEqual([404, 'NOT_FOUND']);
     }
     expect((await row(id))?.status).toBe('REQUOTE_REQUIRED');
@@ -838,7 +946,7 @@ describe('requote after late funds (C7-09, C11-04)', () => {
     const accept = await post(
       tunde,
       `/v1/customer/transfers/${id}/requote/accept`,
-      undefined,
+      expect1387310,
       key(),
     );
     expect([accept.status, await codeOf(accept)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
