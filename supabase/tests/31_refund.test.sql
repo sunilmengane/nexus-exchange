@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(19);
+select plan(20);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -89,6 +89,11 @@ select lives_ok(
        reference = 'RF-10000000-0000-4000-8000-00000000000a-2', version = version + 1
      where id = 'c0000000-0000-4000-8000-00000000000a' $$,
   'the retry takes the next attempt'
+);
+select throws_ok(
+  $$ update payment.refund set status = 'REJECTED', version = version + 1
+     where id = 'c0000000-0000-4000-8000-00000000000a' $$,
+  '23514', null, 'a refund whose liability is posted is never closed as rejected'
 );
 select set_eq(
   $$ select event_type from jobs.event_route where event_type in ('transfer.customer_chose_refund',

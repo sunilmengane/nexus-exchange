@@ -827,6 +827,53 @@ describe('BR-RF-06 refusals', () => {
     });
     expect(alerts().some((a) => a.includes('refund.reversed_journal'))).toBe(true);
   });
+
+  it('a posted, retried refund that the re-check refuses stays open and keeps blocking a second refund', async () => {
+    const id = await cancelledBeforeFx('CARD');
+    const { refund } = await startAsStaff(id);
+    // The first attempt is posted and then refused by the card for certain: FAILED, liability booked.
+    const failing = scriptedCard(async () => ({ status: 'REJECTED', reason: 'card_closed' }));
+    await execute(jobDeps(failing.port), refund.id);
+    expect(await refundRow(refund.id)).toMatchObject({ status: 'FAILED' });
+    // A person retries (attempt 2, the journal is kept).
+    await startAsStaff(id);
+    expect((await refundRow(refund.id)).postingJournalId).not.toBeNull();
+    const original = (
+      await sql<{ id: string }>`select id from ledger.journal
+        where idempotency_key = ${`PAYIN_SETTLED:${id}`}`.execute(admin)
+    ).rows[0]?.id as string;
+    await run(async (trx) => {
+      const bank = await LedgerService.resolvePlatformAccount(trx, 'SAFEGUARD_BANK', {
+        currency: 'GBP',
+      });
+      const payable = await LedgerService.resolvePlatformAccount(trx, 'TRANSFER_PAYABLE', {
+        currency: 'GBP',
+        tenantId: T,
+      });
+      await LedgerService.postPlatform(trx, {
+        idempotencyKey: `PAYIN_REVERSED:${id}`,
+        eventType: 'PAYIN_REVERSED',
+        tenantId: T,
+        reference: { type: 'transfer', id },
+        reversalOf: original,
+        lines: [
+          { account: payable, side: 'DEBIT', amountMinor: 50300n, currency: 'GBP' },
+          { account: bank, side: 'CREDIT', amountMinor: 50300n, currency: 'GBP' },
+        ],
+      });
+    });
+    const card = scriptedCard();
+    await execute(jobDeps(card.port), refund.id);
+    expect(card.refund).not.toHaveBeenCalled();
+    // Stays open (the liability is booked): an Ops alert, never REJECTED.
+    expect(await refundRow(refund.id)).toMatchObject({ status: 'APPROVED', attempt: 2 });
+    expect(
+      alerts().some((a) => a.includes('refund.reversed_journal') && a.includes('needsOps')),
+    ).toBe(true);
+    expect(await openRefund_(id)).not.toBeNull();
+    expect((await startAsStaff(id)).created).toBe(false);
+    expect(card.refund).not.toHaveBeenCalled();
+  });
 });
 
 describe('what starts a refund', () => {

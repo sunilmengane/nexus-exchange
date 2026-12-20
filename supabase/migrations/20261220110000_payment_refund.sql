@@ -120,6 +120,11 @@ begin
   ) then
     raise exception 'refund cannot go from % to %', old.status, new.status using errcode = '23514';
   end if;
+  -- APPROVED > REJECTED closes a refund nothing was posted for. Once the liability is booked
+  -- (REFUND_PAYABLE) the refund stays open until the money is paid or Ops resolves it.
+  if old.status = 'APPROVED' and new.status = 'REJECTED' and old.posting_journal_id is not null then
+    raise exception 'a posted refund cannot be rejected' using errcode = '23514';
+  end if;
   -- BR-RF-08: the second person's decision is the approval request's own (it refuses self-approval).
   if old.status = 'PENDING_APPROVAL' and new.status = 'APPROVED' and not exists (
     select from platform.approval_request a

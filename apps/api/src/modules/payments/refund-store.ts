@@ -259,6 +259,12 @@ export async function moveRefund(
   patch: RefundPatch = {},
 ): Promise<RefundRecord> {
   const move = refundTransition(row.status, to);
+  // The liability of a posted refund is booked: it is paid, not rejected (the database says so too).
+  if (to === 'REJECTED' && row.status === 'APPROVED' && row.postingJournalId !== null) {
+    throw new AppError('INVALID_STATE_TRANSITION', {
+      detail: 'a posted refund cannot be rejected',
+    });
+  }
   const { rows } = await sql<Row>`
     update payment.refund set status = ${to}, version = version + 1,
       provider_refund_id = coalesce(${patch.providerRefundId ?? null}, provider_refund_id),

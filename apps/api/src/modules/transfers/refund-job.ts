@@ -280,6 +280,12 @@ async function close(
   name: string,
   extra: Record<string, unknown> = {},
 ): Promise<void> {
+  // A retry of a refund that was already posted (FAILED > APPROVED keeps its journal) stays open:
+  // its liability is booked and nothing else may refund the money. Ops resolves it (OQ-86).
+  if (row.postingJournalId !== null) {
+    alert(name, row, { ...extra, posted: true, needsOps: true });
+    return;
+  }
   await moveRefund(trx, ctx, row, 'REJECTED', { failureReason: name });
   alert(name, row, extra);
 }
