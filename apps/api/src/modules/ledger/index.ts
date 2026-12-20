@@ -5,3 +5,4 @@ export {
   type PlacedHold,
   type ReferenceTotalQuery,
 } from './ledger-service';
+export { referenceHasReversal } from './reference-reversal';

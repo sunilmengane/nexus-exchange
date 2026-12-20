@@ -65,6 +65,9 @@ export type CardRefundResult =
   | { readonly status: 'ACCEPTED'; readonly providerRefundId: string }
   | { readonly status: 'REJECTED'; readonly reason: string };
 
+/** What the acquirer says about a refund when asked by our refund reference (rule 7). */
+export type CardRefundLookup = 'PENDING' | 'SETTLED' | 'REJECTED' | 'NOT_FOUND';
+
 /** Webhook events, normalised. Webhooks are the source of truth (BR-PI-05). */
 export type CardWebhookEvent =
   | {
@@ -118,6 +121,8 @@ export interface CardPort {
   /** Look a payment up by our reference, e.g. after a timeout (rule 6). */
   getPayment(reference: string): Promise<CardPaymentStatus>;
   refund(req: CardRefundRequest): Promise<CardRefundResult>;
+  /** Look a refund up by OUR refund reference (RF-{transferId}-{n}), e.g. after a timeout (rule 7). */
+  getRefund(reference: string): Promise<CardRefundLookup>;
   /** Verifies the signature (throws CardWebhookSignatureError), then normalises the events. */
   parseWebhook(
     headers: Readonly<Record<string, string | undefined>>,

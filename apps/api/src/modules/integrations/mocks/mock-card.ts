@@ -19,6 +19,7 @@ import {
   type CardDetails,
   type CardFunding,
   type CardPaymentStatus,
+  type CardRefundLookup,
   type CardPort,
   type CardWebhookEvent,
   CardWebhookSignatureError,
@@ -208,6 +209,7 @@ export interface MockCardOptions {
 
 export function mockCard(opts: MockCardOptions): CardPort {
   const created = new Map<string, CardPaymentStatus>();
+  const refunds = new Map<string, CardRefundLookup>();
   const nowSeconds = () => Math.floor((opts.now?.() ?? Date.now()) / 1000);
 
   return {
@@ -253,9 +255,16 @@ export function mockCard(opts: MockCardOptions): CardPort {
       return created.get(reference) ?? 'NOT_FOUND';
     },
 
+    async getRefund(reference) {
+      return refunds.get(reference) ?? 'NOT_FOUND';
+    },
+
     async refund(req) {
-      if (req.amount.minor % 100n === 13n)
+      if (req.amount.minor % 100n === 13n) {
+        refunds.set(req.reference, 'REJECTED');
         return { status: 'REJECTED', reason: 'mock_refund_rejected' };
+      }
+      refunds.set(req.reference, 'SETTLED');
       return { status: 'ACCEPTED', providerRefundId: `mockrf_${sha(`rf:${req.reference}`, 24)}` };
     },
 

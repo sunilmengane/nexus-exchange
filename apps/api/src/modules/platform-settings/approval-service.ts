@@ -11,9 +11,9 @@ import {
   approvalTransition,
   type ApprovalStatus,
 } from '@nexus/core';
-import { sql, type Transaction } from '@nexus/db';
+import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import type { PlatformContext } from '@nexus/db/platform';
-import { recordPlatformAudit, type AuditDb, type AuditRequestMeta } from '../audit';
+import { recordAudit, recordPlatformAudit, type AuditDb, type AuditRequestMeta } from '../audit';
 import type { SettingsService } from './settings-service';
 
 /**
@@ -24,6 +24,11 @@ export const APPROVAL_KINDS = {
   SETTING_CHANGE: {
     proposePermission: 'platform.settings.manage',
     approvePermission: 'platform.settings.approve',
+  },
+  // BR-RF-08 / 02 §5: a tenant's staff ask, platform staff with platform.transfer.action decide.
+  REFUND: {
+    proposePermission: 'tenant.transfer.action',
+    approvePermission: 'platform.transfer.action',
   },
 } as const satisfies Record<string, { proposePermission: string; approvePermission: string }>;
 
@@ -62,6 +67,12 @@ export interface NewApprovalRequest {
   readonly payload: Record<string, unknown>;
   readonly reason: string;
   readonly scheduledFor?: Date;
+  /**
+   * A tenant-scoped request (refunds), made by the tenant's own staff inside withTenant(): the row
+   * carries the tenant, and the audit and outbox events are the tenant's. Without it the request is
+   * platform-wide and runs in withPlatform().
+   */
+  readonly tenant?: TenantContext;
 }
 
 /** Which request, at which version (optimistic locking: CONFLICT_VERSION if it moved on). */
@@ -119,6 +130,7 @@ const PAYLOAD_MAX_BYTES = 16_384;
 
 interface Row {
   id: string;
+  tenant_id: string | null;
   kind: ApprovalKind;
   target_type: string;
   target_id: string;
@@ -137,7 +149,7 @@ interface Row {
   expired: boolean;
 }
 
-const COLUMNS = sql`id, kind, target_type, target_id, payload, reason, requested_by, requested_at,
+const COLUMNS = sql`id, tenant_id, kind, target_type, target_id, payload, reason, requested_by, requested_at,
   expires_at, scheduled_for, status, decided_by, decided_at, decision_note, applied_at, version,
   (expires_at <= now()) as expired`;
 
@@ -204,12 +216,12 @@ export function createApprovalService({
 
   async function outbox(
     trx: Transaction<ApprovalDb>,
-    row: Pick<Row, 'id' | 'kind' | 'target_type' | 'target_id'>,
+    row: Pick<Row, 'id' | 'tenant_id' | 'kind' | 'target_type' | 'target_id'>,
     event: string,
   ): Promise<void> {
     await sql`
       insert into jobs.outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload)
-      values (null, 'approval_request', ${row.id}, ${event},
+      values (${row.tenant_id}, 'approval_request', ${row.id}, ${event},
               ${JSON.stringify({ kind: row.kind, targetType: row.target_type, targetId: row.target_id })}::jsonb)
     `.execute(trx);
   }
@@ -245,14 +257,20 @@ export function createApprovalService({
     const updated = rows[0];
     if (!updated) throw new AppError('CONFLICT_VERSION');
     await outbox(trx, updated, transition.event);
-    await recordPlatformAudit(trx, ctx, meta, {
+    const event = {
       action: `approval.${to.toLowerCase()}`,
       targetType: 'approval_request',
       targetId: updated.id,
       before: { status: row.status },
       after: { status: updated.status },
       ...(decision ? { reason: decision.note } : {}),
-    });
+    };
+    // A tenant's request is audited in the tenant's log, whoever decides it.
+    if (updated.tenant_id) {
+      await recordAudit(trx, { ...ctx, tenantId: updated.tenant_id }, meta, event);
+    } else {
+      await recordPlatformAudit(trx, ctx, meta, event);
+    }
     return toRequest(updated);
   }
 
@@ -294,13 +312,15 @@ export function createApprovalService({
       if (input.scheduledFor && input.scheduledFor.getTime() <= Date.now()) {
         throw invalid('scheduledFor', 'IN_THE_PAST');
       }
-      // BR-AP-02: an overdue request must not block this target until the next cron sweep.
-      await sql`select platform.expire_approval_requests()`.execute(trx);
+      // BR-AP-02: an overdue request must not block this target until the next cron sweep (only the
+      // platform may run the sweep; a tenant's request waits for the 15-minute cron).
+      if (!input.tenant) await sql`select platform.expire_approval_requests()`.execute(trx);
       const ttlHours = await settings.get('platform.approval_ttl_hours');
       const { rows } = await sql<Row>`
         insert into platform.approval_request
-          (kind, target_type, target_id, payload, reason, requested_by, expires_at, scheduled_for)
-        values (${input.kind}, ${input.targetType}, ${input.targetId},
+          (tenant_id, kind, target_type, target_id, payload, reason, requested_by, expires_at,
+           scheduled_for)
+        values (${input.tenant?.tenantId ?? null}, ${input.kind}, ${input.targetType}, ${input.targetId},
                 ${payload}::jsonb, ${reason}, ${actor.accountId},
                 now() + make_interval(hours => ${ttlHours}), ${input.scheduledFor ?? null})
         on conflict (tenant_id, kind, target_type, target_id)
@@ -310,13 +330,15 @@ export function createApprovalService({
       // One open request per target: a second one waits until the first is decided.
       if (!created) throw new AppError('APPROVAL_ALREADY_OPEN');
       await outbox(trx, created, APPROVAL_REQUESTED_EVENT);
-      await recordPlatformAudit(trx, platformCtx(actor), meta, {
+      const requested = {
         action: 'approval.requested',
         targetType: 'approval_request',
         targetId: created.id,
         after: { kind: created.kind, targetType: created.target_type, targetId: created.target_id },
         reason,
-      });
+      };
+      if (input.tenant) await recordAudit(trx, input.tenant, meta, requested);
+      else await recordPlatformAudit(trx, platformCtx(actor), meta, requested);
       return toRequest(created);
     },
 

@@ -81,6 +81,9 @@ export async function processCardProviderEvent(
           where id = ${message.aggregate_id}::uuid`.execute(trx);
     const event = toEvent(stored.payload);
     if (!event) return void (await finish('unreadable event'));
+    // A refund notification carries OUR refund reference (RF-...), not a payment's: the refund
+    // consumer (transfers/refund-job.ts) settles it.
+    if (event.reference.startsWith('RF-')) return;
     const tenantId = await intentTenant(trx, event.reference);
     if (!tenantId) return void (await finish('unknown payment intent'));
     const ctx: TenantContext = { tenantId, actorType: 'SYSTEM', actorId: null };
