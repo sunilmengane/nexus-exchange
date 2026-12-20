@@ -69,3 +69,9 @@ export {
   type RefundAfterFxOptions,
   type RefundDestination,
 } from './refund-postings';
+export {
+  matchSuspense,
+  postUnmatchedFunds,
+  type SuspenseTarget,
+  type UnmatchedOptions,
+} from './suspense-postings';

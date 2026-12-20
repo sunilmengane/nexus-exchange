@@ -14,9 +14,9 @@ import { fxBookingConsumer } from '../../worker/consumers';
 import { recordCheck } from '../compliance';
 import { mockFxTrade } from '../integrations';
 import { LedgerService } from '../ledger';
-import { matchSuspense, postUnmatchedFunds } from '../payments';
 import { advanceTransfer } from './advance';
 import { postRefundAfterFx, postRefundBeforeFx, postRefundSettled } from './refund-postings';
+import { matchSuspense, postUnmatchedFunds } from './suspense-postings';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -110,6 +110,13 @@ async function booked(): Promise<string> {
     .execute((trx) => recordCheck(trx, T, id, { outcome: 'CLEAR', complete: true }));
   await move(id, 'screeningClear', 'READY_FOR_FX');
   expect((await bookFx()).failed).toBe(0);
+  return id;
+}
+
+/** A transfer whose FX is booked and that support cancelled: in a refund (07 §1). */
+async function refundable(): Promise<string> {
+  const id = await booked();
+  await move(id, 'cancelBySupport', 'REFUND_PENDING');
   return id;
 }
 
@@ -319,7 +326,7 @@ describe('P-08 refund before FX', () => {
 
 describe('P-09 refund after FX', () => {
   it('P-09 with the worked example: ₦988,000 back, 7.52 deferred revenue released, FX_TRADING at the refund rate, slippage balancing (OQ-78)', async () => {
-    const id = await booked();
+    const id = await refundable();
     const posted = await run((trx) =>
       postRefundAfterFx(trx, system, id, `REFUND_AFTER_FX:${id}`, '1994'),
     );
@@ -348,7 +355,7 @@ describe('P-09 refund after FX', () => {
   });
 
   it('BR-RF-04 provider or our fault, the replay of the same key returns the same journal', async () => {
-    const id = await booked();
+    const id = await refundable();
     const key = `REFUND_AFTER_FX:${id}`;
     const first = await run((trx) => postRefundAfterFx(trx, system, id, key, '2000'));
     const again = await run((trx) => postRefundAfterFx(trx, system, id, key, '2000'));
@@ -356,14 +363,14 @@ describe('P-09 refund after FX', () => {
     expect(await journals(key)).toHaveLength(1);
     // Naira weaker (2,000): the position is worth £494.00, the Client pays £1.48 of the refund.
     expect(await lines(id, 'REFUND_AFTER_FX')).toContain('DEBIT EXP_FX_SLIPPAGE:GBP 148');
-    // The same key with another rate is another journal: refused, never silently changed.
-    expect(await reason(run((trx) => postRefundAfterFx(trx, system, id, key, '1994')))).toMatch(
-      /other/,
-    );
+    // A replay answers from the ledger, even with another rate: nothing is recomputed (10 §1.3).
+    const later = await run((trx) => postRefundAfterFx(trx, system, id, key, '1994'));
+    expect(later).toEqual(first);
+    expect(await journals(key)).toHaveLength(1);
   });
 
   it('BR-RF-05 customer fault: refund = ₦ ÷ current customer rate, fee kept, difference to slippage', async () => {
-    const id = await booked();
+    const id = await refundable();
     const posted = await run((trx) =>
       postRefundAfterFx(trx, system, id, `REFUND_AFTER_FX:${id}`, '1976', {
         fault: 'CUSTOMER',
@@ -383,7 +390,7 @@ describe('P-09 refund after FX', () => {
   });
 
   it('BR-RF-09 revenue reversal: pro rata for a partial refund, the remainder with the last part', async () => {
-    const id = await booked();
+    const id = await refundable();
     const first = await run((trx) =>
       postRefundAfterFx(trx, system, id, `REFUND_AFTER_FX:${id}:1`, '1994', {
         amountMinor: 25150n,
@@ -456,7 +463,7 @@ describe('refund settled', () => {
   });
 
   it("a refund settled to CUSTOMER_WALLET credits the transfer's customer wallet, and never more than is owed", async () => {
-    const id = await booked();
+    const id = await refundable();
     await run((trx) => postRefundAfterFx(trx, system, id, `REFUND_AFTER_FX:${id}`, '1994'));
     expect(
       await reason(
@@ -480,6 +487,11 @@ describe('refund settled', () => {
 });
 
 describe('P-12 unmatched incoming funds (OQ-70)', () => {
+  let stored: string;
+  beforeAll(async () => {
+    stored = await funded();
+  });
+
   /** A captured card payment that funds no transfer. */
   async function strayPayment(amount = 12345): Promise<string> {
     const id = randomUUID();
@@ -515,15 +527,17 @@ describe('P-12 unmatched incoming funds (OQ-70)', () => {
     const toTransfer = await strayPayment(5000);
     await run((trx) => postUnmatchedFunds(trx, system, toTransfer));
     const matched = await run((trx) =>
-      matchSuspense(trx, system, toTransfer, { kind: 'TRANSFER' }),
+      matchSuspense(trx, system, toTransfer, { kind: 'TRANSFER', transferId: stored }),
     );
     expect(await lines(toTransfer, 'SUSPENSE_MATCHED')).toEqual([
       'CREDIT TRANSFER_PAYABLE:T:GBP 5000',
       'DEBIT SUSPENSE_UNMATCHED:GBP 5000',
     ]);
-    expect(await run((trx) => matchSuspense(trx, system, toTransfer, { kind: 'TRANSFER' }))).toBe(
-      matched,
-    );
+    expect(
+      await run((trx) =>
+        matchSuspense(trx, system, toTransfer, { kind: 'TRANSFER', transferId: stored }),
+      ),
+    ).toBe(matched);
 
     const toWallet = await strayPayment(900);
     await run((trx) => postUnmatchedFunds(trx, system, toWallet));
@@ -538,18 +552,27 @@ describe('P-12 unmatched incoming funds (OQ-70)', () => {
   it('P-12 cannot be matched twice to different places, or before it was received, or by another tenant', async () => {
     const intent = await strayPayment(300);
     expect(
-      await reason(run((trx) => matchSuspense(trx, system, intent, { kind: 'TRANSFER' }))),
+      await reason(
+        run((trx) => matchSuspense(trx, system, intent, { kind: 'TRANSFER', transferId: stored })),
+      ),
     ).toBe('EXCEEDS_UNMATCHED');
     await run((trx) => postUnmatchedFunds(trx, system, intent));
     expect(
-      await reason(run((trx) => matchSuspense(trx, otherTenant, intent, { kind: 'TRANSFER' }))),
+      await reason(
+        run((trx) =>
+          matchSuspense(trx, otherTenant, intent, { kind: 'TRANSFER', transferId: stored }),
+        ),
+      ),
     ).toBe('NO_SUCH_INTENT');
-    await run((trx) => matchSuspense(trx, system, intent, { kind: 'TRANSFER' }));
-    // The first match used the only key; a different target on a later call is a replay of it.
-    const again = await reason(
-      run((trx) => matchSuspense(trx, system, intent, { kind: 'WALLET', customerId: C })),
+    const first = await run((trx) =>
+      matchSuspense(trx, system, intent, { kind: 'TRANSFER', transferId: stored }),
     );
-    expect(again).toMatch(/other/); // same key, other lines: the ledger refuses (IDEMPOTENCY_KEY_REUSED)
+    // One key per intent: a second call is a replay and answers with the first journal; nothing
+    // is left in suspense to match elsewhere.
+    expect(
+      await run((trx) => matchSuspense(trx, system, intent, { kind: 'WALLET', customerId: C })),
+    ).toBe(first);
+    expect(await journals(`SUSPENSE_MATCHED:${intent}`)).toHaveLength(1);
   });
 
   it('P-12 refuses an intent that was not captured', async () => {
@@ -559,5 +582,196 @@ describe('P-12 unmatched incoming funds (OQ-70)', () => {
       values (${id}, ${T}, ${C}, 'TRANSFER', ${randomUUID()}, 'BANK_TRANSFER', 'mock-bank', 100,
         'GBP', 'CREATED')`.execute(admin);
     expect(await reason(run((trx) => postUnmatchedFunds(trx, system, id)))).toBe('NOT_CAPTURED');
+  });
+});
+
+describe('review fixes (P3-01)', () => {
+  const strayAmount = async (amount: number, status = 'CAPTURED'): Promise<string> => {
+    const id = randomUUID();
+    await sql`insert into payment.payment_intent (id, tenant_id, customer_id, purpose, purpose_id,
+        method, provider, amount_minor, currency, status, card_fingerprint, captured_at)
+      values (${id}, ${T}, ${C}, 'TRANSFER', ${randomUUID()}, 'CARD', 'mock-card', ${amount},
+        'GBP', ${status}, 'fp-test-0002', now())`.execute(admin);
+    return id;
+  };
+
+  it('P-09 is refused while the payout is submitted, in flight or unknown (state FX_BOOKED)', async () => {
+    const id = await booked();
+    expect(
+      await reason(
+        run((trx) => postRefundAfterFx(trx, system, id, `REFUND_AFTER_FX:${id}`, '1994')),
+      ),
+    ).toBe('REFUND_NOT_ALLOWED_STATE');
+    expect(await journals(`REFUND_AFTER_FX:${id}`)).toHaveLength(0);
+  });
+
+  it('P-09 is refused once P-06 (PAYOUT_COMPLETED) is in the ledger, so nothing is reversed twice', async () => {
+    const id = await booked();
+    await platform.transaction().execute(async (trx) => {
+      const payable = await LedgerService.resolvePlatformAccount(trx, 'PAYOUT_PAYABLE', {
+        currency: 'NGN',
+        tenantId: T,
+      });
+      const prefund = await LedgerService.resolvePlatformAccount(trx, 'PAYOUT_PREFUND', {
+        currency: 'NGN',
+        partner: 'MOCK_PARTNER',
+      });
+      // P-04: the partner prefund holds the naira (a prefund may not go below zero).
+      const provider = await LedgerService.resolvePlatformAccount(trx, 'FX_PROVIDER', {
+        currency: 'NGN',
+      });
+      await LedgerService.postPlatform(trx, {
+        idempotencyKey: `PREFUND_FUNDED:${id}`,
+        eventType: 'PREFUND_FUNDED',
+        tenantId: null,
+        reference: { type: 'transfer', id },
+        lines: [
+          { account: prefund, side: 'DEBIT', amountMinor: 98800000n, currency: 'NGN' },
+          { account: provider, side: 'CREDIT', amountMinor: 98800000n, currency: 'NGN' },
+        ],
+      });
+      await LedgerService.postPlatform(trx, {
+        idempotencyKey: `PAYOUT_COMPLETED:${id}`,
+        eventType: 'PAYOUT_COMPLETED',
+        tenantId: T,
+        reference: { type: 'transfer', id },
+        lines: [
+          { account: payable, side: 'DEBIT', amountMinor: 98800000n, currency: 'NGN' },
+          { account: prefund, side: 'CREDIT', amountMinor: 98800000n, currency: 'NGN' },
+        ],
+      });
+    });
+    await move(id, 'cancelBySupport', 'REFUND_PENDING');
+    expect(
+      await reason(
+        run((trx) => postRefundAfterFx(trx, system, id, `REFUND_AFTER_FX:${id}`, '1994')),
+      ),
+    ).toBe('PAYOUT_COMPLETED');
+  });
+
+  it('a replay after a later part-refund returns the same journal, not a key conflict', async () => {
+    const id = await refundable();
+    const k1 = `REFUND_AFTER_FX:${id}:1`;
+    const first = await run((trx) =>
+      postRefundAfterFx(trx, system, id, k1, '1994', { amountMinor: 25150n }),
+    );
+    await run((trx) => postRefundAfterFx(trx, system, id, `REFUND_AFTER_FX:${id}:2`, '1990'));
+    const replay = await run((trx) =>
+      postRefundAfterFx(trx, system, id, k1, '1999', { amountMinor: 25150n }),
+    );
+    expect(replay).toEqual(first);
+  });
+
+  it('BR-RF-05 customer fault with the worked example and two rates: slippage shows the real gain', async () => {
+    const id = await refundable();
+    const posted = await run((trx) =>
+      postRefundAfterFx(trx, system, id, `REFUND_AFTER_FX:${id}`, '1976', {
+        fault: 'CUSTOMER',
+        refundFee: false,
+        positionRate: '1994',
+      }),
+    );
+    expect(posted.refundMinor).toBe(50000n);
+    expect(await lines(id, 'REFUND_AFTER_FX')).toEqual([
+      'CREDIT EXP_FX_SLIPPAGE:GBP 301',
+      'CREDIT FX_TRADING:NGN 98800000',
+      'CREDIT REFUND_PAYABLE:T:GBP 50000',
+      'DEBIT DEFERRED_REVENUE:T:GBP 752',
+      'DEBIT FX_TRADING:GBP 49549',
+      'DEBIT PAYOUT_PAYABLE:T:NGN 98800000',
+    ]);
+    await everyJournalBalances();
+  });
+
+  it('a settled refund is net of every debit on the payable (a reversal subtracts)', async () => {
+    const id = await funded();
+    await run((trx) => postRefundBeforeFx(trx, system, id, `REFUND_BEFORE_FX:${id}`));
+    await run(async (trx) => {
+      const payable = await LedgerService.resolvePlatformAccount(trx, 'REFUND_PAYABLE', {
+        currency: 'GBP',
+        tenantId: T,
+      });
+      const tp = await LedgerService.resolvePlatformAccount(trx, 'TRANSFER_PAYABLE', {
+        currency: 'GBP',
+        tenantId: T,
+      });
+      await LedgerService.postPlatform(trx, {
+        idempotencyKey: `REFUND_REVERSED:${id}`,
+        eventType: 'REFUND_REVERSED',
+        tenantId: T,
+        reference: { type: 'transfer', id },
+        lines: [
+          { account: payable, side: 'DEBIT', amountMinor: 1000n, currency: 'GBP' },
+          { account: tp, side: 'CREDIT', amountMinor: 1000n, currency: 'GBP' },
+        ],
+      });
+    });
+    expect(
+      await reason(
+        run((trx) =>
+          postRefundSettled(trx, system, id, `REFUND_SETTLED:${id}`, 'SAFEGUARD_BANK', {
+            amountMinor: 50300n,
+          }),
+        ),
+      ),
+    ).toBe('SETTLED_EXCEEDS_OWED');
+    const ok = await run((trx) =>
+      postRefundSettled(trx, system, id, `REFUND_SETTLED:${id}`, 'SAFEGUARD_BANK'),
+    );
+    expect(ok.refundMinor).toBe(49300n);
+  });
+
+  it('money matched into a transfer counts as received, so it can be refunded', async () => {
+    const id = await funded();
+    const intent = await strayAmount(5000);
+    await run((trx) => postUnmatchedFunds(trx, system, intent));
+    await run((trx) => matchSuspense(trx, system, intent, { kind: 'TRANSFER', transferId: id }));
+    expect(
+      await reason(
+        run((trx) =>
+          postRefundBeforeFx(trx, system, id, `REFUND_BEFORE_FX:${id}:1`, { amountMinor: 55301n }),
+        ),
+      ),
+    ).toBe('EXCEEDS_RECEIVED');
+    const ok = await run((trx) => postRefundBeforeFx(trx, system, id, `REFUND_BEFORE_FX:${id}:2`));
+    expect(ok.refundMinor).toBe(55300n);
+  });
+
+  it('P-12 matching to a transfer that does not exist, or a customer of another tenant, is refused', async () => {
+    const intent = await strayAmount(400);
+    await run((trx) => postUnmatchedFunds(trx, system, intent));
+    expect(
+      await reason(
+        run((trx) =>
+          matchSuspense(trx, system, intent, { kind: 'TRANSFER', transferId: randomUUID() }),
+        ),
+      ),
+    ).toBe('NO_SUCH_TRANSFER');
+    expect(
+      await reason(
+        run((trx) =>
+          matchSuspense(trx, system, intent, { kind: 'WALLET', customerId: randomUUID() }),
+        ),
+      ),
+    ).toBe('CUSTOMER_NOT_IN_TENANT');
+  });
+
+  it('P-12 posts the captured amount when the acquirer took another amount than the intent', async () => {
+    const intent = await strayAmount(1000);
+    await run((trx) => postUnmatchedFunds(trx, system, intent, { capturedMinor: 1200n }));
+    expect(await lines(intent, 'UNMATCHED_FUNDS')).toEqual([
+      'CREDIT SUSPENSE_UNMATCHED:GBP 1200',
+      'DEBIT PAYIN_CLEARING:MOCK_CARD:GBP 1200',
+    ]);
+  });
+
+  it('P-12 is refused for the intent that funded a transfer whose pay-in is posted (double count)', async () => {
+    const id = await funded();
+    const intent = await strayAmount(50300);
+    await sql`update transfer.transfer set payment_intent_id = ${intent}::uuid, version = version + 1
+      where id = ${id}::uuid`.execute(admin);
+    expect(await reason(run((trx) => postUnmatchedFunds(trx, system, intent)))).toBe(
+      'ALREADY_FUNDED_BY_INTENT',
+    );
   });
 });
