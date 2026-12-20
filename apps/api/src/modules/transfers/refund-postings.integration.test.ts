@@ -58,8 +58,8 @@ const move = (
 const run = <R>(fn: (trx: Parameters<typeof postRefundBeforeFx>[0]) => Promise<R>) =>
   platform.transaction().execute(fn);
 
-/** A funded transfer: paid from the wallet, the pay-in (P-01) posted. */
-async function funded(): Promise<string> {
+/** A transfer waiting for payment (nothing posted). */
+async function created(): Promise<string> {
   const quote = randomUUID();
   const id = randomUUID();
   await sql`insert into pricing.quote (id, tenant_id, customer_id, corridor_id, type, send_minor,
@@ -78,6 +78,12 @@ async function funded(): Promise<string> {
     values (${id}, ${T}, ${C}, ${ref}, ${CORRIDOR}, 'AWAITING_PAYMENT', 'create', ${quote},
       'GIFT', 50000, 'GBP', 300, 50300, 98800000, 'NGN', 1976, ${RECIPIENT}, ${VERSION},
       'WALLET', ${randomUUID()}, now() + interval '24 hours', 'WEB')`.execute(admin);
+  return id;
+}
+
+/** A funded transfer: paid from the wallet, the pay-in (P-01) posted. */
+async function funded(): Promise<string> {
+  const id = await created();
   await platform.transaction().execute(async (trx) => {
     await advanceTransfer(trx, system, id, 'walletDebited', 'FUNDS_RECEIVED');
     const bank = await LedgerService.resolvePlatformAccount(trx, 'SAFEGUARD_BANK', {
@@ -586,11 +592,15 @@ describe('P-12 unmatched incoming funds (OQ-70)', () => {
 });
 
 describe('review fixes (P3-01)', () => {
-  const strayAmount = async (amount: number, status = 'CAPTURED'): Promise<string> => {
+  const strayAmount = async (
+    amount: number,
+    status = 'CAPTURED',
+    purposeId: string = randomUUID(),
+  ): Promise<string> => {
     const id = randomUUID();
     await sql`insert into payment.payment_intent (id, tenant_id, customer_id, purpose, purpose_id,
         method, provider, amount_minor, currency, status, card_fingerprint, captured_at)
-      values (${id}, ${T}, ${C}, 'TRANSFER', ${randomUUID()}, 'CARD', 'mock-card', ${amount},
+      values (${id}, ${T}, ${C}, 'TRANSFER', ${purposeId}, 'CARD', 'mock-card', ${amount},
         'GBP', ${status}, 'fp-test-0002', now())`.execute(admin);
     return id;
   };
@@ -767,11 +777,103 @@ describe('review fixes (P3-01)', () => {
 
   it('P-12 is refused for the intent that funded a transfer whose pay-in is posted (double count)', async () => {
     const id = await funded();
-    const intent = await strayAmount(50300);
+    const intent = await strayAmount(50300, 'CAPTURED', id);
     await sql`update transfer.transfer set payment_intent_id = ${intent}::uuid, version = version + 1
       where id = ${id}::uuid`.execute(admin);
     expect(await reason(run((trx) => postUnmatchedFunds(trx, system, intent)))).toBe(
       'ALREADY_FUNDED_BY_INTENT',
     );
+  });
+});
+
+describe('P-12 against a concurrent payment booking (OQ-70)', () => {
+  const gate = () => {
+    let open!: () => void;
+    const closed = new Promise<void>((r) => (open = r));
+    return { open, closed };
+  };
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  /** A captured intent for a transfer, as the payment booking sees it. */
+  async function intentFor(transferId: string): Promise<string> {
+    const id = randomUUID();
+    await sql`insert into payment.payment_intent (id, tenant_id, customer_id, purpose, purpose_id,
+        method, provider, amount_minor, currency, status, card_fingerprint, captured_at)
+      values (${id}, ${T}, ${C}, 'TRANSFER', ${transferId}, 'CARD', 'mock-card', 50300,
+        'GBP', 'CAPTURED', 'fp-test-0003', now())`.execute(admin);
+    return id;
+  }
+  /** What on-payment.ts does under the transfer lock: fund it by the intent and post P-01. */
+  async function book(trx: Parameters<typeof advanceTransfer>[0], id: string, intent: string) {
+    await advanceTransfer(trx, system, id, 'payInInitiated', 'PAYMENT_PROCESSING');
+    await advanceTransfer(trx, system, id, 'fundsSettled', 'FUNDS_RECEIVED', undefined, {
+      paymentIntentId: intent,
+    });
+    const clearing = await LedgerService.resolvePlatformAccount(trx, 'PAYIN_CLEARING', {
+      currency: 'GBP',
+      provider: 'MOCK_CARD',
+    });
+    const payable = await LedgerService.resolvePlatformAccount(trx, 'TRANSFER_PAYABLE', {
+      currency: 'GBP',
+      tenantId: T,
+    });
+    await LedgerService.postPlatform(trx, {
+      idempotencyKey: `PAYIN_SETTLED:${id}`,
+      eventType: 'PAYIN_SETTLED',
+      tenantId: T,
+      reference: { type: 'transfer', id },
+      lines: [
+        { account: clearing, side: 'DEBIT', amountMinor: 50300n, currency: 'GBP' },
+        { account: payable, side: 'CREDIT', amountMinor: 50300n, currency: 'GBP' },
+      ],
+    });
+  }
+
+  it('the payment booking holds the transfer lock: the suspense post waits, then refuses ALREADY_FUNDED_BY_INTENT', async () => {
+    const id = await created();
+    const intent = await intentFor(id);
+    const booked = gate();
+    const inside = gate();
+    const booking = platform.transaction().execute(async (trx) => {
+      await book(trx, id, intent);
+      inside.open();
+      await booked.closed;
+    });
+    await inside.closed;
+    let finished = false;
+    const suspense = reason(run((trx) => postUnmatchedFunds(trx, system, intent))).finally(() => {
+      finished = true;
+    });
+    await sleep(500);
+    expect(finished).toBe(false); // waiting for the booking, not racing it
+    booked.open();
+    await booking;
+    expect(await suspense).toBe('ALREADY_FUNDED_BY_INTENT');
+    expect(await journals(`UNMATCHED_FUNDS:${intent}`)).toHaveLength(0);
+  });
+
+  it('the suspense post holds the lock first: the payment booking waits for it', async () => {
+    const id = await created();
+    const intent = await intentFor(id);
+    const posted = gate();
+    const release = gate();
+    const suspense = platform.transaction().execute(async (trx) => {
+      await postUnmatchedFunds(trx, system, intent);
+      posted.open();
+      await release.closed;
+    });
+    await posted.closed;
+    let finished = false;
+    const booking = platform
+      .transaction()
+      .execute((trx) => book(trx, id, intent))
+      .finally(() => {
+        finished = true;
+      });
+    await sleep(500);
+    expect(finished).toBe(false);
+    release.open();
+    await suspense;
+    await booking;
+    expect(await journals(`UNMATCHED_FUNDS:${intent}`)).toHaveLength(1);
   });
 });

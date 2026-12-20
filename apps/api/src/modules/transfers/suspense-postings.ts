@@ -33,18 +33,28 @@ async function replayed(
   return found.id;
 }
 
-/** True when a transfer was funded by this intent and its pay-in (P-01) is already in the ledger. */
+/**
+ * True when a transfer was funded by this intent and its pay-in (P-01) is already in the ledger.
+ * The transfer the intent is for is locked FOR UPDATE first (payment booking, on-payment.ts, locks
+ * the same row before it posts P-01): a suspense post that overlaps a booking waits for it, then
+ * sees the funding and refuses, instead of both committing and debiting the clearing account twice.
+ * Locking by the intent's own transfer id works before the booking commits, when
+ * payment_intent_id is not yet visible.
+ */
 async function fundedByIntent(
   trx: Transaction<unknown>,
   tenantId: string,
-  intentId: string,
+  intent: { readonly id: string; readonly purpose: string; readonly purposeId: string },
   currency: CurrencyCode,
 ): Promise<boolean> {
-  const { rows } = await sql<{ id: string }>`
-    select id from transfer.transfer
-    where tenant_id = ${tenantId}::uuid and payment_intent_id = ${intentId}::uuid
-      and funds_received_at is not null`.execute(trx);
-  for (const { id } of rows) {
+  if (intent.purpose !== 'TRANSFER') return false;
+  const { rows } = await sql<{ id: string; funded_by_intent: boolean }>`
+    select id, payment_intent_id = ${intent.id}::uuid and funds_received_at is not null
+      as funded_by_intent
+    from transfer.transfer
+    where id = ${intent.purposeId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
+  for (const { id, funded_by_intent: funded } of rows) {
+    if (!funded) continue;
     const posted = await LedgerService.referenceTotal(trx, {
       tenantId,
       reference: { type: 'transfer', id },
@@ -111,7 +121,7 @@ export async function postUnmatchedFunds(
   const { currency } = intent.amount;
   const minor = opts.capturedMinor ?? intent.amount.minor;
   if (minor <= 0n) throw new RefundRejection('AMOUNT_NOT_POSITIVE');
-  if (await fundedByIntent(trx, tenantId, intentId, currency)) {
+  if (await fundedByIntent(trx, tenantId, intent, currency)) {
     throw new RefundRejection('ALREADY_FUNDED_BY_INTENT');
   }
   const received =
