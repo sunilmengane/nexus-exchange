@@ -15,7 +15,7 @@ import {
 } from '../../modules/customers';
 import type { StepUpService } from '../../modules/identity';
 import type { IdempotencyStore } from '../../modules/jobs';
-import type { SettingsService } from '../../modules/platform-settings';
+import type { ApprovalService, SettingsService } from '../../modules/platform-settings';
 import type { TenantKeyring } from '../../security';
 import { authenticate, requirePermission, tenantContextOf, type AuthDeps } from '../auth';
 import type { AppEnv } from '../context';
@@ -32,6 +32,8 @@ export interface TenantRouteDeps {
   idempotency?: IdempotencyStore;
   /** Step-up (P1-03, OQ-80): releasing a hold needs a token; without the service it answers 503. */
   stepUp?: StepUpService;
+  /** Two-person approvals (BR-RF-08): a refund above the threshold files its request through it. */
+  approvals?: ApprovalService;
 }
 
 const moneySchema = z.object({

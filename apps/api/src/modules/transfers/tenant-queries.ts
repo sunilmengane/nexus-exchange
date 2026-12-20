@@ -21,7 +21,7 @@ import {
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import type { TenantKeys } from '../../security';
 import { customerSummaries, type CustomerSummary } from '../customers';
-import { paymentCard } from '../payments';
+import { openRefund, paymentCard } from '../payments';
 import { transferAttempts, type AttemptRecord } from '../payouts';
 import { quoteRevenue } from '../pricing';
 import { pinnedRecipients, recipientNameChecked, type PinnedRecipient } from '../recipients';
@@ -103,7 +103,9 @@ export interface TenantTransferDetail extends TenantTransfer {
   }[];
   readonly compliance: { status: StaffComplianceStatus; caseRef: string | null };
   /** Staff actions the API would accept now for this caller (rule 14). */
-  actions: 'RELEASE'[];
+  actions: ('RELEASE' | 'REFUND')[];
+  /** The refund of this transfer, if one was started (staff see its status, never a reason). */
+  readonly refund: { status: string; attempt: number } | null;
 }
 
 interface Row {
@@ -288,6 +290,27 @@ const titleCase = (brand: string) =>
     .map((w) => w.charAt(0) + w.slice(1).toLowerCase())
     .join(' ');
 
+/**
+ * Whether the REFUND action is offered (rule 14): before the currency is bought or after (staff
+ * cancel, BR-RF-02), or on a transfer waiting for its refund when that refund needs a staff step (the
+ * approval request is not filed yet, or the provider refused it). Never with a payout attempt, never
+ * for a held or frozen transfer: those read as no action at all (BR-RF-06, rule 12).
+ */
+function refundOffered(
+  status: TransferStatus,
+  payoutAttempts: number,
+  refund: { status: string; approvalRequestId: string | null } | null,
+): boolean {
+  if (payoutAttempts > 0) return false;
+  if (status === 'READY_FOR_FX' || status === 'FX_BOOKED') return refund === null;
+  if (status !== 'REFUND_PENDING') return false;
+  return (
+    refund === null ||
+    refund.status === 'FAILED' ||
+    (refund.status === 'PENDING_APPROVAL' && refund.approvalRequestId === null)
+  );
+}
+
 /** GET /v1/tenant/transfers/{id}. Null when unknown or another tenant's. */
 export async function getTenantTransfer(
   trx: Transaction<unknown>,
@@ -296,6 +319,8 @@ export async function getTenantTransfer(
   id: string,
   /** The caller may release a screening hold (permission and tenant mode, decided by the route). */
   canRelease = false,
+  /** The caller holds tenant.transfer.action (a refund request, decided by the route). */
+  canRefund = false,
 ): Promise<TenantTransferDetail | null> {
   const { rows } = await sql<Row>`
     select ${columns} from transfer.transfer
@@ -316,6 +341,7 @@ export async function getTenantTransfer(
   const card = t.payment_intent_id
     ? await paymentCard(trx, ctx.tenantId, t.payment_intent_id)
     : null;
+  const refund = await openRefund(trx, ctx.tenantId, t.id);
   const nameChecked = await recipientNameChecked(trx, ctx.tenantId, t.recipient_version_id);
 
   const base = item(t, customer, recipient);
@@ -350,6 +376,12 @@ export async function getTenantTransfer(
     payoutAttempts: attempts.map(attemptView),
     compliance: { status: staffComplianceStatus(t.status), caseRef: null },
     // Only a screening hold (ON_HOLD): a freeze reads as a hold to staff but is not released here.
-    actions: canRelease && t.status === 'ON_HOLD' ? ['RELEASE'] : [],
+    actions: [
+      ...(canRelease && t.status === 'ON_HOLD' ? (['RELEASE'] as const) : []),
+      ...(canRefund && refundOffered(t.status, attempts.length, refund)
+        ? (['REFUND'] as const)
+        : []),
+    ],
+    refund: refund ? { status: refund.status, attempt: refund.attempt } : null,
   };
 }
