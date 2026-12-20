@@ -22,6 +22,11 @@ export type ReleaseOutcome =
   /** 🔐 (OQ-80): a code was emailed to the staff member; answer it, then release again with the token. */
   | { ok: false; error: 'stepUp'; challengeId: string };
 
+export type RefundOutcome =
+  | { ok: true }
+  | { ok: false; error: 'reason' | 'notAllowed' | 'notRefundable' | 'generic' }
+  | { ok: false; error: 'stepUp'; challengeId: string };
+
 export interface TransfersSource {
   list(params: {
     filter: TransferFilter;
@@ -42,6 +47,13 @@ export interface TransfersSource {
     idempotencyKey: string,
     stepUpToken?: string,
   ): Promise<ReleaseOutcome>;
+  /** A full refund of the transfer (T3-05); 🔐 like a release. */
+  refund(
+    id: string,
+    reason: string,
+    idempotencyKey: string,
+    stepUpToken?: string,
+  ): Promise<RefundOutcome>;
   /** Checks the emailed step-up code (POST /v1/me/step-up/{id}/verify). */
   verifyStepUp(challengeId: string, code: string): Promise<StepUpResult>;
 }
@@ -115,6 +127,25 @@ function httpSource(baseUrl: string): TransfersSource {
       if (res.status === 404 || res.status === 409) return { ok: false, error: 'notReleasable' };
       return { ok: false, error: 'generic' };
     },
+    refund: async (id, reason, idempotencyKey, stepUpToken) => {
+      const res = await request(`/v1/tenant/transfers/${encodeURIComponent(id)}/refund`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'idempotency-key': idempotencyKey,
+          ...(stepUpToken ? { 'x-step-up-token': stepUpToken } : {}),
+        },
+        body: JSON.stringify({ kind: 'FULL', reason }),
+      });
+      if (res.ok) return { ok: true };
+      const problem: unknown = await res.json().catch(() => null);
+      const challengeId = challengeOf(res.status, problem);
+      if (challengeId) return { ok: false, error: 'stepUp', challengeId };
+      if (res.status === 400) return { ok: false, error: 'reason' };
+      if (res.status === 403) return { ok: false, error: 'notAllowed' };
+      if (res.status === 404 || res.status === 409) return { ok: false, error: 'notRefundable' };
+      return { ok: false, error: 'generic' };
+    },
     verifyStepUp: async (challengeId, code) => {
       const res = await request(`/v1/me/step-up/${encodeURIComponent(challengeId)}/verify`, {
         method: 'POST',
@@ -160,6 +191,7 @@ function mockSource(): TransfersSource {
     },
     get: (id) => api.getTransfer(id),
     release: async () => ({ ok: false, error: 'notAllowed' }),
+    refund: async () => ({ ok: false, error: 'notAllowed' }),
     verifyStepUp: async () => ({ kind: 'error' }),
   };
 }

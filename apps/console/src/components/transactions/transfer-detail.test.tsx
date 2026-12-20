@@ -91,6 +91,24 @@ describe('TransferDetail: release and degraded data (T3-03)', () => {
     expect(screen.queryByRole('button', { name: 'Release transfer' })).toBeNull();
   });
 
+  it('T3-05 renders the Refund form only when the API offers REFUND, and shows the refund status', async () => {
+    const d = { ...(await detailOf('48208C')), actions: ['REFUND' as const] };
+    const refund = async () => ({ error: null });
+    const { rerender } = render(<TransferDetail detail={d} now={NOW} refund={refund} />);
+    expect(screen.getByRole('button', { name: 'Refund transfer' })).toBeTruthy();
+    rerender(<TransferDetail detail={{ ...d, actions: [] }} now={NOW} refund={refund} />);
+    expect(screen.queryByRole('button', { name: 'Refund transfer' })).toBeNull();
+    rerender(<TransferDetail detail={d} now={NOW} />);
+    expect(screen.queryByRole('button', { name: 'Refund transfer' })).toBeNull();
+    rerender(
+      <TransferDetail
+        detail={{ ...d, actions: [], refund: { status: 'PENDING_APPROVAL', attempt: 1 } }}
+        now={NOW}
+      />,
+    );
+    expect(screen.getByText('Refund: PENDING_APPROVAL')).toBeTruthy();
+  });
+
   it('hides an unknown (ZZ) country and names an unnamed staff actor', async () => {
     const d = await detailOf('48211B');
     const degraded = {

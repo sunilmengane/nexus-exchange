@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { StepUpResult } from '@nexus/web-auth/step-up-result';
 import { transfersSource } from '../../../../lib/api/transfers-source';
 import type { ReleaseState } from '../../../../components/transactions/release-hold';
+import type { RefundState } from '../../../../components/transactions/refund-transfer';
 
 const input = z.object({
   transferId: z.uuid(),
@@ -47,4 +48,28 @@ export async function verifyReleaseCode(challengeId: string, code: string): Prom
     return { kind: 'wrong', remaining: null };
   }
   return transfersSource().verifyStepUp(challengeId, code);
+}
+
+/** Starts a full refund as the signed-in staff member (T3-05). The API decides everything. */
+export async function refundTransfer(_previous: RefundState, form: FormData): Promise<RefundState> {
+  const parsed = input.safeParse({
+    transferId: form.get('transferId'),
+    idempotencyKey: form.get('idempotencyKey'),
+    reason: form.get('reason'),
+    stepUpToken: form.get('stepUpToken') || undefined,
+  });
+  if (!parsed.success) return { error: 'reason' };
+  const outcome = await transfersSource().refund(
+    parsed.data.transferId,
+    parsed.data.reason,
+    parsed.data.idempotencyKey,
+    parsed.data.stepUpToken,
+  );
+  if (!outcome.ok) {
+    return outcome.error === 'stepUp'
+      ? { error: 'stepUp', challengeId: outcome.challengeId }
+      : { error: outcome.error };
+  }
+  revalidatePath('/t/[tenantSlug]/transactions', 'page');
+  return { error: null, refunded: true };
 }
