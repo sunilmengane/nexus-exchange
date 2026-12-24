@@ -25,6 +25,7 @@ import { createStepUp } from './modules/identity';
 import { createIdempotencyStore, type IdempotencyDb } from './modules/jobs';
 import {
   ALL_ENTITLED,
+  createApprovalService,
   createPlatformSettingsLoader,
   createSettingsService,
   createSwitchResolver,
@@ -259,6 +260,7 @@ const app = createApp({
           ...(settings ? { settings } : {}),
           idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
           ...(stepUp ? { stepUp } : {}),
+          ...(settings ? { approvals: createApprovalService({ settings }) } : {}),
         },
         // C6-01: the customer's own routes, same pool, verifier and keyring.
         customer: {

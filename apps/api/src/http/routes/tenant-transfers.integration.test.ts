@@ -683,7 +683,7 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
     expect(await actionsOf(ADMIN_A, id)).toEqual(['RELEASE']);
     const res = await release(ADMIN_A, id);
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ id, actions: [] });
+    expect(await res.json()).toMatchObject({ id, actions: ['REFUND'] });
     expect(await statusOf(id)).toBe('READY_FOR_FX');
     const audit = await sql<{ reason: string; actor_id: string }>`
       select reason, actor_id from audit.audit_event

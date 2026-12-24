@@ -1,7 +1,9 @@
 // story: P4-01 · rule 3 · 07 §0-§1 · The one way a transfer moves after it was created: lock the
 // row, check the move against the state machine, update with the version check (the database guard
 // refuses anything else and writes the history), then the outbox event and the audit event, all in
-// the caller's transaction. Returns null when the current state does not allow the move, so a
+// the caller's transaction. The money has arrived (funds_received_at) when funds settle, also into
+// REQUOTE_REQUIRED, or fall short (AWAITING_TOP_UP): it is in the ledger (P-01) and the customer's refund of it depends on this (P6-04).
+// Returns null when the current state does not allow the move, so a
 // consumer that sees an old event again does nothing (rule 6).
 import {
   AppError,
@@ -49,7 +51,7 @@ export async function advanceTransfer(
       quote_id = coalesce(${patch.requote?.quoteId ?? null}::uuid, quote_id),
       receive_minor = coalesce(${patch.requote?.receiveMinor.toString() ?? null}::bigint, receive_minor),
       customer_rate = coalesce(${patch.requote?.customerRate ?? null}::numeric, customer_rate),
-      funds_received_at = case when ${move.to} = 'FUNDS_RECEIVED'
+      funds_received_at = case when ${move.to} = 'FUNDS_RECEIVED' or ${move.event} in ('fundsSettled', 'fundsShort')
         then coalesce(funds_received_at, now()) else funds_received_at end,
       fx_booked_at = case when ${move.to} = 'FX_BOOKED'
         then coalesce(fx_booked_at, now()) else fx_booked_at end,

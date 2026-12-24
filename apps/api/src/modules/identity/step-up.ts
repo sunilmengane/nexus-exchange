@@ -26,7 +26,8 @@ export type StepUpMethod = (typeof STEP_UP_METHODS)[number];
 export type StepUpSummary =
   | { readonly kind: 'pay'; readonly amount: string; readonly payee: string }
   | { readonly kind: 'recipient'; readonly payee: string }
-  | { readonly kind: 'release'; readonly ref: string };
+  | { readonly kind: 'release'; readonly ref: string }
+  | { readonly kind: 'refund'; readonly ref: string };
 
 type StepUpSetting =
   | 'security.stepup_ttl_seconds'
@@ -42,6 +43,8 @@ const summaryLine = (summary: StepUpSummary | undefined): string => {
       return `${t('auth.email.stepup.summary.recipient', { payee: summary.payee })}\n\n`;
     case 'release':
       return `${t('auth.email.stepup.summary.release', { ref: summary.ref })}\n\n`;
+    case 'refund':
+      return `${t('auth.email.stepup.summary.refund', { ref: summary.ref })}\n\n`;
     default:
       return '';
   }

@@ -9,10 +9,13 @@ import { withTenant, type Transaction } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import { RecentReads, recordAudit, type AuditDb } from '../../modules/audit';
 import {
+  REFUND_NOT_AVAILABLE,
   TENANT_TRANSFER_FILTERS,
+  cancelForRefund,
   getTenantTransfer,
   listTenantTransfers,
   releaseHold,
+  startRefund,
 } from '../../modules/transfers';
 import { screeningDecidable } from '../../modules/compliance';
 import { tenantComplianceMode } from '../../modules/tenancy';
@@ -89,10 +92,17 @@ const detailSchema = transferSchema
       status: z.enum(['NOT_CHECKED', 'CHECKING', 'IN_REVIEW', 'CLEARED', 'CLOSED']),
       caseRef: z.string().nullable(),
     }),
-    actions: z.array(z.string()).openapi({
+    actions: z.array(z.enum(['RELEASE', 'REFUND'])).openapi({
       description:
-        'Staff actions accepted now (rule 14): RELEASE while a screening hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode).',
+        'Staff actions accepted now (rule 14): RELEASE while a screening hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer.',
     }),
+    refund: z
+      .object({ status: z.string(), attempt: z.number().int().positive() })
+      .nullable()
+      .openapi({
+        description:
+          'The transfer’s refund in progress, if any: its status (e.g. PENDING_APPROVAL, SUBMITTED, FAILED) and attempt. Never a reason (rule 12).',
+      }),
   })
   .openapi('TenantTransferDetail');
 
@@ -228,6 +238,57 @@ const releaseRoute = createRoute({
   },
 });
 
+const REFUND_PERMISSION = 'tenant.transfer.action';
+
+const refundRoute = createRoute({
+  method: 'post',
+  path: '/v1/tenant/transfers/{id}/refund',
+  tags: ['tenant'],
+  summary: 'Refund a transfer (T3-05, P6-04)',
+  description:
+    'Staff with tenant.transfer.action. Before the currency is bought the customer gets everything back; after it, the refund is at today’s rate and the fee follows the refund.fee_refund_after_fx setting (BR-RF-01, BR-RF-02). The money goes back the way it came (BR-RF-06). A refund above refund.maker_checker_threshold_gbp waits for a second person (BR-RF-08). A step-up is required (🔐): without a valid X-Step-Up-Token the answer is 403 STEP_UP_REQUIRED. A transfer that cannot be refunded now answers 409 with one fixed message, whatever the reason (rule 12). Repeating the request, or the same Idempotency-Key, refunds once.',
+  security: [{ bearer: [] }],
+  middleware: [requirePermission(REFUND_PERMISSION)] as const,
+  request: {
+    params: z.object({ id: z.uuid() }),
+    headers: z.object({
+      'idempotency-key': z.string().min(8).max(128),
+      ...STEP_UP_HEADER_SCHEMA,
+    }),
+    body: {
+      content: {
+        'application/json': {
+          schema: z
+            .object({
+              kind: z.enum(['FULL', 'PARTIAL']).default('FULL'),
+              amountMinor: z
+                .string()
+                .regex(/^[1-9]\d{0,17}$/)
+                .optional()
+                .openapi({ description: 'PARTIAL only: minor units of the send currency.' }),
+              reason: z.string().trim().min(10).max(500),
+            })
+            .refine((b) => (b.kind === 'PARTIAL') === (b.amountMinor !== undefined), {
+              message: 'amountMinor goes with kind PARTIAL only',
+              path: ['amountMinor'],
+            }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: 'The refund is started or moved on; the transfer as staff now see it',
+      content: { 'application/json': { schema: detailSchema } },
+    },
+    ...errors,
+    404: problem('Unknown transfer, or another tenant’s'),
+    409: problem(
+      'This transfer cannot be refunded now (one fixed message), or the Idempotency-Key is reused or in use',
+    ),
+  },
+});
+
 /** The console's open panel re-reads itself every few seconds; see `backgroundRepeat` below. */
 const BACKGROUND_HEADER = 'x-background-refresh';
 const BACKGROUND_WINDOW_MS = 60_000;
@@ -322,13 +383,20 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
       const canRelease =
         actor.permissions.has(RELEASE_PERMISSION) &&
         (await tenantComplianceMode(trx)) === 'FIRST_LINE';
-      const found = await getTenantTransfer(trx, keys, ctx, id, canRelease);
+      const found = await getTenantTransfer(
+        trx,
+        keys,
+        ctx,
+        id,
+        canRelease,
+        actor.permissions.has(REFUND_PERMISSION),
+      );
       // Offer RELEASE only for a hold a person can decide (complete, undecided match; BR-TR-20).
       if (
         found?.actions.includes('RELEASE') &&
         !(await screeningDecidable(trx, ctx.tenantId, id))
       ) {
-        found.actions = [];
+        found.actions = found.actions.filter((a) => a !== 'RELEASE');
       }
       const viewKey = `view:${ctx.actorId}:${id}`;
       if (found && !backgroundRepeat(c.req.header(BACKGROUND_HEADER), viewKey)) {
@@ -383,7 +451,14 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
             // Checks the staff actor and reason, decides the screening match, moves the transfer and
             // writes the history, the outbox event the worker continues from, and the audit event.
             await releaseHold(trx, ctx, id, reason);
-            return getTenantTransfer(trx, keys, ctx, id, true);
+            return getTenantTransfer(
+              trx,
+              keys,
+              ctx,
+              id,
+              true,
+              actor.permissions.has(REFUND_PERMISSION),
+            );
           }),
         // The emailed code names the transfer it releases (13 §2).
         async () => {
@@ -395,6 +470,79 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
       );
       if (!released) throw new AppError('NOT_FOUND');
       return c.json(released, 200);
+    },
+  );
+
+  // Permission first, then the Idempotency-Key (a 403 is never stored against a key).
+  app.openapi(
+    { ...refundRoute, middleware: [requirePermission(REFUND_PERMISSION), idem] as const },
+    async (c) => {
+      const actor = c.get('actor');
+      if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+      const ctx = tenantContextOf(actor);
+      const { id } = c.req.valid('param');
+      const body = c.req.valid('json');
+      // Policy first, outside any transaction (the settings service has its own connection).
+      if (!deps.settings) throw new AppError('PROVIDER_UNAVAILABLE');
+      const threshold = (await deps.settings.get('refund.maker_checker_threshold_gbp')) as {
+        minor: bigint;
+      };
+      const refunded = await requireStepUp(
+        c,
+        deps.stepUp,
+        ctx,
+        `transfer.refund:${id}`,
+        (check) =>
+          withTenant(deps.db, ctx, async (trx) => {
+            const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
+            // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
+            const before = await getTenantTransfer(trx, keys, ctx, id, false, true);
+            if (!before) throw new AppError('NOT_FOUND');
+            // One fixed answer for anything that is not a refundable state (BR-RF-06, rule 12).
+            if (!before.actions.includes('REFUND')) {
+              throw new AppError('INVALID_STATE_TRANSITION', { detail: REFUND_NOT_AVAILABLE });
+            }
+            // Everything is checked: spend the step-up token (rolled back with the rest on any failure).
+            await check(trx);
+            // Before or after FX, staff cancel through the state machine (BR-RF-01, BR-RF-02).
+            await cancelForRefund(trx, ctx, id);
+            await startRefund(
+              trx,
+              ctx,
+              id,
+              {
+                kind: body.kind,
+                ...(body.amountMinor !== undefined && { amountMinor: BigInt(body.amountMinor) }),
+                reason: body.reason,
+                initiator: 'STAFF',
+              },
+              {
+                policy: { thresholdGbpMinor: threshold.minor },
+                ...(deps.approvals && { approvals: deps.approvals }),
+                actor: { accountId: actor.accountId, permissions: actor.permissions },
+                meta: c.get('ctx'),
+              },
+            );
+            return getTenantTransfer(
+              trx,
+              keys,
+              ctx,
+              id,
+              actor.permissions.has(RELEASE_PERMISSION) &&
+                (await tenantComplianceMode(trx)) === 'FIRST_LINE',
+              true,
+            );
+          }),
+        // The emailed code names the transfer it refunds (13 §2).
+        async () => {
+          const found = await withTenant(deps.db, ctx, async (trx) =>
+            getTenantTransfer(trx, await deps.keyring.forTenant(trx, ctx.tenantId), ctx, id),
+          );
+          return found ? { kind: 'refund', ref: found.ref } : undefined;
+        },
+      );
+      if (!refunded) throw new AppError('NOT_FOUND');
+      return c.json(refunded, 200);
     },
   );
 }

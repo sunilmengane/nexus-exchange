@@ -31,3 +31,30 @@ export {
   type ProviderEventMessage,
 } from './card-webhook';
 export { cancelOpenPayments, type CancelledPayments } from './cancel-payments';
+export {
+  attachApproval,
+  getRefund,
+  insertRefund,
+  moveRefund,
+  openRefund,
+  refundByReference,
+  refundReference,
+  refundedSoFar,
+  retryFailedRefund,
+  setRefundRate,
+  bumpRefundChecks,
+  type NewRefund,
+  type RefundInitiator,
+  type RefundKind,
+  type RefundMethod,
+  type RefundPatch,
+  type RefundRecord,
+} from './refund-store';
+export {
+  askProvider,
+  callProvider,
+  sourcePayment,
+  type ProviderAnswer,
+  type ProviderOutcome,
+  type RefundPorts,
+} from './refund-provider';

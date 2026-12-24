@@ -6,3 +6,4 @@ export {
   type FoundJournal,
   type ReferenceTotalQuery,
 } from './ledger-service';
+export { referenceHasReversal } from './reference-reversal';

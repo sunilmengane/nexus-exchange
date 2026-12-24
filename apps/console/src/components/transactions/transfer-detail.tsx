@@ -10,6 +10,7 @@ import NextLink from 'next/link';
 import type { ReactNode } from 'react';
 import type { TenantTransferDetail } from '../../lib/api/schemas';
 import { CountryTag, PAY_IN } from './transactions-table';
+import { RefundTransfer, type RefundAction } from './refund-transfer';
 import { ReleaseHold, type ReleaseAction, type ReleaseVerify } from './release-hold';
 
 type Step = TenantTransferDetail['timeline'][number];
@@ -78,11 +79,14 @@ export function TransferDetail({
   now,
   customerHref,
   release,
+  refund,
   verifyCode,
 }: {
   detail: TenantTransferDetail;
   /** The server action behind the Release button; without it no action button renders. */
   release?: ReleaseAction;
+  /** The server action behind the Refund button (T3-05); the button renders only from `actions`. */
+  refund?: RefundAction;
   /** Checks the emailed step-up code the release asks for (OQ-80). */
   verifyCode?: ReleaseVerify;
   now: Date;
@@ -95,6 +99,14 @@ export function TransferDetail({
     <>
       {release && detail.actions.includes('RELEASE') ? (
         <ReleaseHold transferId={detail.id} action={release} verifyCode={verifyCode} />
+      ) : null}
+      {refund && detail.actions.includes('REFUND') ? (
+        <RefundTransfer transferId={detail.id} action={refund} verifyCode={verifyCode} />
+      ) : null}
+      {detail.refund ? (
+        <Alert tone="info" className="mb-4" role="status">
+          {t('console.txd.refund.status', { status: detail.refund.status })}
+        </Alert>
       ) : null}
       {rejected && detail.staffStatus.group === 'NEEDS_ACTION' ? (
         <Alert tone="danger" className="mb-4">

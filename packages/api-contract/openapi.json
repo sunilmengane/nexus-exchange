@@ -1015,9 +1015,33 @@
               "actions": {
                 "type": "array",
                 "items": {
-                  "type": "string"
+                  "type": "string",
+                  "enum": [
+                    "RELEASE",
+                    "REFUND"
+                  ]
                 },
-                "description": "Staff actions accepted now (rule 14): RELEASE while a screening hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode)."
+                "description": "Staff actions accepted now (rule 14): RELEASE while a screening hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer."
+              },
+              "refund": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string"
+                  },
+                  "attempt": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "status",
+                  "attempt"
+                ],
+                "description": "The transfer’s refund in progress, if any: its status (e.g. PENDING_APPROVAL, SUBMITTED, FAILED) and attempt. Never a reason (rule 12)."
               }
             },
             "required": [
@@ -1026,7 +1050,8 @@
               "timeline",
               "payoutAttempts",
               "compliance",
-              "actions"
+              "actions",
+              "refund"
             ]
           }
         ]
@@ -3190,6 +3215,146 @@
           },
           "409": {
             "description": "Not a releasable hold (not ON_HOLD, or screening is incomplete), or the Idempotency-Key is reused or in use",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenant/transfers/{id}/refund": {
+      "post": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Refund a transfer (T3-05, P6-04)",
+        "description": "Staff with tenant.transfer.action. Before the currency is bought the customer gets everything back; after it, the refund is at today’s rate and the fee follows the refund.fee_refund_after_fx setting (BR-RF-01, BR-RF-02). The money goes back the way it came (BR-RF-06). A refund above refund.maker_checker_threshold_gbp waits for a second person (BR-RF-08). A step-up is required (🔐): without a valid X-Step-Up-Token the answer is 403 STEP_UP_REQUIRED. A transfer that cannot be refunded now answers 409 with one fixed message, whatever the reason (rule 12). Repeating the request, or the same Idempotency-Key, refunds once.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "Token from POST /v1/me/step-up/{challengeId}/verify, after a 403 STEP_UP_REQUIRED. Works once, for this action and person only."
+            },
+            "required": false,
+            "description": "Token from POST /v1/me/step-up/{challengeId}/verify, after a 403 STEP_UP_REQUIRED. Works once, for this action and person only.",
+            "name": "x-step-up-token",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "FULL",
+                      "PARTIAL"
+                    ],
+                    "default": "FULL"
+                  },
+                  "amountMinor": {
+                    "type": "string",
+                    "pattern": "^[1-9]\\d{0,17}$",
+                    "description": "PARTIAL only: minor units of the send currency."
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The refund is started or moved on; the transfer as staff now see it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantTransferDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown transfer, or another tenant’s",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This transfer cannot be refunded now (one fixed message), or the Idempotency-Key is reused or in use",
             "content": {
               "application/problem+json": {
                 "schema": {

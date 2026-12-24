@@ -50,6 +50,7 @@ export {
   type CardPaymentResult,
   type CardPaymentStatus,
   type CardPort,
+  type CardRefundLookup,
   type CardRefundRequest,
   type CardRefundResult,
   type CardWebhookEvent,
@@ -88,3 +89,11 @@ export type { FxTradePort, FxTradeRequest, FxTradeResult } from './ports/fx-trad
 export { payoutPort } from './payout';
 export { MOCK_PAYOUT_PARTNER, mockPayout, type MockPayoutOptions } from './mocks/mock-payout';
 export type { PayoutPort, PayoutRequest, PayoutStatus, PayoutSubmission } from './ports/payout';
+export { refundToSourcePort } from './refund-to-source';
+export { MOCK_REFUND_PROVIDER, mockRefundToSource } from './mocks/mock-refund-to-source';
+export type {
+  RefundLookup,
+  RefundToSourcePort,
+  RefundToSourceRequest,
+  RefundToSourceResult,
+} from './ports/refund-to-source';

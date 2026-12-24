@@ -53,7 +53,7 @@ const earlierStep: Consumer = {
   name: 'it-fx-earlier-step',
   queue: 'q_transfer_steps',
   // The payout of a booked transfer (P4-01) is tested with the payouts module.
-  eventTypes: ['transfer.wallet_debited', 'transfer.fx_booked'],
+  eventTypes: ['transfer.wallet_debited', 'transfer.fx_booked', 'transfer.cancel_by_support'],
   handle: async () => {},
 };
 const work = (
