@@ -34,3 +34,16 @@ export async function sendingProfile(
   const row = rows[0];
   return row ? { type: row.type, status: row.status, kycTier: row.kyc_tier } : null;
 }
+
+/** True when the customer belongs to the tenant. Workers run as app_platform, which sees every
+ *  tenant: the tenant is required (rule 13: other modules never read customer.* themselves). */
+export async function customerInTenant(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  customerId: string,
+): Promise<boolean> {
+  const { rows } = await sql`
+    select 1 from customer.customer
+    where id = ${customerId}::uuid and tenant_id = ${tenantId}::uuid`.execute(trx);
+  return rows.length > 0;
+}

@@ -1,2 +1,8 @@
 // story: P3-01c · The ledger module (08 §4: ledger.*): what other modules and workers may use.
-export { LedgerService, type LedgerBalance, type PlacedHold } from './ledger-service';
+export {
+  LedgerService,
+  type LedgerBalance,
+  type PlacedHold,
+  type FoundJournal,
+  type ReferenceTotalQuery,
+} from './ledger-service';

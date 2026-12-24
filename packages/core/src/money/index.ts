@@ -81,6 +81,23 @@ export function costAtRate(buy: Money, rate: string, from: CurrencyCode): Money 
   return { minor: BigInt(cost.toFixed(0)), currency: from };
 }
 
+/**
+ * `part` of `whole` of an amount, in minor units, half-even (BR-MN-03 banker's rounding for revenue
+ * splits). Exact bigint arithmetic: used for the pro-rata reversal of revenue on a partial refund
+ * (BR-RF-09). Always computed on a running total, so the shares of several parts add up to the
+ * whole without a residual.
+ */
+export function shareOf(total: bigint, part: bigint, whole: bigint): bigint {
+  if (total < 0n) throw new RangeError('Amount cannot be negative');
+  if (whole <= 0n) throw new RangeError('The whole must be positive');
+  if (part < 0n || part > whole) throw new RangeError('The part must be between 0 and the whole');
+  const scaled = total * part;
+  const quotient = scaled / whole;
+  const twice = (scaled % whole) * 2n;
+  if (twice > whole || (twice === whole && quotient % 2n === 1n)) return quotient + 1n;
+  return quotient;
+}
+
 const AMOUNT_INPUT = /^(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.(\d*))?$/;
 
 /**
