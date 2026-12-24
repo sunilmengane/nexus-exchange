@@ -94,6 +94,9 @@ async function actionsFor(
 ): Promise<CustomerTransferView['actions']> {
   // BR-TR-12: the money has arrived and the rate moved; the customer chooses (C11-04).
   if (t.status === 'REQUOTE_REQUIRED') return ['ACCEPT_REQUOTE', 'REFUND'];
+  // BR-TR-25, BR-TR-26: a payout that failed or came back: fix the recipient, or take the money back.
+  if (t.status === 'PAYOUT_FAILED' || t.status === 'RETURNED')
+    return ['CORRECT_RECIPIENT', 'REFUND'];
   if (t.status !== 'AWAITING_PAYMENT') return [];
   const live = await hasLivePayment(trx, ctx.tenantId, t.id);
   const cancel: 'CANCEL'[] = live ? [] : ['CANCEL'];

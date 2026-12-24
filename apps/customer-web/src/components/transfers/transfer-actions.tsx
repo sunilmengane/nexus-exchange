@@ -21,9 +21,11 @@ export function TransferActions({
   const [cancelling, setCancelling] = useState(false);
   const canPay = transfer.actions.includes('PAY');
   const canCancel = transfer.actions.includes('CANCEL');
-  // C11-04: the money arrived after the rate lock; the choice is made on M19.
+  // C11-04: the money arrived after the rate lock; the choice is made on M19. A payout that failed
+  // also offers REFUND, next to CORRECT_RECIPIENT: that choice is made on M20, above the timeline.
   const canAnswerRate =
-    transfer.actions.includes('ACCEPT_REQUOTE') || transfer.actions.includes('REFUND');
+    transfer.actions.includes('ACCEPT_REQUOTE') ||
+    (transfer.actions.includes('REFUND') && !transfer.actions.includes('CORRECT_RECIPIENT'));
 
   async function cancel() {
     setCancelling(true);

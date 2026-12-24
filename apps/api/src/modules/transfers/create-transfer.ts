@@ -46,12 +46,14 @@ const PAY_IN_SETTING = {
   WALLET: 'payin.walletpay',
 } as const;
 
+export type CustomerAction = 'PAY' | 'CANCEL' | 'ACCEPT_REQUOTE' | 'REFUND' | 'CORRECT_RECIPIENT';
+
 /** The 07 §1.2 moves a customer may start from each state (11 §5 Transfer.actions). */
-const CUSTOMER_ACTIONS: Partial<
-  Record<TransferStatus, readonly ('PAY' | 'CANCEL' | 'ACCEPT_REQUOTE' | 'REFUND')[]>
-> = {
+const CUSTOMER_ACTIONS: Partial<Record<TransferStatus, readonly CustomerAction[]>> = {
   AWAITING_PAYMENT: ['PAY', 'CANCEL'],
   REQUOTE_REQUIRED: ['ACCEPT_REQUOTE', 'REFUND'],
+  PAYOUT_FAILED: ['CORRECT_RECIPIENT', 'REFUND'],
+  RETURNED: ['CORRECT_RECIPIENT', 'REFUND'],
 };
 
 /** Transfers in these states no longer count towards the 30-day allowance. */
@@ -86,7 +88,7 @@ export interface CustomerTransferView {
   readonly send: MoneyJson;
   readonly receive: MoneyJson;
   readonly createdAt: string;
-  readonly actions: ('PAY' | 'CANCEL' | 'ACCEPT_REQUOTE' | 'REFUND')[];
+  readonly actions: CustomerAction[];
 }
 
 export interface CreatedTransferView extends CustomerTransferView {

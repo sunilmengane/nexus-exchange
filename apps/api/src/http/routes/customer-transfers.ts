@@ -8,7 +8,7 @@ import { withTenant, type Kysely, type TenantContext, type Transaction } from '@
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
 import type { IdempotencyStore } from '../../modules/jobs';
-import type { CardPort, FxRatePort } from '../../modules/integrations';
+import type { CardPort, FxRatePort, ScreeningPort } from '../../modules/integrations';
 import type { StepUpService } from '../../modules/identity';
 import type { SettingsService } from '../../modules/platform-settings';
 import {
@@ -17,7 +17,9 @@ import {
   TRANSFER_FILTERS,
   acceptRequote,
   cancelTransfer,
+  chooseRefundAfterFailure,
   chooseRequoteRefund,
+  correctRecipient,
   createTransfer,
   getCustomerTransfer,
   listCustomerTransfers,
@@ -47,6 +49,8 @@ export interface TransferRouteDeps {
   connectorMode?: string | undefined;
   /** Step-up (P1-03): paying needs a token; without the service paying answers 503. */
   stepUp?: StepUpService;
+  /** Screens a corrected recipient again (BR-TR-25); without it a correction answers 503. */
+  screening?: ScreeningPort;
 }
 
 const moneySchema = z.object({ amountMinor: z.string().regex(/^\d+$/), currency: z.string() });
@@ -74,7 +78,7 @@ const transferSchema = z
     send: moneySchema,
     receive: moneySchema,
     createdAt: z.iso.datetime(),
-    actions: z.array(z.enum(['PAY', 'CANCEL', 'ACCEPT_REQUOTE', 'REFUND'])),
+    actions: z.array(z.enum(['PAY', 'CANCEL', 'ACCEPT_REQUOTE', 'REFUND', 'CORRECT_RECIPIENT'])),
   })
   .openapi('CustomerTransfer');
 
@@ -520,6 +524,74 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
     const ctx = tenantContextOf(actor);
     const { id } = c.req.valid('param');
     await chooseRequoteRefund(ctx, id, (fn) => run(deps, ctx)((trx) => fn(trx)));
+    return c.json(await getCustomerTransfer(reads(deps), ctx, id, run(deps, ctx)), 200);
+  });
+
+  // C11-04, M20: a payout that failed at the bank, or came back (BR-TR-25, BR-TR-26). The customer
+  // corrects the recipient (screened again, then paid under a new reference) or takes the money back.
+  const choiceBody = z
+    .object({
+      choice: z.enum(['REFUND', 'CORRECT_RECIPIENT']),
+      recipientId: z.uuid().optional(),
+    })
+    .refine((b) => (b.choice === 'CORRECT_RECIPIENT') === (b.recipientId !== undefined), {
+      message: 'recipientId goes with CORRECT_RECIPIENT only',
+      path: ['recipientId'],
+    });
+
+  const choiceRoute = createRoute({
+    method: 'post',
+    path: '/v1/customer/transfers/{id}/refund-choice',
+    tags: ['customer'],
+    summary: 'Choose what happens to a payout that failed or came back (C11-04, M20)',
+    description:
+      'REFUND gives the money back. CORRECT_RECIPIENT pays the same amount to another recipient of the customer’s own whose account name the bank confirmed; the recipient is screened again first and the payout goes under a new reference. A refusal says only that the transfer or recipient cannot be used: never why (rule 12).',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer(), idem] as const,
+    request: {
+      params: z.object({ id: z.uuid() }),
+      headers: z.object({ 'idempotency-key': z.string().min(8).max(128) }),
+      body: { content: { 'application/json': { schema: choiceBody } }, required: true },
+    },
+    responses: {
+      200: {
+        description: 'The transfer after the choice',
+        content: { 'application/json': { schema: detailSchema } },
+      },
+      ...problems({
+        400: 'Missing Idempotency-Key, or a recipient that cannot be used (RECIPIENT_NOT_USABLE)',
+        401: 'Not signed in',
+        403: 'Not a customer',
+        404: 'Not found: unknown transfer, or another customer’s',
+        409: 'Nothing to choose (INVALID_STATE_TRANSITION), IDEMPOTENCY_KEY_REUSED or CONFLICT_VERSION',
+        503: 'A partner service is unavailable',
+      }),
+    },
+  });
+
+  app.openapi(choiceRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const { id } = c.req.valid('param');
+    const body = c.req.valid('json');
+    const runIn = <T>(fn: (trx: Transaction<unknown>) => Promise<T>) =>
+      run(deps, ctx)((trx) => fn(trx));
+    if (body.choice === 'REFUND') {
+      await chooseRefundAfterFailure(ctx, id, runIn);
+    } else {
+      if (!deps.screening) throw new AppError('PROVIDER_UNAVAILABLE');
+      await correctRecipient(
+        {
+          screening: deps.screening,
+          keys: (trx) => deps.keyring.forTenant(trx, ctx.tenantId),
+        },
+        ctx,
+        id,
+        body.recipientId as string,
+        runIn,
+      );
+    }
     return c.json(await getCustomerTransfer(reads(deps), ctx, id, run(deps, ctx)), 200);
   });
 }
