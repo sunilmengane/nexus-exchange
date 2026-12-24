@@ -21,9 +21,12 @@ import {
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import type { TenantKeys } from '../../security';
 import { customerSummaries, type CustomerSummary } from '../customers';
+import { rebookPossible } from '../fx';
 import { openRefund, paymentCard } from '../payments';
 import { transferAttempts, type AttemptRecord } from '../payouts';
 import { quoteRevenue } from '../pricing';
+// 07 §1.2: not before two hours of not knowing (the same figure the request itself checks).
+import { NOT_FOUND_AFTER_MS } from './payout-failure';
 import { pinnedRecipients, recipientNameChecked, type PinnedRecipient } from '../recipients';
 
 export const TENANT_TRANSFER_FILTERS = [
@@ -78,6 +81,17 @@ export interface TimelineStep {
   readonly actor: { type: 'CUSTOMER' | 'STAFF' | 'SYSTEM' | 'PARTNER'; name: string | null };
 }
 
+/** What staff can do now (rule 14): the API renders its buttons from this list. */
+export type TenantAction =
+  | 'RELEASE'
+  | 'REFUND'
+  /** The payout can be tried again (liquidity came back, or it was held back). */
+  | 'RETRY_PAYOUT'
+  /** The currency can be bought again, once, after the provider refused (OQ-77a). */
+  | 'REBOOK_FX'
+  /** The partner says it has no such payout; a second person may let a new attempt go. */
+  | 'PAYOUT_NOT_FOUND';
+
 export interface TenantTransferDetail extends TenantTransfer {
   readonly recipient: TenantTransfer['recipient'] & {
     accountMasked: string;
@@ -103,7 +117,7 @@ export interface TenantTransferDetail extends TenantTransfer {
   }[];
   readonly compliance: { status: StaffComplianceStatus; caseRef: string | null };
   /** Staff actions the API would accept now for this caller (rule 14). */
-  actions: ('RELEASE' | 'REFUND')[];
+  actions: TenantAction[];
   /** The refund of this transfer, if one was started (staff see its status, never a reason). */
   readonly refund: { status: string; attempt: number } | null;
 }
@@ -311,6 +325,36 @@ function refundOffered(
   );
 }
 
+/** Staff actions for the payout and the currency purchase (P4-04, OQ-77a), for a caller who may act. */
+async function payoutActions(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  t: Row,
+  attempts: readonly AttemptRecord[],
+): Promise<TenantAction[]> {
+  const last = attempts.at(-1);
+  const out: TenantAction[] = [];
+  if (t.status === 'AWAITING_LIQUIDITY') out.push('RETRY_PAYOUT');
+  // Held back before any attempt, or the last one ended and the transfer is waiting again.
+  if (
+    t.status === 'FX_BOOKED' &&
+    (!last || last.status === 'FAILED' || last.status === 'RETURNED')
+  ) {
+    out.push('RETRY_PAYOUT');
+  }
+  if (t.status === 'READY_FOR_FX' && (await rebookPossible(trx, tenantId, t.id)))
+    out.push('REBOOK_FX');
+  if (
+    t.status === 'PAYOUT_PENDING_CONFIRMATION' &&
+    last?.status === 'PENDING_CONFIRMATION' &&
+    last.pendingSince &&
+    Date.now() - last.pendingSince.getTime() >= NOT_FOUND_AFTER_MS
+  ) {
+    out.push('PAYOUT_NOT_FOUND');
+  }
+  return out;
+}
+
 /** GET /v1/tenant/transfers/{id}. Null when unknown or another tenant's. */
 export async function getTenantTransfer(
   trx: Transaction<unknown>,
@@ -381,6 +425,7 @@ export async function getTenantTransfer(
       ...(canRefund && refundOffered(t.status, attempts.length, refund)
         ? (['REFUND'] as const)
         : []),
+      ...(canRefund ? await payoutActions(trx, ctx.tenantId, t, attempts) : []),
     ],
     refund: refund ? { status: refund.status, attempt: refund.attempt } : null,
   };

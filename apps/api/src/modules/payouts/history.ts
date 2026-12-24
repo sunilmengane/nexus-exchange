@@ -12,6 +12,8 @@ export interface AttemptRecord {
   /** The partner's own words when it refused. */
   readonly partnerMessage: string | null;
   readonly at: Date;
+  /** When it became unknown, if it did (BR-TR-24). */
+  readonly pendingSince: Date | null;
 }
 
 export async function transferAttempts(
@@ -21,7 +23,8 @@ export async function transferAttempts(
 ): Promise<AttemptRecord[]> {
   const { rows } = await sql<AttemptRecord>`
     select attempt_no as attempt, partner, coalesce(partner_ref, payout_ref) as reference, status,
-           failure_message as "partnerMessage", coalesce(submitted_at, created_at) as at
+           failure_message as "partnerMessage", coalesce(submitted_at, created_at) as at,
+           pending_since as "pendingSince"
     from payout.payout_attempt
     where transfer_id = ${transferId}::uuid and tenant_id = ${tenantId}::uuid
     order by attempt_no`.execute(trx);

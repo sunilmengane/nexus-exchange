@@ -30,6 +30,12 @@ export const APPROVAL_KINDS = {
     proposePermission: 'tenant.transfer.action',
     approvePermission: 'platform.transfer.action',
   },
+  // BR-TR-24 / 07 §1.2 (partnerSaysNotFound): a tenant's staff ask for a new payout attempt for a
+  // payout the partner says it never had; platform staff decide, never the same person.
+  PAYOUT_NOT_FOUND: {
+    proposePermission: 'tenant.transfer.action',
+    approvePermission: 'platform.transfer.action',
+  },
 } as const satisfies Record<string, { proposePermission: string; approvePermission: string }>;
 
 export type ApprovalKind = keyof typeof APPROVAL_KINDS;

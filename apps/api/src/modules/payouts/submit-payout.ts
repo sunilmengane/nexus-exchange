@@ -35,10 +35,12 @@ export async function findAttempt(
     hold_id: string;
     fee_hold_id: string | null;
     poll_count: number;
+    pending_since: Date | null;
+    polls_at_pending: number;
     created_at: Date;
   }>`
     select id, attempt_no, partner, payout_ref, status, amount_minor::text as amount, currency,
-      fee_minor::text as fee, hold_id, fee_hold_id, poll_count,
+      fee_minor::text as fee, hold_id, fee_hold_id, poll_count, pending_since, polls_at_pending,
       created_at
     from payout.payout_attempt
     where transfer_id = ${transferId}::uuid and tenant_id = ${tenantId}::uuid
@@ -58,10 +60,15 @@ export async function findAttempt(
         holdId: a.hold_id,
         feeHoldId: a.fee_hold_id,
         pollCount: a.poll_count,
+        pendingSince: a.pending_since,
+        pollsAtPending: a.polls_at_pending,
         createdAt: a.created_at,
       }
     : null;
 }
+
+/** The number the next attempt of a transfer takes. */
+export const nextAttemptNo = (latest: PayoutAttempt | null) => (latest?.attemptNo ?? 0) + 1;
 
 export const isOpenAttempt = (a: PayoutAttempt) => OPEN_PAYOUT_ATTEMPT_STATUSES.includes(a.status);
 
@@ -74,11 +81,10 @@ export async function reserveAttempt(
   trx: Transaction<unknown>,
   ctx: TenantContext,
   port: PayoutPort,
-  order: { readonly transferId: string; readonly amount: Money },
+  order: { readonly transferId: string; readonly amount: Money; readonly attemptNo: number },
 ): Promise<PayoutAttempt | null> {
   const { tenantId } = ctx;
-  const { transferId, amount } = order;
-  const attemptNo = 1;
+  const { transferId, amount, attemptNo } = order;
   const fee = port.fee(amount);
   const account = await LedgerService.resolvePlatformAccount(trx, 'PAYOUT_PREFUND', {
     currency: amount.currency,
@@ -136,17 +142,40 @@ export async function reserveAttempt(
     holdId,
     feeHoldId,
     pollCount: 0,
+    pendingSince: null,
+    pollsAtPending: 0,
     createdAt: row.created_at,
   };
 }
 
-/** Step 2, outside any transaction. An error is an unknown outcome, never a reason to send again. */
+/** A call that takes longer than `ms` is an answer we do not know (BR-TR-24): it may still arrive. */
+export function withTimeout<T>(call: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('the partner did not answer in time')), ms);
+    call.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error('the partner call failed'));
+      },
+    );
+  });
+}
+
+/**
+ * Step 2, outside any transaction. An error or a timeout is an unknown outcome, never a reason to
+ * send again.
+ */
 export async function sendPayout(
   port: PayoutPort,
   request: PayoutRequest,
+  timeoutMs = 30_000,
 ): Promise<{ outcome: PayoutOutcome; partnerRef?: string | undefined }> {
   try {
-    const { status, partnerRef } = await port.submit(request);
+    const { status, partnerRef } = await withTimeout(port.submit(request), timeoutMs);
     const outcome =
       status === 'ACCEPTED' ? 'ACCEPTED' : status === 'REJECTED' ? 'FAILED' : 'UNKNOWN';
     return { outcome, partnerRef };

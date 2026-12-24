@@ -63,6 +63,7 @@
 | `payout.bank` | Bank account payouts | bool | On | Reason + 2nd approver | All corridors | Bank payouts via Paystack (1) / Flutterwave (2) |
 | `payout.mwallet` | Mobile wallet payouts | bool | On | Confirm | GBP to NGN | **Conflict CF-22**: launch rule is bank-only and CBN requires bank account above $200. Default **OFF** in prod until Client/principal confirm (OQ-40) |
 | `payout.cash` | Cash pickup | bool | Off | Planned (not built) | All corridors | Planned |
+| `payout.call_timeout_seconds` | Longest wait for the payout partner before the answer counts as unknown | int (seconds, 5 to 120) | 30 **Placeholder** | Confirm | All tenants | **Added** (P4-04): BR-TR-24, rule 7; invented value (OQ-88). A timeout is never a reason to send again |
 
 ### 2.5 Onboarding and ID checks (`kyc`)
 

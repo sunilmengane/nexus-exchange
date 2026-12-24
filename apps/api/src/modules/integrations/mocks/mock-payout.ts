@@ -2,7 +2,7 @@
 // succeeds `delaySeconds` after it was accepted. Magic amounts (12 §6), on the minor units:
 //   ending 13  refused (invalid account)
 //   ending 99  unknown answer, then success on the second status check
-// (ending 77, "returned after success", arrives with the RETURNED story).
+//   ending 77  success, then RETURNED a minute after the success (12 §6)
 // With a directory, payouts are kept in one file each and survive a restart of the local API;
 // without one they live as long as the instance. The fee is the ₦50.00 of the worked example in
 // 10 §3: mock configuration only, never a tariff.
@@ -13,6 +13,8 @@ import type { PayoutPort, PayoutStatus } from '../ports/payout';
 
 export const MOCK_PAYOUT_PARTNER = 'MOCKPAY';
 export const MOCK_PAYOUT_DELAY_SECONDS = 10;
+/** 12 §6: ending 77 comes back a minute after it was paid. */
+export const MOCK_RETURN_AFTER_SECONDS = 60;
 const MOCK_FEE_MINOR: Readonly<Record<string, bigint>> = { NGN: 5000n };
 
 export interface MockPayoutOptions {
@@ -24,7 +26,7 @@ export interface MockPayoutOptions {
 }
 
 interface MockPayout {
-  outcome: 'OK' | 'REJECTED' | 'UNKNOWN';
+  outcome: 'OK' | 'REJECTED' | 'UNKNOWN' | 'RETURNED';
   acceptedAt: number;
   checks: number;
 }
@@ -60,7 +62,7 @@ export function mockPayout(options: MockPayoutOptions = {}): PayoutPort {
 
   const answer = (ref: string, outcome: MockPayout['outcome']) => ({
     status:
-      outcome === 'OK'
+      outcome === 'OK' || outcome === 'RETURNED'
         ? ('ACCEPTED' as const)
         : outcome === 'REJECTED'
           ? ('REJECTED' as const)
@@ -71,13 +73,21 @@ export function mockPayout(options: MockPayoutOptions = {}): PayoutPort {
   return {
     partner,
     statusCheckSeconds: Math.max(1, Math.min(5, delaySeconds)),
+    returnWatchSeconds: delaySeconds + MOCK_RETURN_AFTER_SECONDS + 1,
     fee: ({ currency }) => ({ minor: MOCK_FEE_MINOR[currency] ?? 0n, currency }),
     async submit({ payoutRef, amount }) {
       // The reference is the idempotency key: the same one never pays twice.
       const known = load(payoutRef);
       if (known) return answer(payoutRef, known.outcome);
       const ending = amount.minor % 100n;
-      const outcome = ending === 13n ? 'REJECTED' : ending === 99n ? 'UNKNOWN' : 'OK';
+      const outcome =
+        ending === 13n
+          ? 'REJECTED'
+          : ending === 99n
+            ? 'UNKNOWN'
+            : ending === 77n
+              ? 'RETURNED'
+              : 'OK';
       save(payoutRef, { outcome, acceptedAt: now(), checks: 0 });
       return answer(payoutRef, outcome);
     },
@@ -89,7 +99,11 @@ export function mockPayout(options: MockPayoutOptions = {}): PayoutPort {
         save(payoutRef, { ...p, checks: p.checks + 1 });
         return p.checks + 1 >= 2 ? 'SUCCEEDED' : 'PENDING';
       }
-      return now() - p.acceptedAt >= delaySeconds * 1000 ? 'SUCCEEDED' : 'PENDING';
+      const paidAt = p.acceptedAt + delaySeconds * 1000;
+      if (now() < paidAt) return 'PENDING';
+      return p.outcome === 'RETURNED' && now() >= paidAt + MOCK_RETURN_AFTER_SECONDS * 1000
+        ? 'RETURNED'
+        : 'SUCCEEDED';
     },
   };
 }

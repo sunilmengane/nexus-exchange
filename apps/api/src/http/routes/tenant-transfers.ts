@@ -15,6 +15,9 @@ import {
   getTenantTransfer,
   listTenantTransfers,
   releaseHold,
+  requestFxRebook,
+  requestPayoutNotFound,
+  retryPayout,
   startRefund,
 } from '../../modules/transfers';
 import { screeningDecidable } from '../../modules/compliance';
@@ -92,10 +95,12 @@ const detailSchema = transferSchema
       status: z.enum(['NOT_CHECKED', 'CHECKING', 'IN_REVIEW', 'CLEARED', 'CLOSED']),
       caseRef: z.string().nullable(),
     }),
-    actions: z.array(z.enum(['RELEASE', 'REFUND'])).openapi({
-      description:
-        'Staff actions accepted now (rule 14): RELEASE while a screening hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer.',
-    }),
+    actions: z
+      .array(z.enum(['RELEASE', 'REFUND', 'RETRY_PAYOUT', 'REBOOK_FX', 'PAYOUT_NOT_FOUND']))
+      .openapi({
+        description:
+          'Staff actions accepted now (rule 14): RELEASE while a screening hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer; RETRY_PAYOUT after liquidity came back or a payout was held back; REBOOK_FX once after the provider refused to sell the currency; PAYOUT_NOT_FOUND after two hours of not knowing whether the partner has the payout (needs a second approver).',
+      }),
     refund: z
       .object({ status: z.string(), attempt: z.number().int().positive() })
       .nullable()
@@ -286,6 +291,46 @@ const refundRoute = createRoute({
     409: problem(
       'This transfer cannot be refunded now (one fixed message), or the Idempotency-Key is reused or in use',
     ),
+  },
+});
+
+const PAYOUT_ACTIONS = ['retry-payout', 'rebook-fx', 'payout-not-found'] as const;
+/** The `actions` entry that offers each action (rule 14). */
+const OFFERED_AS = {
+  'retry-payout': 'RETRY_PAYOUT',
+  'rebook-fx': 'REBOOK_FX',
+  'payout-not-found': 'PAYOUT_NOT_FOUND',
+} as const;
+
+const payoutActionRoute = createRoute({
+  method: 'post',
+  path: '/v1/tenant/transfers/{id}/actions/{action}',
+  tags: ['tenant'],
+  summary: 'Ops action on a payout or a currency purchase that needs a person (P4-04)',
+  description:
+    'Staff with tenant.transfer.action, with a reason, a step-up token (🔐) and an Idempotency-Key; audited. retry-payout: liquidity came back (AWAITING_LIQUIDITY) or a held-back payout is looked at again; it never resends a payout that is in flight or unknown (BR-TR-24). rebook-fx: buys the currency again, once, under a new reference, after the provider refused (OQ-77a). payout-not-found: the partner says it has no such payout; only after two hours of not knowing, and it files an approval request that a DIFFERENT person decides (Review-4); nothing is sent until they approve and the partner is asked once more by our reference. A transfer the action does not fit answers 409.',
+  security: [{ bearer: [] }],
+  middleware: [requirePermission('tenant.transfer.action')] as const,
+  request: {
+    params: z.object({ id: z.uuid(), action: z.enum(PAYOUT_ACTIONS) }),
+    headers: z.object({
+      'idempotency-key': z.string().min(8).max(128),
+      ...STEP_UP_HEADER_SCHEMA,
+    }),
+    body: {
+      content: {
+        'application/json': { schema: z.object({ reason: z.string().trim().min(10).max(500) }) },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: 'Done or asked for; the transfer as staff now see it',
+      content: { 'application/json': { schema: detailSchema } },
+    },
+    ...errors,
+    404: problem('Unknown transfer, or another tenant’s'),
+    409: problem('The action does not fit this transfer now, or the Idempotency-Key is reused'),
   },
 });
 
@@ -543,6 +588,69 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
       );
       if (!refunded) throw new AppError('NOT_FOUND');
       return c.json(refunded, 200);
+    },
+  );
+
+  // Permission first, then the Idempotency-Key (a 403 is never stored against a key).
+  app.openapi(
+    { ...payoutActionRoute, middleware: [requirePermission(REFUND_PERMISSION), idem] as const },
+    async (c) => {
+      const actor = c.get('actor');
+      if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+      const ctx = tenantContextOf(actor);
+      const { id, action } = c.req.valid('param');
+      const { reason } = c.req.valid('json');
+      const done = await requireStepUp(
+        c,
+        deps.stepUp,
+        ctx,
+        `transfer.${action}:${id}`,
+        (check) =>
+          withTenant(deps.db, ctx, async (trx) => {
+            const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
+            // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
+            const before = await getTenantTransfer(trx, keys, ctx, id, false, true);
+            if (!before) throw new AppError('NOT_FOUND');
+            if (!before.actions.includes(OFFERED_AS[action])) {
+              throw new AppError('INVALID_STATE_TRANSITION');
+            }
+            // Everything is checked: spend the step-up token (rolled back with the rest on any failure).
+            await check(trx);
+            const meta = c.get('ctx');
+            if (action === 'retry-payout') await retryPayout(trx, ctx, id, { reason }, meta);
+            else if (action === 'rebook-fx') await requestFxRebook(trx, ctx, id, { reason }, meta);
+            else {
+              await requestPayoutNotFound(
+                trx,
+                ctx,
+                id,
+                { reason },
+                {
+                  ...(deps.approvals && { approvals: deps.approvals }),
+                  actor: { accountId: actor.accountId, permissions: actor.permissions },
+                  meta,
+                },
+              );
+            }
+            return getTenantTransfer(
+              trx,
+              keys,
+              ctx,
+              id,
+              actor.permissions.has(RELEASE_PERMISSION) &&
+                (await tenantComplianceMode(trx)) === 'FIRST_LINE',
+              true,
+            );
+          }),
+        async () => {
+          const found = await withTenant(deps.db, ctx, async (trx) =>
+            getTenantTransfer(trx, await deps.keyring.forTenant(trx, ctx.tenantId), ctx, id),
+          );
+          return found ? { kind: 'payout', ref: found.ref } : undefined;
+        },
+      );
+      if (!done) throw new AppError('NOT_FOUND');
+      return c.json(done, 200);
     },
   );
 }

@@ -12,6 +12,7 @@ import { recordCheck } from '../compliance';
 import { mockFxTrade, type FxTradePort, type FxTradeRequest } from '../integrations';
 import { LedgerService } from '../ledger';
 import { advanceTransfer } from './advance';
+import { requestFxRebook } from './payout-failure';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -199,6 +200,12 @@ const WORKED_EXAMPLE = [
   'FX_TRADE DEBIT FX_PROVIDER:NGN 98800000',
   'FX_TRADE DEBIT FX_TRADING:GBP 49524',
 ];
+
+const code = (p: Promise<unknown>): Promise<string> =>
+  p.then(
+    () => 'OK',
+    (e: { code?: string }) => e.code ?? 'ERR',
+  );
 
 const queued = async (id: string): Promise<OutboxMessage> => {
   const { rows } = await sql<{ message: OutboxMessage }>`
@@ -441,6 +448,82 @@ describe('fx.book (P4-01)', () => {
     // Delivered again: no second attempt without a person deciding it.
     await refused.run(await queued(id), platform);
     expect(booked).toHaveLength(1);
+  });
+
+  it('OQ-77a a refused FX booking can be re-booked once with a new client_ref', async () => {
+    const id = await screened();
+    const refuse = () =>
+      recording({ book: async () => ({ status: 'FAILED', rate: '0', providerRef: 'T-NO' }) });
+    await consumerWith(refuse()).run(await queued(id), platform);
+    expect(await status(id)).toBe('READY_FOR_FX');
+    const staff: TenantContext = { tenantId: T, actorType: 'TENANT_STAFF', actorId: randomUUID() };
+    const meta = { requestId: 'it', ip: null, userAgent: null };
+    const rebook = async () => {
+      await platform
+        .transaction()
+        .execute((trx) =>
+          requestFxRebook(trx, staff, id, { reason: 'The provider is back' }, meta),
+        );
+      const { rows } = await sql<{ message: OutboxMessage }>`
+        select message from pgmq.q_q_transfer_steps
+        where message->>'aggregate_id' = ${id}
+          and message->>'event_type' = 'transfer.fx_rebook_requested'
+        order by msg_id desc limit 1`.execute(admin);
+      return rows[0]?.message as OutboxMessage;
+    };
+    const allTrades = async () =>
+      (
+        await sql<{ client_ref: string; status: string }>`
+          select client_ref, status from fx.fx_trade where client_ref like ${`FX-${id}%`}
+          order by client_ref`.execute(admin)
+      ).rows;
+
+    // Nothing is bought again without a person asking: the same event again does not book.
+    await consumerWith(recording()).run(await queued(id), platform);
+    expect(booked).toHaveLength(1);
+
+    // The person asks: one more attempt, under a NEW client reference (never the refused one).
+    const first = await rebook();
+    await consumerWith(refuse()).run(first, platform);
+    expect(booked.map((b) => b.clientRef)).toEqual([`FX-${id}`, `FX-${id}-2`]);
+    expect((await allTrades()).map((t) => t.status)).toEqual(['FAILED', 'FAILED']);
+    expect(await status(id)).toBe('READY_FOR_FX');
+
+    // Once only: a third try is refused, however it is asked or delivered.
+    expect(await code(rebook())).toBe('INVALID_STATE_TRANSITION');
+    await consumerWith(recording()).run(first, platform);
+    expect(booked).toHaveLength(2);
+    expect(await lines(id)).toEqual([]);
+  });
+
+  it('OQ-77a the second booking, when it succeeds, completes the transfer step as the first would', async () => {
+    const id = await screened();
+    await consumerWith(
+      recording({ book: async () => ({ status: 'FAILED', rate: '0', providerRef: 'T-NO' }) }),
+    ).run(await queued(id), platform);
+    const staff: TenantContext = { tenantId: T, actorType: 'TENANT_STAFF', actorId: randomUUID() };
+    await platform
+      .transaction()
+      .execute((trx) =>
+        requestFxRebook(
+          trx,
+          staff,
+          id,
+          { reason: 'The provider is back' },
+          { requestId: 'it', ip: null, userAgent: null },
+        ),
+      );
+    const { rows } = await sql<{ message: OutboxMessage }>`
+      select message from pgmq.q_q_transfer_steps
+      where message->>'aggregate_id' = ${id} and message->>'event_type' = 'transfer.fx_rebook_requested'
+      order by msg_id desc limit 1`.execute(admin);
+    await consumerWith(recording()).run(rows[0]?.message as OutboxMessage, platform);
+    expect(await status(id)).toBe('FX_BOOKED');
+    // The transfer's own postings are the worked example (the trade's legs sit under the trade).
+    expect((await lines(id)).filter((l) => l.startsWith('FX_BOOKED'))).toEqual(
+      WORKED_EXAMPLE.filter((l) => l.startsWith('FX_BOOKED')),
+    );
+    expect((await trades(id)).map((t) => t.status)).toEqual(['FAILED']);
   });
 
   it('never books a transfer that was not cleared by screening', async () => {

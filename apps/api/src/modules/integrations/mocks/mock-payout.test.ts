@@ -34,6 +34,20 @@ describe('mock payout partner', () => {
     expect(await port.getStatus('PO-c-1')).toBe('SUCCEEDED');
   });
 
+  it('12 §6: ending 77 is paid, then RETURNED a minute after the payment', async () => {
+    let now = 0;
+    const port = mockPayout({ delaySeconds: 10, now: () => now });
+    expect((await port.submit(request('PO-e-1', 1077n))).status).toBe('ACCEPTED');
+    now = 10_000;
+    expect(await port.getStatus('PO-e-1')).toBe('SUCCEEDED');
+    now = 69_999;
+    expect(await port.getStatus('PO-e-1')).toBe('SUCCEEDED');
+    now = 70_000;
+    expect(await port.getStatus('PO-e-1')).toBe('RETURNED');
+    // The port says when to look again, because this partner has no webhook.
+    expect(port.returnWatchSeconds).toBe(71);
+  });
+
   it('with a directory, a payout survives a restart', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mock-payout-'));
     try {

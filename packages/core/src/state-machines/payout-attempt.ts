@@ -1,6 +1,6 @@
 // story: P4-01 · rule 3 · 07 §3 payout_attempt
 //   CREATED -> SUBMITTING -> SUBMITTED -> (PENDING_CONFIRMATION) -> SUCCEEDED | FAILED
-//   SUCCEEDED -> RETURNED (not built yet)
+//   SUCCEEDED -> RETURNED (the recipient's bank sent a paid payout back, BR-TR-26)
 // Nothing leads back to SUBMITTING: an attempt is sent to the partner once (BR-TR-24). The database
 // guard (payout.attempt_guard) refuses any other change. An attempt's history is its audit events.
 import { AppError } from '../errors';

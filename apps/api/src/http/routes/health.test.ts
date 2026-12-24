@@ -90,6 +90,7 @@ describe('OpenAPI contract (P19-02)', () => {
       '/v1/tenant/transfers/{id}',
       '/v1/tenant/transfers/{id}/release',
       '/v1/tenant/transfers/{id}/refund',
+      '/v1/tenant/transfers/{id}/actions/{action}',
       '/v1/customer/recipients',
       '/v1/customer/banks',
       '/v1/customer/recipients/name-enquiry',

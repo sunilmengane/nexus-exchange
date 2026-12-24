@@ -33,9 +33,15 @@ export {
 } from './on-payment';
 export { screenTransfer, type ScreenTransferDeps, type ScreeningEvent } from './screen-transfer';
 export { releaseHold } from './release-hold';
-export { bookTransferFx, type BookTransferFxDeps, type FxBookingEvent } from './book-transfer-fx';
+export {
+  FX_REBOOK_EVENT,
+  bookTransferFx,
+  type BookTransferFxDeps,
+  type FxBookingEvent,
+} from './book-transfer-fx';
 export {
   confirmPayout,
+  recordReturn,
   payOutTransfer,
   type PayOutDeps,
   type PayoutEvent,
@@ -47,6 +53,7 @@ export {
   getTenantTransfer,
   listTenantTransfers,
   type TenantTransfer,
+  type TenantAction,
   type TenantTransferDetail,
   type TenantTransferFilter,
   type TenantTransferQuery,
@@ -100,3 +107,17 @@ export {
   type SuspenseTarget,
   type UnmatchedOptions,
 } from './suspense-postings';
+export {
+  NOT_FOUND_AFTER_MS,
+  PAYOUT_CHOICE_NOT_AVAILABLE,
+  applyPayoutNotFound,
+  chooseRefundAfterFailure,
+  correctRecipient,
+  requestFxRebook,
+  requestPayoutNotFound,
+  retryPayout,
+  type ApprovalEvent,
+  type CorrectRecipientDeps,
+  type NotFoundDeps,
+  type StaffOpDeps,
+} from './payout-failure';

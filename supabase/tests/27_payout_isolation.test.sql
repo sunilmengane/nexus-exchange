@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(13);
+select plan(16);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -82,6 +82,24 @@ select ok(
 select ok(
   not has_column_privilege('app_platform', 'payout.payout_attempt', 'amount_minor', 'update'),
   'nor change what was sent'
+);
+
+select ok(
+  has_column_privilege('app_platform', 'payout.payout_attempt', 'pending_since', 'update')
+    and has_column_privilege('app_platform', 'payout.payout_attempt', 'polls_at_pending', 'update'),
+  'P4-04: the worker records when a payout became unknown, for the backoff of BR-TR-24'
+);
+select ok(
+  not has_column_privilege('app_user', 'payout.payout_attempt', 'pending_since', 'update'),
+  'P4-04: staff cannot rewind the clock of the two hours (Review-4)'
+);
+select ok(
+  (select count(*) = 5 from jobs.event_route where event_type in (
+    'transfer.recipient_corrected', 'transfer.partner_says_not_found',
+    'transfer.liquidity_restored', 'transfer.fx_rebook_requested',
+    'transfer.payout_retry_requested'))
+    and not exists (select from jobs.event_route where event_type = 'transfer.payout_returned'),
+  'P4-04: the new payout events reach the transfer steps queue; a return, which no job consumes, does not'
 );
 
 select * from finish();
