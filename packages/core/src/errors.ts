@@ -31,6 +31,15 @@ export const ERRORS = define({
    * amount within the match window is unmatched (that money may be the entry's).
    */
   CANDIDATE_EXISTS: { status: 409, title: 'An unmatched entry may explain this' },
+  /**
+   * P13-02 · I-4 · OQ-96 i: a statement line from a pay-in provider (card acquirer, open banking) may
+   * be the settlement of money the ledger already holds in PAYIN_CLEARING; suspense would count it
+   * twice. Posted only with an override and a reason.
+   */
+  PAYIN_SETTLEMENT_POSSIBLE: {
+    status: 409,
+    title: 'This may be a provider settlement the ledger already holds',
+  },
   RATE_LIMITED: { status: 429, title: 'Too many requests' },
   TENANT_NOT_LIVE: { status: 403, title: 'This service is not available yet' },
   FEATURE_NOT_ENABLED: { status: 403, title: 'Feature not enabled' },

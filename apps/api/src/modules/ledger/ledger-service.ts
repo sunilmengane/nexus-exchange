@@ -535,10 +535,24 @@ async function platformAccountPosition<DB>(
   return BigInt(rows[0]?.position ?? '0');
 }
 
+/**
+ * Platform work only: the provider / partner codes of a keyed platform template's accounts, any
+ * currency (e.g. PAYIN_CLEARING -> MOCK_CARD, MOCK_OB). Codes only, never balances.
+ */
+async function platformAccountParties<DB>(
+  trx: Transaction<DB>,
+  template: string,
+): Promise<ReadonlySet<string>> {
+  const { rows } = await sql<{ party: string }>`
+    select party from ledger.platform_account_parties(${template}) as party`.execute(trx);
+  return new Set(rows.map((r) => r.party));
+}
+
 /** CLAUDE.md rule 2: post only through LedgerService.post() (and postPlatform for platform work). */
 export const LedgerService = {
   balance,
   platformAccountMovements,
+  platformAccountParties,
   platformAccountPosition,
   referenceTotal,
   journalByKey,

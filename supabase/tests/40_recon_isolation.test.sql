@@ -7,7 +7,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(29);
+select plan(32);
 
 select is(
   (select count(*)::int from pg_class
@@ -52,6 +52,14 @@ select ok(
   and has_function_privilege('app_platform', 'ledger.platform_account_position(text,date)', 'EXECUTE'),
   'only app_platform reads account movements and positions'
 );
+select ok(
+  not has_function_privilege('app_user', 'ledger.platform_account_parties(text)', 'EXECUTE')
+  and not has_function_privilege('authenticated', 'ledger.platform_account_parties(text)', 'EXECUTE')
+  and has_function_privilege('app_platform', 'ledger.platform_account_parties(text)', 'EXECUTE'),
+  'I-4: only app_platform lists the provider codes of platform accounts'
+);
+select has_index('recon', 'match', 'match_journal_value_date', array['journal_value_date'],
+  'cross terms read matches by the journal''s value date');
 
 -- Ledger fixture: a pay-in swept from a provider (party MOCK_OB), money into suspense, money out.
 create temporary table acct (name text primary key, id uuid not null, code text not null);
@@ -88,6 +96,11 @@ select is(ledger.platform_account_position('SAFEGUARD_BANK:USD', '2025-01-08'), 
   'position up to a value date');
 select is(ledger.platform_account_position('SAFEGUARD_BANK:USD', '2025-01-09'), 1150::bigint,
   'a later outgoing movement lowers it');
+select ok(
+  'MOCK_OB' = any(array(select ledger.platform_account_parties('PAYIN_CLEARING')))
+  and not exists (select 1 from ledger.platform_account_parties('SAFEGUARD_BANK')),
+  'I-4: the provider codes of the platform''s PAYIN_CLEARING accounts (none for an unkeyed template)'
+);
 select is_empty(
   $$ select 1 from ledger.platform_account_movements(
        'TRANSFER_PAYABLE:a0000000-0000-4000-8000-00000000000a:USD', '2025-01-01', '2025-01-31') $$,

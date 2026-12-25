@@ -75,6 +75,9 @@ export async function matchWindow(
 const before = (date: string, w: MatchWindow) =>
   businessDaysBefore(date, w.businessDays, w.holidays);
 const after = (date: string, w: MatchWindow) => businessDaysAfter(date, w.businessDays, w.holidays);
+/** The calendar day after a YYYY-MM-DD date. */
+const nextDay = (date: string) =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
 /**
  * Ledger-side breaks of a statement: journals with a value date in (after, upTo]. upTo is N
@@ -192,12 +195,12 @@ export async function unexplainedDifference(
     ) s on true`.execute(trx);
   const crossIn = BigInt(cross[0]?.cross_in ?? '0');
   const crossOut = BigInt(cross[0]?.cross_out ?? '0');
-  // Unmatched journals still waiting for their line: on or before the day, past the last cut-off
-  // that would have made them a break.
+  // Unmatched journals still waiting for their line: on or before the day, after the previous
+  // cut-off (its day's journals were that statement's to break, as in ledgerBreakRange).
   const moved = await LedgerService.platformAccountMovements(
     trx,
     accountCode('SAFEGUARD_BANK', { currency: src.currency }),
-    businessDaysBefore(day, w.businessDays + 1, w.holidays),
+    nextDay(businessDaysBefore(day, w.businessDays + 1, w.holidays)),
     day,
   );
   const ids = moved.map((m) => m.journalId);

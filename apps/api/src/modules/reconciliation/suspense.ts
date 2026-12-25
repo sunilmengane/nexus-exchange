@@ -9,8 +9,12 @@
 // Never for money out, for a line already matched, or for a closed break; and never while a
 // SAFEGUARD_BANK journal of the same amount within the match window is still unmatched (409
 // CANDIDATE_EXISTS, I3): that money may be the journal's, and posting it would count it twice.
-// A person who has checked the candidate can override that with a reason (I-B, OQ-96 d): one
-// person in v1, audited with the candidate ids and alerted (recon.suspense_override).
+// Nor, without an override, for a line whose counterparty is a pay-in provider's party code (409
+// PAYIN_SETTLEMENT_POSSIBLE, I-4): card pay-ins and T6 suspense sit in PAYIN_CLEARING and no
+// posting sweeps it to SAFEGUARD_BANK yet (OQ-96 i), so a provider's settlement credit is money the
+// ledger already holds.
+// A person who has checked can override either with a reason (I-B, OQ-96 d): one person in v1,
+// audited with the candidate ids and the provider code, and alerted (recon.suspense_override).
 // Serialised with matching by the source's advisory lock (M1).
 import { AppError } from '@nexus/core';
 import { sql, type Transaction } from '@nexus/db';
@@ -19,8 +23,9 @@ import { LedgerService } from '../ledger';
 import type { ReconActor } from './actor';
 import {
   getBreak,
-  hasCandidates,
   listBreakPage,
+  overrideReasonsFor,
+  payInProviderOf,
   type BreakView,
   type PostCheck,
   type BreakPageQuery,
@@ -39,6 +44,7 @@ async function postCheck(trx: Transaction<unknown>, options: MatchOptions): Prom
   return {
     window: await matchWindow(trx, options),
     candidate: (src, line, w) => findCandidates(trx, src, line, w),
+    payInProviders: await LedgerService.platformAccountParties(trx, 'PAYIN_CLEARING'),
   };
 }
 
@@ -93,11 +99,12 @@ export async function postBreakToSuspense(
     currency: string;
     value_date: string | null;
     statement_id: string | null;
+    counterparty: string | null;
     line_matched: boolean;
   }>`
     select b.ref::text, b.status, b.type, b.suspense_journal_id, l.id as line_id, l.direction,
            l.amount_minor::text, b.currency, to_char(l.value_date, 'YYYY-MM-DD') as value_date,
-           l.statement_id,
+           l.statement_id, l.counterparty,
            exists (select 1 from recon.match m where m.statement_line_id = l.id) as line_matched
     from recon.break b left join recon.statement_line l on l.id = b.statement_line_id
     where b.id = ${breakId}::uuid
@@ -133,8 +140,16 @@ export async function postBreakToSuspense(
     { valueDate: b.value_date, signedMinor: amountMinor },
     post.window,
   );
-  const overridden = hasCandidates(candidates);
+  const payInProvider = payInProviderOf(b.counterparty, post.payInProviders);
+  const reasons = overrideReasonsFor(candidates, payInProvider);
+  const overridden = reasons.length > 0;
   if (overridden && !options.override) {
+    if (payInProvider !== null) {
+      throw new AppError('PAYIN_SETTLEMENT_POSSIBLE', {
+        detail:
+          'The line comes from a pay-in provider: it may settle money the ledger already holds in PAYIN_CLEARING. Post with an override and a reason only once checked.',
+      });
+    }
     throw new AppError('CANDIDATE_EXISTS', {
       detail:
         'A ledger entry of the same amount near this date is still unmatched; match it, or post with an override and a reason.',
@@ -174,8 +189,10 @@ export async function postBreakToSuspense(
   });
   if (overridden) {
     const ids = {
+      overrideReasons: reasons,
       candidateJournalIds: [...candidates.journalIds],
       candidateBreakIds: [...candidates.breakIds],
+      ...(payInProvider === null ? {} : { payInProvider }),
     };
     await recordPlatformAudit(trx as Transaction<AuditDb>, actor.ctx, actor.meta, {
       action: 'recon.break.suspense_override',
@@ -188,7 +205,7 @@ export async function postBreakToSuspense(
     console.error(
       JSON.stringify({
         level: 'error',
-        msg: 'suspense posted over an unmatched candidate',
+        msg: 'suspense posted with an override',
         alert: 'recon.suspense_override',
         source: s.sourceCode,
         breakRef: `BRK-${b.ref}`,
