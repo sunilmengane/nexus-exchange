@@ -39,6 +39,7 @@ The OpenAPI 3.1 document `packages/api-contract/openapi.json` is **generated** f
 |--------|------|-------|
 | POST | `/me/signup` | Creates tenant-scoped auth user + customer (type) → OTPs |
 | POST | `/me/verify-otp` | email/phone |
+| POST | `/me/otp/resend` | New sign-up code (BR-SE-02: after 60 s, 5 an hour); 202 also for an unknown sign-up (C2-01) |
 | GET/PATCH | `/me/profile` | PATCH sensitive fields 🔐 |
 | GET | `/me/limits` | Tier, used, remaining |
 | POST | `/me/step-up/{id}/verify` | |

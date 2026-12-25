@@ -100,6 +100,7 @@ export type {
 export { accountsPort } from './accounts';
 export { MOCK_ACCOUNTS_PROVIDER, mockAccounts, type MockAccounts } from './mocks/mock-accounts';
 export type { AccountTransaction, AccountsPort } from './ports/accounts';
+<<<<<<< HEAD
 export { kycPort, type KycPortConfig } from './kyc';
 export {
   MOCK_KYC_PROVIDER,
@@ -120,3 +121,8 @@ export {
   type KycPort,
   type KycResult,
 } from './ports/kyc';
+=======
+export { breachedPasswordPort } from './breached-password';
+export { mockBreachedPassword } from './mocks/mock-breached-password';
+export type { BreachedPasswordPort } from './ports/breached-password';
+>>>>>>> feat/C2-01-signup-api

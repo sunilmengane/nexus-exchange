@@ -25,6 +25,8 @@ import { registerCustomerBusinessRoutes } from './http/routes/customer-business'
 import { registerCustomerBusinessStepRoutes } from './http/routes/customer-business-steps';
 import { registerMockStorageRoutes } from './http/routes/mock-storage';
 import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
+import { registerSignupRoutes, type SignupRouteDeps } from './http/routes/me-signup';
+import { registerPublicLegalRoutes, type PublicLegalDeps } from './http/routes/public-legal';
 import { registerStepUpRoutes, type StepUpRouteDeps } from './http/routes/step-up';
 import { registerMockCardRoutes, type MockCardRouteDeps } from './http/routes/mock-card';
 import { registerMockKycRoutes, type MockKycRouteDeps } from './http/routes/mock-kyc';
@@ -64,6 +66,10 @@ export interface AppDeps {
   wallet?: WalletRouteDeps;
   /** POST /v1/me/login (C2-03); without it the route refuses every request with 401. */
   customerLogin?: CustomerLoginDeps;
+  /** POST /v1/me/signup, /v1/me/verify-otp, /v1/me/otp/resend (C2-01); without it they answer 503. */
+  signup?: SignupRouteDeps;
+  /** GET /v1/public/legal/{type} (C2-01); without it every type is 404. */
+  publicLegal?: PublicLegalDeps;
   /** POST /v1/me/step-up/{challengeId}/verify (P1-03); without it the route refuses every request with 401. */
   stepUp?: StepUpRouteDeps;
   /** Supabase Auth Send Email / Send SMS hooks (P22-04); without them both answer 401. */
@@ -122,6 +128,8 @@ export function createApp(deps: AppDeps = {}) {
   // Mock file storage (CONNECTOR_MODE=mock only): plain routes, outside the public contract.
   if (deps.customer?.documents) registerMockStorageRoutes(app, deps.customer.documents.storage);
   registerCustomerLoginRoute(app, deps.customerLogin);
+  registerSignupRoutes(app, deps.signup);
+  registerPublicLegalRoutes(app, deps.publicLegal);
   registerStepUpRoutes(app, deps.stepUp);
   registerCustomerAccountRoutes(app, deps.account);
   registerCustomerQuoteRoutes(app, deps.quotes);

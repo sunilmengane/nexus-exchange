@@ -109,6 +109,12 @@
 | `security.stepup_max_attempts` | Wrong step-up codes before the challenge ends | int (3 to 10) | 5 | Confirm | Everyone | **Added** (P1-03): after this many wrong codes a new challenge is needed |
 | `security.stepup_max_challenges_per_hour` | New step-up challenges per person per hour | int (3 to 30) | 10 | Confirm | Everyone | **Added** (P1-03 review): guessing across challenges; dead ones count; over the cap the answer is 429 and an alert is logged |
 | `security.stepup_reuse_window_seconds` | Asking for a step-up code again reuses the open one for (seconds) | int (10 to 300) | 60 | Confirm | Everyone | **Added** (P1-03 review): no second email inside this window |
+| `security.otp_ttl_seconds` | One-time code life | int (seconds, 120 to 1800) | 600 | Confirm | All customers | **Added** (C2-01): BR-SE-02 "valid 10 minutes"; sign-up and password-reset codes by email and SMS |
+| `security.otp_max_attempts` | Wrong one-time codes before the code is locked | int (3 to 10) | 5 | Confirm | All customers | **Added** (C2-01): BR-SE-02 "5 tries"; a locked code no longer works, even the right one |
+| `security.otp_resend_seconds` | Wait before a new one-time code can be sent | int (seconds, 30 to 300) | 60 | Confirm | All customers | **Added** (C2-01): BR-SE-02 "resend after 60 s"; per person and channel; earlier is 429 |
+| `security.otp_max_per_hour` | One-time codes per person and channel per hour | int (3 to 20) | 5 | Confirm | All customers | **Added** (C2-01): at most 5 an hour (plan, Review Focus 2); locked, used and replaced codes count, so guessing across resends gains nothing; over the cap 429 and an alert. Guard rails: OQ-110 |
+| `security.signup_per_ip_hour` | Sign-up attempts per IP address per hour | int (3 to 100) | 10 **Placeholder** | Confirm | All customers | **Added** (C2-01): more attempts from one address in an hour get 429; no spec value (OQ-140) |
+| `security.signup_per_email_hour` | Sign-up attempts per email per hour | int (2 to 20) | 5 **Placeholder** | Confirm | All customers | **Added** (C2-01): per tenant and email; more get 429; no spec value (OQ-140) |
 
 ### 2.8 Notifications (`notify`)
 
