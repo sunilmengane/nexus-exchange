@@ -1,9 +1,10 @@
 'use client';
 // story: C2-08 · 23 §1 · WCAG 2.2 AA · A centred modal that interrupts for a decision (the idle
 // sign-out warning). Radix AlertDialog: role="alertdialog", aria-modal, focus trapped inside and
-// returned on close, title and description name it for screen readers. Escape does not dismiss it
-// and nor does a click outside: the caller's buttons are the only way out, so nobody leaves it by
-// accident. Open and closed by the caller.
+// returned on close, title and description name it for screen readers. A click outside never
+// dismisses it. Escape does nothing either, unless the caller passes onEscape (the idle warning
+// treats Escape as its safe choice, "Stay signed in"); so nobody leaves it by accident. Open and
+// closed by the caller.
 import { AlertDialog } from 'radix-ui';
 import type { ReactNode } from 'react';
 
@@ -16,6 +17,8 @@ export interface AlertModalProps {
   safeAction: ReactNode;
   /** Any other choices. */
   otherActions?: ReactNode;
+  /** What Escape does: only ever the safe choice. Without it Escape does nothing. */
+  onEscape?: () => void;
 }
 
 export function AlertModal({
@@ -24,6 +27,7 @@ export function AlertModal({
   description,
   safeAction,
   otherActions,
+  onEscape,
 }: AlertModalProps) {
   return (
     <AlertDialog.Root open={open}>
@@ -31,7 +35,10 @@ export function AlertModal({
         <AlertDialog.Overlay className="fixed inset-0 z-[80] bg-black/40" />
         <AlertDialog.Content
           className="bg-card text-card-foreground fixed top-1/2 left-1/2 z-[85] grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-3 rounded-2xl border p-6 shadow-2xl outline-none"
-          onEscapeKeyDown={(event) => event.preventDefault()}
+          onEscapeKeyDown={(event) => {
+            event.preventDefault();
+            onEscape?.();
+          }}
         >
           <AlertDialog.Title className="text-lg font-bold">{title}</AlertDialog.Title>
           <AlertDialog.Description className="text-muted-foreground text-sm">

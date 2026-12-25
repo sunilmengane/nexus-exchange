@@ -1899,13 +1899,19 @@
               "string",
               "null"
             ]
+          },
+          "idleTimeoutMinutes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "BR-SE-01, C2-08: the website signs out after this many idle minutes (security.sesscust_web)"
           }
         },
         "required": [
           "id",
           "customerType",
           "firstName",
-          "displayName"
+          "displayName",
+          "idleTimeoutMinutes"
         ]
       },
       "CustomerLimits": {

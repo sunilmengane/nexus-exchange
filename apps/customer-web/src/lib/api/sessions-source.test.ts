@@ -1,4 +1,4 @@
-// story: C2-06, C2-08 · BR-SE-01 · Where the website's idle sign-out time comes from.
+// story: C2-06, C2-08 · The customer's devices, from the API (the idle time travels with the profile).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const callApi = vi.hoisted(() => vi.fn());
@@ -8,7 +8,7 @@ vi.mock('next/navigation', () => ({
     throw new Error(`redirect ${to}`);
   },
 }));
-const { getIdleTimeoutMinutes, listSessions } = await import('./sessions-source');
+const { listSessions } = await import('./sessions-source');
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -16,19 +16,6 @@ afterEach(() => {
 });
 
 describe('sessions source', () => {
-  it('reads the idle time from GET /v1/me/sessions', async () => {
-    vi.stubEnv('NEXUS_API_URL', 'http://api.test');
-    callApi.mockResolvedValue(Response.json({ idleTimeoutMinutes: 30, data: [] }));
-    expect(await getIdleTimeoutMinutes()).toBe(30);
-    expect(callApi).toHaveBeenCalledWith('/v1/me/sessions');
-  });
-
-  it('falls back to the platform default (security.sesscust_web) when the API cannot answer', async () => {
-    vi.stubEnv('NEXUS_API_URL', 'http://api.test');
-    callApi.mockResolvedValue(new Response(null, { status: 503 }));
-    expect(await getIdleTimeoutMinutes()).toBe(15);
-  });
-
   it('a refused session goes back to sign-in', async () => {
     vi.stubEnv('NEXUS_API_URL', 'http://api.test');
     callApi.mockResolvedValue(new Response(null, { status: 401 }));

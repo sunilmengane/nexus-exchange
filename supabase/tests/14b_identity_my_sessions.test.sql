@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(26);
+select plan(31);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a14b0000-0000-4000-8000-00000000000a', 'ms-brand-a', 'A', 'A', 'GB'),
@@ -54,14 +54,14 @@ select ok(not has_function_privilege('anon', 'identity.my_sessions()', 'execute'
 select ok(not has_function_privilege('authenticated', 'identity.end_my_session(uuid)', 'execute')
           and not has_function_privilege('authenticated', 'identity.end_my_sessions()', 'execute'),
           'browsers cannot end sessions');
-select ok(not has_function_privilege('authenticated', 'identity.session_live(uuid, uuid)', 'execute'),
+select ok(not has_function_privilege('authenticated', 'identity.session_live(uuid, uuid, integer)', 'execute'),
           'browsers cannot probe sessions');
 select ok(has_function_privilege('app_user', 'identity.my_sessions()', 'execute')
           and has_function_privilege('app_user', 'identity.end_my_session(uuid)', 'execute')
           and has_function_privilege('app_user', 'identity.end_my_sessions()', 'execute'),
           'the API (app_user) may call the customer session functions');
-select ok(has_function_privilege('app_user', 'identity.session_live(uuid, uuid)', 'execute')
-          and has_function_privilege('app_platform', 'identity.session_live(uuid, uuid)', 'execute'),
+select ok(has_function_privilege('app_user', 'identity.session_live(uuid, uuid, integer)', 'execute')
+          and has_function_privilege('app_platform', 'identity.session_live(uuid, uuid, integer)', 'execute'),
           'both API pools may check a session on each request');
 select ok(not has_function_privilege('app_user', 'identity.my_auth_user()', 'execute')
           and not has_function_privilege('app_platform', 'identity.my_auth_user()', 'execute'),
@@ -100,6 +100,23 @@ select ok(not identity.session_live('e14b0000-0000-4000-8000-000000000002', '514
           'a session never counts for another user');
 select ok(not identity.session_live('e14b0000-0000-4000-8000-000000000001', '514b0000-0000-4000-8000-000000000003'),
           'an expired session is not live');
+
+-- BR-SE-01 (OQ-134): a customer session idle past security.sesscust_web (15) plus one token life is
+-- not live; staff sessions are not under the customer website's timeout.
+select ok(not identity.session_live('e14b0000-0000-4000-8000-000000000001', '514b0000-0000-4000-8000-000000000002'),
+          'a customer session idle past the website timeout is not live');
+reset role; -- the fixture change itself, as the owner
+update auth.sessions set created_at = now() - interval '1 hour', updated_at = now() - interval '20 minutes'
+where id in ('514b0000-0000-4000-8000-000000000004', '514b0000-0000-4000-8000-000000000005');
+set local role app_user;
+select ok(not identity.session_live('e14b0000-0000-4000-8000-000000000002', '514b0000-0000-4000-8000-000000000004'),
+          'idle 20 minutes with no token life on top: not live');
+select ok(identity.session_live('e14b0000-0000-4000-8000-000000000002', '514b0000-0000-4000-8000-000000000004', 900),
+          'idle 20 minutes inside 15 minutes plus a 15-minute token: live');
+select ok(not identity.session_live('e14b0000-0000-4000-8000-000000000001', '514b0000-0000-4000-8000-000000000002', 999999),
+          'the token life on top is capped at one hour');
+select ok(identity.session_live('e14b0000-0000-4000-8000-000000000003', '514b0000-0000-4000-8000-000000000005'),
+          'a staff session is not under the customer website timeout');
 
 select is(identity.end_my_session('514b0000-0000-4000-8000-000000000004'), false,
           'another customer''s session cannot be ended (not found)');

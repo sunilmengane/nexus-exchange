@@ -5,6 +5,7 @@ import { t } from '@nexus/i18n';
 import { Alert, Button, Card, Input, Label } from '@nexus/ui';
 import type { Metadata } from 'next';
 import { safeNext } from '@nexus/web-auth';
+import { ForgetActivity } from '../../../components/session/forget-activity';
 import { signIn } from './actions';
 
 export const metadata: Metadata = { title: t('customer.login.title') };
@@ -26,6 +27,8 @@ export default async function LoginPage({
         : null;
   return (
     <main className="grid min-h-screen place-items-center p-4">
+      {/* C2-08: the next sign-in starts a new idle period. */}
+      <ForgetActivity />
       <Card className="w-full max-w-sm p-6">
         <p className="text-primary mb-4 text-sm font-semibold">{t('common.brand')}</p>
         <h1 className="text-xl font-bold">{t('customer.login.title')}</h1>

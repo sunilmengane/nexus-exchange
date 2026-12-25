@@ -33,7 +33,10 @@ const person = (actorType: Person['actorType']): Person => ({
 const ada = person('CUSTOMER');
 const bola = person('CUSTOMER');
 const staff = person('TENANT_STAFF');
-const everyone = [ada, bola, staff];
+const chidi = person('CUSTOMER');
+const everyone = [ada, bola, staff, chidi];
+/** Token life (exp - iat) the fake verifier reports per session; 0 otherwise. */
+const tokenLife = new Map<string, number>();
 
 const LAPTOP =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36';
@@ -88,7 +91,12 @@ beforeAll(async () => {
     auth: {
       verifyToken: async (raw: string) => {
         const [, authUserId = '', sessionId = ''] = raw.split('.');
-        return { authUserId, aal: 'aal1' as const, sessionId };
+        return {
+          authUserId,
+          aal: 'aal1' as const,
+          sessionId,
+          tokenLifeSeconds: tokenLife.get(sessionId) ?? 0,
+        };
       },
       resolveActor: databaseActorResolver(db),
     },
@@ -194,5 +202,35 @@ describe('DELETE /v1/me/sessions', () => {
       select after from audit.audit_event
       where tenant_id = ${TENANT} and action = 'identity.session.end_all'`.execute(admin);
     expect(audit.rows.map((r) => r.after)).toEqual([{ ended: 3 }]);
+  });
+});
+
+describe('BR-SE-01 idle sign-out on the server (defence in depth)', () => {
+  // chidi: laptop active 1 minute ago, phone 2 hours ago, the third 2 days ago (security.sesscust_web
+  // is 15 minutes here).
+  it('BR-SE-01 the API refuses a customer session idle past the timeout', async () => {
+    expect((await call(chidi, '/v1/me/sessions', 'GET', chidi.sessions[0])).status).toBe(200);
+    expect((await call(chidi, '/v1/me/sessions', 'GET', chidi.sessions[1])).status).toBe(401);
+  });
+
+  it('the latest refresh counts as activity', async () => {
+    const [, , third = ''] = chidi.sessions;
+    await sql`update auth.sessions set refreshed_at = (now() at time zone 'UTC') - interval '2 minutes'
+              where id = ${third}`.execute(admin);
+    expect((await call(chidi, '/v1/me/sessions', 'GET', third)).status).toBe(200);
+  });
+
+  it('an active browser refreshes once per token life, so one token life is allowed on top', async () => {
+    const [laptop = ''] = chidi.sessions;
+    await sql`update auth.sessions set updated_at = now() - interval '20 minutes', refreshed_at = null
+              where id = ${laptop}`.execute(admin);
+    expect((await call(chidi, '/v1/me/sessions', 'GET', laptop)).status).toBe(401);
+    tokenLife.set(laptop, 900); // 15 + 15 minutes
+    expect((await call(chidi, '/v1/me/sessions', 'GET', laptop)).status).toBe(200);
+  });
+
+  it('staff sessions are not under the customer website timeout', async () => {
+    // Staff are refused by the route (403), not by the idle check (401).
+    expect((await call(staff, '/v1/me/sessions', 'GET', staff.sessions[1])).status).toBe(403);
   });
 });

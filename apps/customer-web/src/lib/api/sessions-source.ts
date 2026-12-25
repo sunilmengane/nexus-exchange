@@ -1,7 +1,7 @@
 // story: C2-06, C2-08 · 11 §3.2 GET/DELETE /me/sessions · BR-SE-01 · The devices the customer is
-// signed in on, and the website's idle sign-out time, from the API with their own access token.
-// Without NEXUS_API_URL (local work without the API, unit tests) sample sessions. If the time cannot
-// be read, the platform default of security.sesscust_web applies: the guard is never left off.
+// signed in on, from the API with their own access token. Without NEXUS_API_URL (local work without
+// the API, unit tests) sample sessions. The signed-in layout reads the idle sign-out time from the
+// profile (GET /v1/me/profile), not from here, so pages make no second call.
 import { SETTINGS } from '@nexus/core';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
@@ -59,19 +59,6 @@ export async function listSessions(): Promise<SessionList> {
   if (res.status === 401) redirect('/login?ended=1');
   if (!res.ok) throw new Error(`/v1/me/sessions answered ${res.status}`);
   return listSchema.parse(await res.json());
-}
-
-/** BR-SE-01: minutes without activity before the website logs the customer out. */
-export async function getIdleTimeoutMinutes(): Promise<number> {
-  if (!process.env.NEXUS_API_URL) return DEFAULT_IDLE_MINUTES;
-  try {
-    const res = await callApi('/v1/me/sessions');
-    if (!res.ok) return DEFAULT_IDLE_MINUTES;
-    const parsed = listSchema.safeParse(await res.json());
-    return parsed.success ? parsed.data.idleTimeoutMinutes : DEFAULT_IDLE_MINUTES;
-  } catch {
-    return DEFAULT_IDLE_MINUTES; // the API unreachable: still log out after the default
-  }
 }
 
 /** True when the API ended the session (204). */

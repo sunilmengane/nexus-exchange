@@ -15,8 +15,13 @@ export type { Actor, ActorType } from './context';
 export interface VerifiedToken {
   readonly authUserId: string;
   readonly aal: 'aal1' | 'aal2';
-  /** C2-06: the Supabase session the token belongs to (session_id claim). */
+  /**
+   * C2-06: the Supabase session the token belongs to (session_id claim). The Supabase verifier
+   * refuses a token without one; only test verifiers leave it out.
+   */
   readonly sessionId?: string;
+  /** BR-SE-01: exp - iat; the idle check allows one token life on top of the timeout (OQ-134). */
+  readonly tokenLifeSeconds?: number;
 }
 
 export type TokenVerifier = (token: string) => Promise<VerifiedToken>;
@@ -31,10 +36,14 @@ export interface ResolvedAccount {
   readonly customerId: string | null;
 }
 
-/** With a session id, an account whose session has ended (signed out elsewhere, C2-06) is null. */
+/**
+ * With a session id, an account whose session has ended (signed out elsewhere, C2-06) or, for a
+ * customer, sat idle past the website timeout plus one token life (BR-SE-01) is null.
+ */
 export type ActorResolver = (
   authUserId: string,
   sessionId?: string,
+  tokenLifeSeconds?: number,
 ) => Promise<ResolvedAccount | null>;
 
 export interface SupabaseAuthConfig {
@@ -63,10 +72,20 @@ export function supabaseTokenVerifier(
     });
     if (typeof payload.sub !== 'string') throw new Error('token has no subject');
     const sessionId = payload.session_id;
+    // C2-06: every Supabase user token names its session; without one the session checks (ended,
+    // idle) could not run, so the token is refused (401).
+    if (typeof sessionId !== 'string' || !UUID.test(sessionId)) {
+      throw new Error('token has no session');
+    }
+    const life =
+      typeof payload.exp === 'number' && typeof payload.iat === 'number'
+        ? payload.exp - payload.iat
+        : 0;
     return {
       authUserId: payload.sub,
       aal: payload.aal === 'aal2' ? 'aal2' : 'aal1',
-      ...(typeof sessionId === 'string' && UUID.test(sessionId) ? { sessionId } : {}),
+      sessionId,
+      tokenLifeSeconds: Math.max(0, Math.floor(life)),
     };
   };
 }
@@ -83,12 +102,14 @@ interface ResolveRow {
 /**
  * Reads the account through identity.resolve_actor() on the app_user pool (no tenant needed). With a
  * session id, the same query checks the session still exists (identity.session_live), so a device
- * the customer signed out elsewhere is refused at once, not when its access token expires.
+ * the customer signed out elsewhere is refused at once, not when its access token expires; and that
+ * a customer session has not sat idle past security.sesscust_web plus one token life (BR-SE-01).
  */
 export function databaseActorResolver(db: Kysely<unknown>): ActorResolver {
-  return async (authUserId, sessionId) => {
+  return async (authUserId, sessionId, tokenLifeSeconds = 0) => {
     const live = sessionId
-      ? sql`where identity.session_live(${authUserId}::uuid, ${sessionId}::uuid)`
+      ? sql`where identity.session_live(${authUserId}::uuid, ${sessionId}::uuid,
+                                        ${Math.max(0, Math.floor(tokenLifeSeconds))}::integer)`
       : sql``;
     const { rows } = await sql<ResolveRow>`
       select account_id, actor_type, tenant_id, status, permissions, customer_id
@@ -130,7 +151,7 @@ export function authenticate({ verifyToken, resolveActor }: AuthDeps): Middlewar
       throw new AppError('UNAUTHENTICATED');
     }
     const account = await (token.sessionId
-      ? resolveActor(token.authUserId, token.sessionId)
+      ? resolveActor(token.authUserId, token.sessionId, token.tokenLifeSeconds ?? 0)
       : resolveActor(token.authUserId));
     if (!account || account.status !== 'ACTIVE') throw new AppError('UNAUTHENTICATED');
     // A customer acts for a customer record (P1-01; sign-up creates both together): without an

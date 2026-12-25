@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { a11yProblems } from '../../lib/test/a11y';
-import { ACTIVITY_KEY, IdleGuard } from './idle-guard';
+import { ACTIVITY_KEY, IdleGuard, SHARE_EVERY_MS } from './idle-guard';
 
 const MIN = 60_000;
 let signOut: ReturnType<typeof vi.fn<() => void>>;
@@ -149,5 +149,69 @@ describe('IdleGuard (C2-08)', () => {
     last?.focus();
     fireEvent.keyDown(last as HTMLElement, { key: 'Tab' });
     expect(dialog?.contains(document.activeElement)).toBe(true);
+  });
+
+  it('BR-SE-01 a tab reopened after the timeout is signed out at once', () => {
+    // The browser was closed 16 minutes after the last activity: no timer ran meanwhile.
+    localStorage.setItem(ACTIVITY_KEY, String(Date.now() - 16 * MIN));
+    show();
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('a tab reopened inside the timeout carries on, and opening it counts as activity', () => {
+    localStorage.setItem(ACTIVITY_KEY, String(Date.now() - 10 * MIN));
+    show();
+    expect(signOut).not.toHaveBeenCalled();
+    expect(localStorage.getItem(ACTIVITY_KEY)).toBe(String(Date.now()));
+  });
+
+  it('signing in starts a new period: with no stored time the guard stores one', () => {
+    show();
+    expect(localStorage.getItem(ACTIVITY_KEY)).toBe(String(Date.now()));
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it('signing out (idle or "Log out now") clears the stored time', () => {
+    show();
+    advance(15 * MIN);
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(ACTIVITY_KEY)).toBeNull();
+  });
+
+  it('scrolling shares its time with the other tabs at most every few seconds', () => {
+    show();
+    const writes = vi.spyOn(Storage.prototype, 'setItem');
+    try {
+      advance(1_000);
+      for (let i = 0; i < 20; i += 1) {
+        fireEvent.scroll(window);
+        fireEvent.wheel(window);
+        advance(100);
+      }
+      // 2 seconds of scrolling after a write at mount: nothing written yet.
+      expect(writes.mock.calls.filter(([key]) => key === ACTIVITY_KEY)).toHaveLength(0);
+      advance(SHARE_EVERY_MS);
+      fireEvent.scroll(window);
+      expect(writes.mock.calls.filter(([key]) => key === ACTIVITY_KEY)).toHaveLength(1);
+    } finally {
+      writes.mockRestore();
+    }
+    // This tab still counted every scroll: the period runs from the last one.
+    advance(15 * MIN - 1_000);
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it('Escape in the warning means "Stay signed in"', () => {
+    show();
+    advance(14 * MIN);
+    const dialog = warning();
+    expect(dialog).not.toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(warning()).toBeNull();
+    expect(signOut).not.toHaveBeenCalled();
+    advance(14 * MIN - 1_000);
+    expect(warning()).toBeNull();
+    advance(1_000);
+    expect(warning()).not.toBeNull();
   });
 });
