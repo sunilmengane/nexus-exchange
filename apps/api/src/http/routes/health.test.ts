@@ -121,6 +121,9 @@ describe('OpenAPI contract (P19-02)', () => {
       '/v1/customer/cards/config',
       '/v1/customer/cards',
       '/v1/customer/cards/{id}',
+      '/v1/platform/recon/breaks',
+      '/v1/platform/recon/imports',
+      '/v1/platform/recon/breaks/{id}/post-to-suspense',
     ]);
     expect(doc.components?.securitySchemes).toHaveProperty('bearer');
     expect(doc.components?.schemas).toHaveProperty('Problem');

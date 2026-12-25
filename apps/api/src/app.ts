@@ -30,6 +30,7 @@ import { registerMockCardRoutes, type MockCardRouteDeps } from './http/routes/mo
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
 import { registerTenantTransferRoutes } from './http/routes/tenant-transfers';
 import { registerJobRoutes, type WorkerDeps } from './worker/routes';
+import { registerPlatformReconRoutes, type PlatformRouteDeps } from './http/platform/recon';
 
 export interface AppDeps {
   /** Dependency checks for /health/deep (database from P22-02, then queues and rates). */
@@ -62,6 +63,9 @@ export interface AppDeps {
   authHooks?: AuthHookDeps;
   /** POST /v1/webhooks/{provider} (P6-02); without it every provider is unknown (404). */
   webhooks?: WebhookRouteDeps;
+  /** /v1/platform/recon/* (P13-01, P13-02): platform staff auth, the app_platform pool and the bank
+   *  feed. Without it the routes still exist (and are in the contract) but refuse every request with 401. */
+  platform?: PlatformRouteDeps;
   /** /internal/jobs/* (P22-03); left out when the platform pool or job secrets are not configured. */
   worker?: WorkerDeps;
 }
@@ -112,6 +116,7 @@ export function createApp(deps: AppDeps = {}) {
   registerCustomerQuoteRoutes(app, deps.quotes);
   registerCustomerTransferRoutes(app, deps.transfers);
   registerCustomerCardRoutes(app, deps.cards);
+  registerPlatformReconRoutes(app, deps.platform);
   registerAuthHookRoutes(app, deps.authHooks);
   registerWebhookRoutes(app, deps.webhooks);
   // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).

@@ -2491,6 +2491,270 @@
           "expYear",
           "funding"
         ]
+      },
+      "ReconBreakPage": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReconBreak"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "nextCursor"
+        ]
+      },
+      "ReconBreak": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ref": {
+            "type": "string",
+            "example": "BRK-311"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "UNMATCHED_LINE",
+              "UNMATCHED_LEDGER",
+              "BALANCE_DIFFERENCE"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "RESOLVED",
+              "WRITTEN_OFF"
+            ]
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "provider"
+            ]
+          },
+          "amount": {
+            "type": "object",
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^-?\\d+$"
+              },
+              "currency": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 3
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ],
+            "description": "Signed: money into the account is positive; for BALANCE_DIFFERENCE, statement less ledger."
+          },
+          "valueDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "openedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "line": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "reference": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "CREDIT",
+                  "DEBIT"
+                ]
+              },
+              "valueDate": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              }
+            },
+            "required": [
+              "id",
+              "reference",
+              "direction",
+              "valueDate"
+            ]
+          },
+          "journal": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "eventType": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "eventType"
+            ]
+          },
+          "suspense": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "journalId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "journalId"
+            ]
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "POST_TO_SUSPENSE",
+                "POST_TO_SUSPENSE_OVERRIDE"
+              ]
+            },
+            "description": "Accepted now (rule 14), to callers with platform.recon.suspense.post, for an open, unmatched incoming line: POST_TO_SUSPENSE when no unmatched ledger entry of the same amount is within the match window, POST_TO_SUSPENSE_OVERRIDE (post with `override: true` and a reason) when one is."
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "type",
+          "status",
+          "source",
+          "amount",
+          "valueDate",
+          "openedAt",
+          "line",
+          "journal",
+          "suspense",
+          "actions"
+        ]
+      },
+      "ReconImportResult": {
+        "type": "object",
+        "properties": {
+          "statementId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "linesAdded": {
+            "type": "integer"
+          },
+          "linesKnown": {
+            "type": "integer"
+          },
+          "matchedByReference": {
+            "type": "integer"
+          },
+          "matchedFuzzy": {
+            "type": "integer"
+          },
+          "breaksOpened": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "UNMATCHED_LINE",
+                    "UNMATCHED_LEDGER",
+                    "BALANCE_DIFFERENCE"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "ref",
+                "type"
+              ]
+            }
+          },
+          "breaksResolved": {
+            "type": "integer"
+          },
+          "balanceDifferenceMinor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?\\d+$"
+          },
+          "unexplainedDifferenceMinor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?\\d+$",
+            "description": "The part of the balance difference no open break explains (OQ-96 g); null without a bank balance."
+          }
+        },
+        "required": [
+          "statementId",
+          "linesAdded",
+          "linesKnown",
+          "matchedByReference",
+          "matchedFuzzy",
+          "breaksOpened",
+          "breaksResolved",
+          "balanceDifferenceMinor",
+          "unexplainedDifferenceMinor"
+        ]
       }
     },
     "parameters": {}
@@ -6792,6 +7056,322 @@
           },
           "404": {
             "description": "No such saved card",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/recon/breaks": {
+      "get": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Reconciliation breaks, oldest first (S11, P13-02)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "OPEN",
+                "RESOLVED",
+                "WRITTEN_OFF"
+              ],
+              "default": "OPEN"
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(BRK-)?\\d{1,18}$"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of breaks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconBreakPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/recon/imports": {
+      "post": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Import and match a statement (P13-01, P13-02)",
+        "description": "Reads the source’s statement for [from, to] (at most 93 days, closed days only: `to` before today in Europe/London, else 400 DAY_NOT_CLOSED) through its feed, stores it and matches it to the ledger. The same content fetched again changes nothing; a later fetch of a closed day with back-valued lines stores only the new lines. A line the bank has changed since it was imported is refused (412) and nothing is stored. Audited.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]{1,39}$"
+                  },
+                  "from": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "to": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  }
+                },
+                "required": [
+                  "source",
+                  "from",
+                  "to"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the import did",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconImportResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown statement source",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The bank changed a line or balance already imported",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The source’s feed is not available",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/recon/breaks/{id}/post-to-suspense": {
+      "post": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Post an unexplained incoming line to suspense (10 §3 P-12)",
+        "description": "Dr SAFEGUARD_BANK / Cr SUSPENSE_UNMATCHED for the line, at its value date; the line is then matched to that journal and the break links it. The break stays open until the money is identified. Posting again returns the same journal. Refused (409 CANDIDATE_EXISTS) while a ledger entry of the same amount within the match window is unmatched, unless `override` is true. The reason is audited.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 500
+                  },
+                  "override": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Post although an unmatched ledger entry of the same amount may be this money (POST_TO_SUSPENSE_OVERRIDE). The reason says why it is not; audited with the candidate ids and alerted."
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The break",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconBreak"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown break",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not an open, unmatched incoming line, or an unmatched ledger entry may be this money (CANDIDATE_EXISTS)",
             "content": {
               "application/problem+json": {
                 "schema": {

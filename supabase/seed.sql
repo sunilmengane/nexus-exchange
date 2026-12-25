@@ -53,6 +53,44 @@ insert into identity.staff_role_assignment (user_id, role_id)
 select '21000000-0000-4000-8000-000000000001', id from identity.role where code = 'TENANT_ADMIN' and tenant_id is null
 on conflict do nothing;
 
+-- P13-01: a sample Client finance person (platform staff, PLATFORM_FINANCE) for the reconciliation
+-- screen (/admin/treasury/reconciliation). FAKE and local only: email femi@nexus.test, the same local
+-- password as grace, and a TOTP factor with the published secret below.
+insert into auth.users (
+  instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+  raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+  confirmation_token, recovery_token, email_change_token_new, email_change
+) values (
+  '00000000-0000-0000-0000-000000000000', '20000000-0000-4000-8000-000000000011', 'authenticated',
+  'authenticated', 'femi@nexus.test', extensions.crypt('local-staff-only-password', extensions.gen_salt('bf')),
+  now(), '{"provider":"email","providers":["email"]}', '{"name":"Femi Ade"}', now(), now(), '', '', '', ''
+) on conflict (id) do nothing;
+insert into auth.identities (id, user_id, provider_id, provider, identity_data, last_sign_in_at, created_at, updated_at)
+values (
+  '20000000-0000-4000-8000-000000000012', '20000000-0000-4000-8000-000000000011',
+  '20000000-0000-4000-8000-000000000011', 'email',
+  '{"sub":"20000000-0000-4000-8000-000000000011","email":"femi@nexus.test","email_verified":true}',
+  now(), now(), now()
+) on conflict do nothing;
+insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
+values (
+  '20000000-0000-4000-8000-000000000013', '20000000-0000-4000-8000-000000000011', 'Local authenticator',
+  'totp', 'verified', now(), now(), 'NEXUSLOCALFINANCETOTPSEEDONLYQAB'
+) on conflict do nothing;
+insert into identity.user_account (id, auth_user_id, actor_type, tenant_id, email_ci, mfa_enrolled)
+values ('21000000-0000-4000-8000-000000000011', '20000000-0000-4000-8000-000000000011', 'PLATFORM_STAFF',
+        null, 'femi@nexus.test', true)
+on conflict do nothing;
+insert into identity.staff_role_assignment (user_id, role_id)
+select '21000000-0000-4000-8000-000000000011', id from identity.role where code = 'PLATFORM_FINANCE' and tenant_id is null
+on conflict do nothing;
+
+-- P13-01: the mock safeguarding bank account's statement source (CONNECTOR_MODE=mock feed).
+insert into recon.statement_source (id, code, provider, account_ref, currency, format)
+values ('20000000-0000-4000-8000-000000000021', 'MOCK_SAFEGUARD_GBP', 'mock-bank', 'MOCK-SAFEGUARD-GBP',
+        'GBP', 'API')
+on conflict do nothing;
+
 -- P5-02: the GBP → NGN bank corridor for local development, priced with the worked example of
 -- 06 §2 (deck): Client margin 50 bps, tenant margin 40 bps (floor 0, cap 100), fee £3.00 of which
 -- £2.00 cost recovery; rate safety with the 06 §2.5 defaults. Fake local configuration only.
