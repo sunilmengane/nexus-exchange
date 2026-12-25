@@ -29,6 +29,7 @@ import {
   moveAttempt,
   nextCheckSeconds,
   releaseReservation,
+  replacedWatchRunning,
   transferAttempts,
   type PayoutAttempt,
 } from '../payouts';
@@ -205,6 +206,8 @@ export async function chooseRefundAfterFailure(
 ): Promise<void> {
   await run(async (trx) => {
     await ownChoiceRow(trx, ctx, transferId, true);
+    // OQ-88 g (I-3): a replaced payout reference may still be paid late; no refund until its watch ends.
+    if (await replacedWatchRunning(trx, ctx.tenantId, transferId)) throw unavailable();
     const moved = await advanceTransfer(
       trx,
       ctx,

@@ -1242,6 +1242,56 @@ describe('GET /v1/customer/transfers (C11-01)', () => {
     ]);
   });
 
+  it('rule 12 (final review I-1): a reject-then-refund reads exactly like a support cancel-then-refund', async () => {
+    const supportCancel = await create();
+    await move(
+      supportCancel,
+      ...toScreening,
+      ['screeningClear', 'READY_FOR_FX'],
+      ['cancelBySupport', 'REFUND_PENDING'],
+    );
+    const rejected = await create();
+    await move(
+      rejected,
+      ...toScreening,
+      ['screeningHit', 'ON_HOLD'],
+      ['reject', 'REJECTED'],
+      ['autoRefund', 'REFUND_PENDING'],
+    );
+    const unfrozen = await create();
+    await move(
+      unfrozen,
+      ...toScreening,
+      ['screeningHit', 'ON_HOLD'],
+      ['freeze', 'FROZEN'],
+      ['unfreeze', 'REFUND_PENDING'],
+    );
+    const expected = [
+      'waitingForPayment',
+      'paymentProcessing',
+      'paymentReceived',
+      'checking',
+      'processing',
+      'refundInProgress',
+    ];
+    expect(await labels(supportCancel)).toEqual(expected);
+    expect(await labels(rejected)).toEqual(expected);
+    expect(await labels(unfrozen)).toEqual(expected);
+    // No "Cancelled" before the refund, and the same status and actions now.
+    for (const id of [rejected, unfrozen]) {
+      expect((await detail(id)).customerStatus).toEqual(
+        (await detail(supportCancel)).customerStatus,
+      );
+      expect((await detail(id)).actions).toEqual((await detail(supportCancel)).actions);
+    }
+    // And once the refund is paid.
+    for (const id of [supportCancel, rejected, unfrozen]) {
+      await move(id, ['refundSettled', 'REFUNDED']);
+    }
+    expect(await labels(rejected)).toEqual([...expected, 'refunded']);
+    expect(await labels(unfrozen)).toEqual(await labels(supportCancel));
+  });
+
   it('rule 12: a rejected transfer lists under DONE exactly as a cancelled one does', async () => {
     const cancelled = await create();
     expect((await post(ada, `/v1/customer/transfers/${cancelled}/cancel`)).status).toBe(200);

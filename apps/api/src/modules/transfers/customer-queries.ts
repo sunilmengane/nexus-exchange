@@ -20,6 +20,7 @@ import {
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import { sendingProfile } from '../customers';
 import { hasLivePayment, pendingChallenge } from '../payments';
+import { replacedWatchRunning } from '../payouts';
 import type { SettingsService } from '../platform-settings';
 import { quoteLockExpiresAt, quoteTerms } from '../pricing';
 import { pinnedRecipient, type PinnedRecipient } from '../recipients';
@@ -126,6 +127,13 @@ async function actionsFor(
 ): Promise<CustomerTransferView['actions']> {
   // C11-04 (M19, M20): REQUOTE_REQUIRED, AWAITING_TOP_UP, PAYOUT_FAILED and RETURNED offer their
   // 07 §1.1 list as it is; only waiting for payment depends on live checks.
+  // No REFUND while a payout reference replaced after "not found" may still be paid (OQ-88 g, I-3).
+  if (
+    (t.status === 'PAYOUT_FAILED' || t.status === 'RETURNED') &&
+    (await replacedWatchRunning(trx, ctx.tenantId, t.id))
+  ) {
+    return customerActionsFor(t.status).filter((a) => a !== 'REFUND');
+  }
   if (t.status !== 'AWAITING_PAYMENT') return [...customerActionsFor(t.status)];
   const live = await hasLivePayment(trx, ctx.tenantId, t.id);
   const cancel: 'CANCEL'[] = live ? [] : ['CANCEL'];
@@ -225,6 +233,24 @@ export async function listCustomerTransfers(
 }
 
 /**
+ * A compliance outcome followed by its refund (REJECTED or FROZEN, then REFUND_PENDING) reads as
+ * "processing" (rule 12, final review I-1): exactly like support cancelling a transfer that was being
+ * processed (READY_FOR_FX or FX_BOOKED, then REFUND_PENDING). Without it a reject showed "Cancelled"
+ * before "Refund in progress", which no other path produces.
+ */
+function labelOf(
+  history: readonly { to_status: TransferStatus }[],
+  i: number,
+): CustomerStatusLabel {
+  const status = history[i]?.to_status as TransferStatus;
+  const next = history[i + 1]?.to_status;
+  if ((status === 'REJECTED' || status === 'FROZEN') && next === 'REFUND_PENDING') {
+    return 'processing';
+  }
+  return customerStatusView(status).label;
+}
+
+/**
  * The history as the customer may see it (rule 12). "Under review" appears only while the transfer
  * is under review now; repeats of one label show once, at the time it first applied.
  */
@@ -232,7 +258,7 @@ function timelineOf(
   current: CustomerStatusLabel,
   history: readonly { to_status: TransferStatus; at: Date }[],
 ): TimelineEntry[] {
-  const all = history.map((h) => ({ label: customerStatusView(h.to_status).label, at: h.at }));
+  const all = history.map((h, i) => ({ label: labelOf(history, i), at: h.at }));
   // Where the current review began (ON_HOLD, then perhaps FROZEN): the only one that is shown.
   let reviewStart = all.length;
   while (current === 'underReview' && all[reviewStart - 1]?.label === 'underReview') reviewStart--;

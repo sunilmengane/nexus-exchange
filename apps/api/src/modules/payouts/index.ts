@@ -13,7 +13,7 @@ export {
   withTimeout,
 } from './submit-payout';
 export type { PayoutAttempt, PayoutOutcome } from './attempt';
-export { transferAttempts, type AttemptRecord } from './history';
+export { replacedWatchRunning, transferAttempts, type AttemptRecord } from './history';
 export {
   ESCALATE_AFTER_MS,
   STOP_AFTER_MS,

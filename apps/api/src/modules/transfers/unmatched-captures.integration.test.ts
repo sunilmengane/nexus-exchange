@@ -10,6 +10,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { encryptField, ensureTenantDataKey, envKeyProvider, tenantKeyring } from '../../security';
 import type { CardPort, CardRefundLookup, CardRefundRequest } from '../integrations';
 import { onPaymentEvent, type PaymentEvent } from './on-payment';
+import { advanceTransfer } from './advance';
+import type { TransferStatus } from '@nexus/core';
 import { postUnmatchedFunds } from './suspense-postings';
 import { applyCardEvent, hasLivePayment, cancelOpenPayments } from '../payments';
 import { onTransferTimer } from './transfer-timer';
@@ -521,6 +523,83 @@ describe('the unmatched refund job (rule 7)', () => {
     expect(acquirer.refunds).toEqual([]);
     expect(await journalCount(intent, 'UNMATCHED_REFUND_OWED')).toBe('0');
     await everyJournalBalances();
+  });
+});
+
+describe('BR-RF-06 a duplicate capture of a frozen or held transfer (final review I-2, OQ-87 j)', () => {
+  const move = (id: string, ev: Parameters<typeof advanceTransfer>[3], to: TransferStatus) =>
+    run((trx) => advanceTransfer(trx, system, id, ev, to));
+  /** A funded transfer, held by screening (and frozen), then charged a second time. */
+  async function duplicateOn(
+    status: 'ON_HOLD' | 'FROZEN',
+  ): Promise<{ id: string; second: string }> {
+    const id = await created();
+    await capture(await captured(id)); // funds the transfer
+    await move(id, 'startScreening', 'SCREENING');
+    await move(id, 'screeningHit', 'ON_HOLD');
+    if (status === 'FROZEN') await move(id, 'freeze', 'FROZEN');
+    const second = await captured(id);
+    await capture(second);
+    expect(alertNames()).toContain('transfer.duplicate_capture');
+    expect(await suspenseLeft(second)).toBe(50300n);
+    return { id, second };
+  }
+
+  it('a frozen transfer: the duplicate is never refunded; the money stays in suspense for Ops', async () => {
+    const { second } = await duplicateOn('FROZEN');
+    await sql`delete from pgmq.q_q_transfer_steps`.execute(admin);
+    await job(second);
+    await job(second); // redelivered
+    expect(acquirer.refunds).toEqual([]);
+    expect(await journalCount(second, 'UNMATCHED_REFUND_OWED')).toBe('0');
+    expect(await suspenseLeft(second)).toBe(50300n);
+    expect(logs()).toContainEqual(
+      expect.objectContaining({
+        alert: 'unmatched_refund.transfer_frozen',
+        paymentIntentId: second,
+        needsOps: true,
+      }),
+    );
+    // Nothing is queued again: a person decides what happens to the money.
+    expect(await queued(second)).toEqual([]);
+    await everyJournalBalances();
+  });
+
+  it('a held transfer: the duplicate waits, re-checked hourly, and is refunded only after release', async () => {
+    const { id, second } = await duplicateOn('ON_HOLD');
+    await sql`delete from pgmq.q_q_transfer_steps`.execute(admin);
+    await job(second);
+    expect(acquirer.refunds).toEqual([]);
+    expect(await journalCount(second, 'UNMATCHED_REFUND_OWED')).toBe('0');
+    const again = await queued(second);
+    expect(again).toHaveLength(1);
+    expect(again[0]?.payload['checks']).toBeUndefined();
+    expect((again[0]?.days ?? 0) * 24).toBeGreaterThan(0.9);
+    expect((again[0]?.days ?? 0) * 24).toBeLessThan(1.1);
+
+    // Still held at the next check: still nothing sent.
+    await sql`delete from pgmq.q_q_transfer_steps`.execute(admin);
+    await job(second, again[0]?.payload);
+    expect(acquirer.refunds).toEqual([]);
+    expect(await queued(second)).toHaveLength(1);
+
+    // Released: the next check refunds the duplicate.
+    await move(id, 'release', 'READY_FOR_FX');
+    await refundThrough(second);
+    expect(acquirer.refunds).toHaveLength(1);
+    expect(await suspenseLeft(second)).toBe(0n);
+    await everyJournalBalances();
+  });
+
+  it('a held transfer that is frozen while the duplicate waits: never refunded', async () => {
+    const { id, second } = await duplicateOn('ON_HOLD');
+    await job(second);
+    await move(id, 'freeze', 'FROZEN');
+    await sql`delete from pgmq.q_q_transfer_steps`.execute(admin);
+    await job(second, { held: true });
+    expect(acquirer.refunds).toEqual([]);
+    expect(alertNames()).toContain('unmatched_refund.transfer_frozen');
+    expect(await queued(second)).toEqual([]);
   });
 });
 
