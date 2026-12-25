@@ -1,13 +1,15 @@
 // story: P8-03 · 07 §1.2, §9 · 06 BR-AML-03 · 00 CF-08 · rules 3, 11, 12 · A decision on a held
 // transfer's case, and the move of the transfer that goes with it. It lives in the transfers
 // module because the compliance module keeps the case but does not move transfers (08 §4).
-//   RELEASE   first line where the tenant does its own review (CF-08), or the MLRO: back to FX
+//   RELEASE   first line where the tenant does its own review (CF-08), or the MLRO: back to FX.
+//             First line never releases a screening potential match (EC-CO-06): it escalates it.
 //   ESCALATE  first line hands the case to the MLRO (no move)
 //   REJECT    MLRO only: ON_HOLD -> REJECTED -> REFUND_PENDING (the refund job starts the refund)
 //   FREEZE    MLRO only: ON_HOLD -> FROZEN; no refund while frozen
 //   UNFREEZE  MLRO only: FROZEN -> READY_FOR_FX, or (UNFREEZE_REFUND) -> REFUND_PENDING
 // The reason goes to the case, the case event and the audit events only: never to the transfer or
-// its history, which a customer's RLS can read (rule 12).
+// its history, which a customer's RLS can read (rule 12). The MLRO's moves are audited in the
+// platform log only, so the tenant's audit trail never shows a reject, a freeze or FROZEN.
 import { AppError, type TransferStatus } from '@nexus/core';
 import type { TenantContext, Transaction } from '@nexus/db';
 import {
@@ -17,8 +19,10 @@ import {
   closeCase,
   decideHold,
   escalateCase,
+  firstLineMayRelease,
   freezeCase,
   lockCase,
+  poolOf,
   type CaseRecord,
 } from '../compliance';
 import { complianceModeOf } from '../tenancy';
@@ -55,10 +59,14 @@ async function assertMayDecide(
   }
   if (actor.actorType !== 'TENANT_STAFF') throw new AppError('FORBIDDEN');
   // First line (CF-08): only where the tenant does its own review, only its own level, only these.
+  // A screening potential match may be a sanctions-list hit: only the MLRO clears it (EC-CO-06,
+  // OQ-90 o; fail closed until matches have a type, P8-06).
   if (
     MLRO_ONLY.includes(decision) ||
     !actor.permissions.has(FIRST_LINE_PERMISSION) ||
     c.level !== 'FIRST_LINE' ||
+    c.frozen ||
+    (decision === 'RELEASE' && !firstLineMayRelease(c.source)) ||
     (await complianceModeOf(trx, actor.tenantId)) !== 'FIRST_LINE'
   ) {
     throw new AppError('FORBIDDEN');
@@ -83,7 +91,8 @@ export async function decideCase(
   if (!ctx.actorId || (ctx.actorType !== 'TENANT_STAFF' && ctx.actorType !== 'PLATFORM_STAFF')) {
     throw new AppError('FORBIDDEN');
   }
-  const c = await lockCase(trx, ctx.tenantId, caseId);
+  const pool = poolOf(ctx);
+  const c = await lockCase(trx, ctx.tenantId, caseId, pool);
   if (!c) throw new AppError('NOT_FOUND');
   await assertMayDecide(trx, ctx, c, decision);
   if (!why || why.length > 500) {
@@ -98,7 +107,8 @@ export async function decideCase(
   const moveAs = { tenantId: c.tenantId, actorType: ctx.actorType, actorId: ctx.actorId };
   // The tenant's audit trail shows a reason only for its own first line's decision: the MLRO's
   // reason is in the platform log (auditCase), never in a log the tenant reads (rule 12).
-  const patch = ctx.actorType === 'TENANT_STAFF' ? { auditReason: why } : {};
+  const patch =
+    ctx.actorType === 'TENANT_STAFF' ? { auditReason: why } : { auditLog: 'platform' as const };
   const move = async (
     event: Parameters<typeof advanceTransfer>[3],
     to: TransferStatus,
@@ -145,7 +155,7 @@ export async function decideCase(
     after: { decision },
     reason: why,
   });
-  const after = await lockCase(trx, ctx.tenantId, caseId);
+  const after = await lockCase(trx, ctx.tenantId, caseId, pool);
   if (!after) throw new AppError('NOT_FOUND');
   return after;
 }

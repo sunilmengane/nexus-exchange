@@ -5,7 +5,7 @@
 // transfer or its history, which the customer's RLS can read (rule 12).
 import { AppError } from '@nexus/core';
 import type { Transaction } from '@nexus/db';
-import { lockOpenCaseOf } from '../compliance';
+import { lockOpenCaseOf, poolOf } from '../compliance';
 import { decideCase, type CaseActor } from './decide-case';
 
 export async function releaseHold(
@@ -14,13 +14,12 @@ export async function releaseHold(
   transferId: string,
   reason: string,
 ): Promise<void> {
-  // A hold without an open case cannot be released: there is nobody to answer to.
-  const c = await lockOpenCaseOf(trx, ctx.tenantId, transferId);
-  if (!c) {
-    if (!ctx.actorId || (ctx.actorType !== 'TENANT_STAFF' && ctx.actorType !== 'PLATFORM_STAFF')) {
-      throw new AppError('FORBIDDEN');
-    }
-    throw new AppError('INVALID_STATE_TRANSITION');
+  // Only staff decide: refused before the case is read.
+  if (!ctx.actorId || (ctx.actorType !== 'TENANT_STAFF' && ctx.actorType !== 'PLATFORM_STAFF')) {
+    throw new AppError('FORBIDDEN');
   }
+  // A hold without an open case cannot be released: there is nobody to answer to.
+  const c = await lockOpenCaseOf(trx, ctx.tenantId, transferId, poolOf(ctx));
+  if (!c) throw new AppError('INVALID_STATE_TRANSITION');
   await decideCase(trx, ctx, c.id, 'RELEASE', reason);
 }

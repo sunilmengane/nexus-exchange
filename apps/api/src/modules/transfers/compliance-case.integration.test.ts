@@ -23,12 +23,14 @@ import { createApp } from '../../app';
 import { databaseActorResolver } from '../../http/auth';
 import { drain, type Consumer, type OutboxMessage } from '../../worker';
 import { screeningConsumer } from '../../worker/consumers';
+import { customerStatusView } from '@nexus/core';
 import { mockScreening, type ScreeningPort, type ScreeningRequest } from '../integrations';
 import { MLRO_PERMISSION, openCase } from '../compliance';
 import {
   advanceTransfer,
   decideCase,
   onTransferTimer,
+  openMissingCases,
   releaseHold,
   replayDeadScreenings,
   rescreen,
@@ -317,6 +319,32 @@ async function held(last = 'Sanction'): Promise<{ id: string; caseId: string }> 
   return { id, caseId: (await theCase(id)).id };
 }
 
+/**
+ * A hold whose case came from a rule, not a screening hit: the only kind first line may release
+ * (EC-CO-06, OQ-90 o). No rule engine yet (P8-02), so the source is set here.
+ */
+async function ruleHeld(): Promise<{ id: string; caseId: string }> {
+  const h = await held();
+  await admin.transaction().execute(async (trx) => {
+    await sql`set local session_replication_role = replica`.execute(trx);
+    await sql`update compliance.case set source = 'RULE_HOLD' where id = ${h.caseId}::uuid`.execute(
+      trx,
+    );
+  });
+  return h;
+}
+const alerts = (name: string, transferId: string) =>
+  logged.mock.calls
+    .map((c) => JSON.parse(String(c[0])) as { alert?: string; transferId?: string; level?: string })
+    .filter((l) => l.alert === name && l.transferId === transferId);
+/** A dead letter of the transfer queue, as the drain writes it. */
+const deadLetter = (event: unknown) =>
+  sql`select pgmq.send('q_dead', ${JSON.stringify({ queue: 'q_transfer_steps', msg_id: 0, event })}::jsonb)`.execute(
+    admin,
+  );
+const clearDead = () =>
+  sql`delete from pgmq.q_q_dead where message->'event'->>'tenant_id' = ${T}`.execute(admin);
+
 describe('compliance case (P8-03)', () => {
   it('a hold opens exactly one case, with its clock, its first event and one SLA timer', async () => {
     const { id } = await held();
@@ -360,7 +388,7 @@ describe('compliance case (P8-03)', () => {
   });
 
   it('CF-08 first line releases where the tenant allows it; reject, freeze and unfreeze are MLRO only', async () => {
-    const { id, caseId } = await held();
+    const { id, caseId } = await ruleHeld();
     for (const decision of ['REJECT', 'FREEZE', 'UNFREEZE', 'UNFREEZE_REFUND'] as const) {
       await expect(decideAsTenant(reviewer, caseId, decision)).rejects.toMatchObject({
         code: 'FORBIDDEN',
@@ -520,48 +548,115 @@ describe('compliance case (P8-03)', () => {
     expect(await eventTypes(caseId)).toEqual(['OPENED', 'RESCREEN', 'RESCREEN', 'DECISION']);
   });
 
-  it('SLA breach raises an alert once, not again, and not for a case that is closed or was handed on', async () => {
+  it('SLA breach of the MLRO clock raises an alert once, not again, and not for a case that is closed', async () => {
+    await setMode('STATUS_ONLY');
+    try {
+      const { id, caseId } = await held();
+      const timer = { tenantId: T, transferId: id, kind: 'HOLD_SLA', status: null } as const;
+      const fire = () => platform.transaction().execute((trx) => onTransferTimer(trx, timer));
+      const breaches = () => alerts('compliance.case_sla_breach', id);
+
+      await fire(); // not due yet
+      expect(breaches()).toHaveLength(0);
+
+      await sql`update compliance.case set sla_due_at = now() - interval '1 minute' where id = ${caseId}::uuid`.execute(
+        admin,
+      );
+      await fire();
+      await fire(); // delivered twice
+      expect(breaches()).toHaveLength(1);
+      expect(breaches()[0]?.level).toBe('MLRO');
+      expect(await eventTypes(caseId)).toEqual(['OPENED', 'SLA_BREACH']);
+      expect(await theCase(id)).toMatchObject({ level: 'MLRO', status: 'OPEN' });
+      expect((await theCase(id)).sla_alerted_at).not.toBeNull();
+      expect((await audits(caseId)).map((a) => a.action)).toEqual(['compliance.case_sla_breach']);
+
+      // Closed: nothing.
+      await decideAsPlatform(mlro(), caseId, 'REJECT');
+      await fire();
+      expect(breaches()).toHaveLength(1);
+    } finally {
+      await setMode('FIRST_LINE');
+    }
+  });
+
+  it('EC-CO-11 a first-line SLA breach raises the alert and hands the case to the MLRO with the MLRO clock', async () => {
     const { id, caseId } = await held();
     const timer = { tenantId: T, transferId: id, kind: 'HOLD_SLA', status: null } as const;
     const fire = () => platform.transaction().execute((trx) => onTransferTimer(trx, timer));
-    const breaches = () =>
-      logged.mock.calls
-        .map((c) => JSON.parse(String(c[0])) as { alert?: string; transferId?: string })
-        .filter((l) => l.alert === 'compliance.case_sla_breach' && l.transferId === id);
-
-    await fire(); // not due yet
-    expect(breaches()).toHaveLength(0);
-
+    const breaches = () => alerts('compliance.case_sla_breach', id);
+    await sql`update compliance.case set sla_due_at = now() - interval '1 minute' where id = ${caseId}::uuid`.execute(
+      admin,
+    );
+    const timersBefore = (await timersFor(id)) ?? 0;
+    await fire();
+    expect(breaches()).toHaveLength(1);
+    expect(breaches()[0]?.level).toBe('FIRST_LINE');
+    const c = await theCase(id);
+    expect(c).toMatchObject({ level: 'MLRO', status: 'ESCALATED_TO_MLRO', sla_alerted_at: null });
+    expect(c.due_hours).toBeGreaterThan(71.9);
+    expect(c.due_hours).toBeLessThan(72.1);
+    expect(await eventTypes(caseId)).toEqual(['OPENED', 'SLA_BREACH', 'ESCALATION']);
+    // The MLRO clock is checked when it runs out (through the outbox, re-armed by the handler).
+    expect(await outbox(id)).toContain('transfer.timer');
+    expect((await audits(caseId)).map((a) => [a.action, a.tenant_id])).toEqual([
+      ['compliance.case_sla_breach', null],
+      ['compliance.case_auto_escalate', null],
+    ]);
+    // First line can no longer decide it; the MLRO can.
+    await expect(
+      decideAsTenant(reviewer, caseId, 'ESCALATE', 'Too late now'),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    // Delivered again: the MLRO clock is not due, so no second alert; the check is re-armed.
+    await fire();
+    expect(breaches()).toHaveLength(1);
+    expect((await timersFor(id)) ?? 0).toBeGreaterThan(timersBefore);
+    // The MLRO clock runs out too: one more alert, at MLRO level.
     await sql`update compliance.case set sla_due_at = now() - interval '1 minute' where id = ${caseId}::uuid`.execute(
       admin,
     );
     await fire();
-    await fire(); // delivered twice
-    expect(breaches()).toHaveLength(1);
-    expect(await eventTypes(caseId)).toEqual(['OPENED', 'SLA_BREACH']);
-    expect((await theCase(id)).sla_alerted_at).not.toBeNull();
-    expect((await audits(caseId)).map((a) => a.action)).toEqual(['compliance.case_sla_breach']);
+    await fire();
+    expect(breaches().map((b) => b.level)).toEqual(['FIRST_LINE', 'MLRO']);
+    expect((await theCase(id)).level).toBe('MLRO');
+  });
 
-    // Handed to the MLRO: a new clock, so a new alert is possible, once.
-    await decideAsTenant(reviewer, caseId, 'ESCALATE', 'Needs the MLRO');
-    expect((await theCase(id)).sla_alerted_at).toBeNull();
-    await fire(); // the old 24 h timer: the new clock is not due
-    expect(breaches()).toHaveLength(1);
-    await sql`update compliance.case set sla_due_at = now() - interval '1 minute' where id = ${caseId}::uuid`.execute(
-      admin,
-    );
-    await fire();
-    await fire();
-    expect(breaches()).toHaveLength(2);
+  it('M-4 a first-line case of a tenant that no longer reviews its own holds goes to the MLRO at its clock check', async () => {
+    const { id, caseId } = await held();
+    await setMode('STATUS_ONLY');
+    try {
+      await platform
+        .transaction()
+        .execute((trx) =>
+          onTransferTimer(trx, { tenantId: T, transferId: id, kind: 'HOLD_SLA', status: null }),
+        );
+      expect(await theCase(id)).toMatchObject({ level: 'MLRO', status: 'ESCALATED_TO_MLRO' });
+      expect(alerts('compliance.case_sla_breach', id)).toHaveLength(0);
+      expect(await eventTypes(caseId)).toEqual(['OPENED', 'ESCALATION']);
+    } finally {
+      await setMode('FIRST_LINE');
+    }
+  });
 
-    // Closed: nothing.
-    await decideAsPlatform(mlro(), caseId, 'REJECT');
-    await fire();
-    expect(breaches()).toHaveLength(2);
+  it('EC-CO-06 first line cannot clear a screening potential match (it may be a sanctions hit): it must escalate', async () => {
+    const { id, caseId } = await held();
+    expect((await theCase(id)).source).toBe('SCREENING_HIT');
+    await expect(
+      decideAsTenant(reviewer, caseId, 'RELEASE', 'Looks like a different person'),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(
+      withTenant(db, reviewer, (trx) => releaseHold(trx, reviewer, id, 'Different person')),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(await status(id)).toBe('ON_HOLD');
+    expect((await checks(id))[0]?.decided_by).toBeNull();
+    await decideAsTenant(reviewer, caseId, 'ESCALATE', 'Possible sanctions match');
+    expect(await theCase(id)).toMatchObject({ level: 'MLRO', status: 'ESCALATED_TO_MLRO' });
+    await decideAsPlatform(mlro(), caseId, 'RELEASE', 'Not the listed person');
+    expect(await status(id)).toBe('READY_FOR_FX');
   });
 
   it('audit on every decision, with the reason, in the platform log for the MLRO and the tenant log for first line', async () => {
-    const a = await held();
+    const a = await ruleHeld();
     await decideAsTenant(reviewer, a.caseId, 'RELEASE', 'First-line reason');
     expect(await audits(a.caseId)).toEqual([
       { action: 'compliance.case_release', reason: 'First-line reason', tenant_id: T },
@@ -585,9 +680,15 @@ describe('compliance case (P8-03)', () => {
   it('rule 12: a customer reads no case, and no reason of an MLRO decision reaches a table the tenant or customer reads', async () => {
     const { id, caseId } = await held();
     await decideAsPlatform(mlro(), caseId, 'REJECT');
+    // The tenant pool (which customers use too) reads no case event and no reason at all.
+    await expect(
+      asCustomer((trx) => sql`select * from compliance.case_event`.execute(trx)),
+    ).rejects.toMatchObject({ code: '42501' });
+    await expect(
+      asCustomer((trx) => sql`select * from compliance.case`.execute(trx)),
+    ).rejects.toMatchObject({ code: '42501' });
     const seen = await asCustomer(async (trx) => ({
-      cases: (await sql`select * from compliance.case`.execute(trx)).rows,
-      events: (await sql`select * from compliance.case_event`.execute(trx)).rows,
+      cases: (await sql`select id, status from compliance.case`.execute(trx)).rows,
       transfer: (
         await sql<{ status: 'REFUND_PENDING'; status_reason: string | null }>`
           select status, status_reason from transfer.transfer where id = ${id}::uuid`.execute(trx)
@@ -600,7 +701,6 @@ describe('compliance case (P8-03)', () => {
       ).rows,
     }));
     expect(seen.cases).toEqual([]);
-    expect(seen.events).toEqual([]);
     expect(seen.transfer?.status_reason).toBeNull();
     expect(seen.history.filter((h) => h.reason !== null)).toEqual([]);
     // The tenant's own audit trail has the moves, never the MLRO's reason or the case.
@@ -613,6 +713,158 @@ describe('compliance case (P8-03)', () => {
     ).toEqual([]);
     // Tenant staff read no case either: the tenant pool's grants stop at select, and the routes
     // that read cases are the MLRO's (http/platform).
+  });
+
+  it('rule 12 (I-5): no MLRO move (reject, freeze, unfreeze) and no FROZEN status reaches the tenant audit log', async () => {
+    const a = await held();
+    await decideAsPlatform(mlro(), a.caseId, 'REJECT');
+    const b = await held();
+    await decideAsPlatform(mlro(), b.caseId, 'FREEZE');
+    await decideAsPlatform(mlro(), b.caseId, 'UNFREEZE_REFUND', 'Consent refused');
+    const c = await held();
+    await decideAsPlatform(mlro(), c.caseId, 'FREEZE');
+    await decideAsPlatform(mlro(), c.caseId, 'UNFREEZE', 'Consent given');
+    const ids = [a.id, b.id, c.id];
+    const tenantAudit = await sql<{ action: string; before: unknown; after: unknown }>`
+      select action, before, after from audit.audit_event
+      where tenant_id = ${T} and target_id = any(${ids}::text[])`.execute(admin);
+    expect(tenantAudit.rows.length).toBeGreaterThan(0); // the system's screening moves are there
+    const MLRO_MOVES = [
+      'transfer.reject',
+      'transfer.freeze',
+      'transfer.unfreeze',
+      'transfer.auto_refund',
+    ];
+    expect(tenantAudit.rows.filter((r) => MLRO_MOVES.includes(r.action))).toEqual([]);
+    expect(
+      tenantAudit.rows.filter((r) => JSON.stringify([r.before, r.after]).includes('FROZEN')),
+    ).toEqual([]);
+    // They are in the platform log, with the tenant named.
+    const platformAudit = await sql<{ action: string }>`
+      select action from audit.audit_event
+      where tenant_id is null and target_id = any(${ids}::text[]) and target_type = 'transfer'`.execute(
+      admin,
+    );
+    expect(platformAudit.rows.map((r) => r.action)).toEqual(
+      expect.arrayContaining(['transfer.reject', 'transfer.freeze', 'transfer.unfreeze']),
+    );
+  });
+
+  it('rule 12 (I-1): the tenant pool cannot read a decision reason or a case event, even by mistake', async () => {
+    const { caseId } = await held();
+    await decideAsPlatform(mlro(), caseId, 'FREEZE');
+    await expect(
+      withTenant(db, staff, (trx) =>
+        sql`select decision_rationale from compliance.case where id = ${caseId}::uuid`.execute(trx),
+      ),
+    ).rejects.toMatchObject({ code: '42501' });
+    await expect(
+      withTenant(db, staff, (trx) =>
+        sql`select body from compliance.case_event where case_id = ${caseId}::uuid`.execute(trx),
+      ),
+    ).rejects.toMatchObject({ code: '42501' });
+    // A first-line decision on the tenant pool still works, and returns no reason.
+    const r = await ruleHeld();
+    const done = await decideAsTenant(reviewer, r.caseId, 'RELEASE', 'Checked: a different person');
+    expect(done).toMatchObject({ status: 'CLOSED', decision: 'CLEARED', decisionRationale: null });
+  });
+
+  it('EC-CO-04 the customer is told only that the transfer is under review, frozen or not', async () => {
+    const { id, caseId } = await held();
+    await decideAsPlatform(mlro(), caseId, 'FREEZE');
+    const seen = await asCustomer(async (trx) => ({
+      transfer: (
+        await sql<{ status: 'FROZEN'; status_reason: string | null }>`
+          select status, status_reason from transfer.transfer where id = ${id}::uuid`.execute(trx)
+      ).rows[0],
+      cases: (await sql`select 1 from compliance.case`.execute(trx)).rows,
+    }));
+    expect(customerStatusView(seen.transfer?.status ?? 'DRAFT').label).toBe(
+      customerStatusView('ON_HOLD').label,
+    );
+    expect(seen.transfer?.status_reason).toBeNull();
+    expect(seen.cases).toEqual([]);
+  });
+
+  it('EC-CO-10 a frozen transfer stays frozen with no refund until the MLRO decides; its clock changes nothing', async () => {
+    const { id, caseId } = await held();
+    await decideAsPlatform(mlro(), caseId, 'FREEZE', 'Consent requested');
+    await expect(decideAsTenant(reviewer, caseId, 'UNFREEZE_REFUND')).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    await sql`update compliance.case set sla_due_at = now() - interval '1 minute' where id = ${caseId}::uuid`.execute(
+      admin,
+    );
+    await platform
+      .transaction()
+      .execute((trx) =>
+        onTransferTimer(trx, { tenantId: T, transferId: id, kind: 'HOLD_SLA', status: null }),
+      );
+    expect(await status(id)).toBe('FROZEN');
+    expect(await theCase(id)).toMatchObject({ frozen: true, level: 'MLRO' });
+    expect(await outbox(id)).not.toContain('transfer.auto_refund');
+  });
+
+  it('two openCase calls at once open one case', async () => {
+    const id = await funded();
+    await sql`update transfer.transfer set status = 'SCREENING', last_event = 'startScreening',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+    await sql`update transfer.transfer set status = 'ON_HOLD', last_event = 'screeningHit',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+    const results = await Promise.all(
+      [0, 1].map(() =>
+        platform
+          .transaction()
+          .execute((trx) => openCase(trx, system, id, 'SCREENING_HIT', { ref: 'NX-RACE' })),
+      ),
+    );
+    expect(results.map((r) => r.created).sort()).toEqual([false, true]);
+    expect(new Set(results.map((r) => r.id)).size).toBe(1);
+    expect(await casesOf(id)).toHaveLength(1);
+  });
+
+  it('a first-line release racing an MLRO freeze: exactly one wins and the case agrees with the transfer', async () => {
+    const { id, caseId } = await ruleHeld();
+    const results = await Promise.allSettled([
+      decideAsTenant(reviewer, caseId, 'RELEASE', 'Checked: a different person'),
+      decideAsPlatform(mlro(), caseId, 'FREEZE'),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const c = await theCase(id);
+    if ((await status(id)) === 'READY_FOR_FX') {
+      expect(c).toMatchObject({ status: 'CLOSED', decision: 'CLEARED', frozen: false });
+    } else {
+      expect(await status(id)).toBe('FROZEN');
+      expect(c).toMatchObject({ frozen: true, level: 'MLRO' });
+    }
+  });
+
+  it('I-4 a hold left without a case gets one from the hold check, once, with its clock', async () => {
+    const onHold = await funded();
+    await sql`update transfer.transfer set status = 'SCREENING', last_event = 'startScreening',
+      version = version + 1 where id = ${onHold}::uuid`.execute(admin);
+    await sql`update transfer.transfer set status = 'ON_HOLD', last_event = 'screeningHit',
+      version = version + 1 where id = ${onHold}::uuid`.execute(admin);
+    const frozen = await funded();
+    await sql`update transfer.transfer set status = 'SCREENING', last_event = 'startScreening',
+      version = version + 1 where id = ${frozen}::uuid`.execute(admin);
+    await sql`update transfer.transfer set status = 'ON_HOLD', last_event = 'screeningHit',
+      version = version + 1 where id = ${frozen}::uuid`.execute(admin);
+    await sql`update transfer.transfer set status = 'FROZEN', last_event = 'freeze',
+      version = version + 1 where id = ${frozen}::uuid`.execute(admin);
+    const heal = () =>
+      openMissingCases({ transaction: (fn) => platform.transaction().execute(fn) });
+    expect(await heal()).toBeGreaterThanOrEqual(2);
+    expect(await theCase(onHold)).toMatchObject({
+      level: 'FIRST_LINE',
+      status: 'OPEN',
+      frozen: false,
+    });
+    expect(await theCase(frozen)).toMatchObject({ level: 'MLRO', frozen: true });
+    expect(await timersFor(onHold)).toBe(1);
+    expect(await heal()).toBe(0);
+    expect(await casesOf(onHold)).toHaveLength(1);
+    expect(alerts('compliance.case_missing', onHold)).toHaveLength(1);
   });
 
   it('OQ-75 a dead-lettered screening is replayed once by the system', async () => {
@@ -663,6 +915,74 @@ describe('compliance case (P8-03)', () => {
       where message->'event'->>'aggregate_id' = ${again}`.execute(admin);
     expect(await sweep()).toBe(0);
     expect(await status(again)).toBe('SCREENING');
+  });
+
+  it('I-3 the replay sweep pages past more than 20 dead letters it cannot replay', async () => {
+    await clearDead();
+    // 40 dead letters whose transfer is not waiting for a screening (it has moved on, or is gone).
+    for (let i = 0; i < 40; i++) {
+      await deadLetter({
+        event_id: randomUUID(),
+        event_type: 'transfer.wallet_debited',
+        tenant_id: T,
+        aggregate_type: 'transfer',
+        aggregate_id: randomUUID(),
+        payload: {},
+      });
+    }
+    const id = await funded();
+    const down = consumerWith({
+      screenPerson: async () => {
+        throw new Error('provider timeout');
+      },
+    });
+    expect(await work(down, 0)).toMatchObject({ deadLettered: 1 });
+    await sql`update pgmq.q_q_dead set enqueued_at = now() - interval '2 hours'
+      where message->'event'->>'tenant_id' = ${T}`.execute(admin);
+    expect(
+      await replayDeadScreenings({ transaction: (fn) => platform.transaction().execute(fn) }),
+    ).toBe(1);
+    expect((await work()).failed).toBe(0);
+    expect(await status(id)).toBe('READY_FOR_FX');
+    await clearDead();
+  });
+
+  it('M-2 a screening dead-lettered before it started (FUNDS_RECEIVED) is replayed too', async () => {
+    await clearDead();
+    const id = await funded();
+    const event = await queued(id);
+    await clearQueue();
+    await deadLetter(event);
+    await sql`update pgmq.q_q_dead set enqueued_at = now() - interval '2 hours'
+      where message->'event'->>'aggregate_id' = ${id}`.execute(admin);
+    expect(await status(id)).toBe('FUNDS_RECEIVED');
+    expect(
+      await replayDeadScreenings({ transaction: (fn) => platform.transaction().execute(fn) }),
+    ).toBe(1);
+    expect((await work()).failed).toBe(0);
+    expect(await status(id)).toBe('READY_FOR_FX');
+    await clearDead();
+  });
+
+  it('M-5 the drain runs the replay sweep at most once a minute', async () => {
+    await clearDead();
+    const sweep = () =>
+      replayDeadScreenings({
+        transaction: (fn) => platform.transaction().execute(fn),
+        minIntervalSeconds: 60,
+      });
+    await sweep(); // takes (or finds taken) this minute's slot
+    const id = await funded();
+    const event = await queued(id);
+    await clearQueue();
+    await deadLetter(event);
+    await sql`update pgmq.q_q_dead set enqueued_at = now() - interval '2 hours'
+      where message->'event'->>'aggregate_id' = ${id}`.execute(admin);
+    expect(await sweep()).toBe(0);
+    expect(
+      await replayDeadScreenings({ transaction: (fn) => platform.transaction().execute(fn) }),
+    ).toBe(1);
+    await clearDead();
   });
 
   it('releaseHold goes through the case: a hold with no case cannot be released', async () => {
@@ -791,6 +1111,23 @@ describe('platform compliance routes (P8-03)', () => {
       expect(await res.json()).toMatchObject({ code: 'MFA_REQUIRED' });
     } finally {
       aal = 'aal2';
+    }
+  });
+
+  it('EC-CO-05 tenant staff never reach a case or a SAR: the tenant API has none (404), the platform routes refuse (403, OQ-90 p)', async () => {
+    const { caseId } = await held();
+    for (const path of [
+      '/v1/tenant/compliance/cases',
+      `/v1/tenant/compliance/cases/${caseId}`,
+      '/v1/tenant/compliance/sars',
+    ]) {
+      expect([path, (await call(TENANT_ADMIN, 'GET', path)).status]).toEqual([path, 404]);
+    }
+    // The platform case routes answer 403 whether or not the case exists: nothing leaks.
+    for (const path of [`${BASE}/${caseId}`, `${BASE}/${randomUUID()}`]) {
+      const res = await call(TENANT_ADMIN, 'GET', path);
+      expect([path, res.status]).toEqual([path, 403]);
+      expect(JSON.stringify(await res.json())).not.toContain(caseId);
     }
   });
 

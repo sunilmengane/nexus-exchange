@@ -1018,10 +1018,11 @@
                   "type": "string",
                   "enum": [
                     "RELEASE",
+                    "ESCALATE",
                     "REFUND"
                   ]
                 },
-                "description": "Staff actions accepted now (rule 14): RELEASE while a screening hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer."
+                "description": "Staff actions accepted now (rule 14): RELEASE while a hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode, its review still with the first line, and not a screening potential match, which only the MLRO clears: EC-CO-06); ESCALATE while that review is still with the first line (it hands it on); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer."
               },
               "refund": {
                 "type": [
@@ -3403,6 +3404,122 @@
           },
           "409": {
             "description": "Not a releasable hold (not ON_HOLD, or screening is incomplete), or the Idempotency-Key is reused or in use",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenant/transfers/{id}/actions/escalate": {
+      "post": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Hand the review of a held transfer on (P8-03, 07 §9, EC-CO-06)",
+        "description": "First-line compliance only: the tenant must be in FIRST_LINE mode and the caller hold tenant.compliance.review. Offered (ESCALATE in actions) while the review of the hold is still with the first line; a screening potential match must be handed on, never released (EC-CO-06). Not 🔐 in 11 §3: no money moves and the transfer stays on hold. The reason is audited and never shown to the customer. Afterwards the tenant offers no action on the hold.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Handed on; the transfer as staff now see it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantTransferDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown transfer, or another tenant’s",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a hold whose review is with the first line, or the Idempotency-Key is reused or in use",
             "content": {
               "application/problem+json": {
                 "schema": {

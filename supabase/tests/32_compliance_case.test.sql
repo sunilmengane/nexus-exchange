@@ -2,11 +2,13 @@
 -- per tenant, no customer reads or writes them, a transfer has one open case, a closed case never
 -- changes, events are append-only, the replay claim is platform-only and once per transfer, and
 -- only an incomplete screening can become complete (platform pool only; 25 checks app_user cannot).
+-- The tenant pool reads no decision reason and no case event, changes only a first-line case, and
+-- writes events only as itself (rule 12, review I-1, M-3).
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(26);
+select plan(34);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -22,13 +24,17 @@ select t.id::uuid, t.tenant::uuid, gen_random_uuid(), t.ref, gen_random_uuid(), 
        gen_random_uuid(), 'GIFT', 50000, 'GBP', 300, 50300, 74000000, 'NGN', 1480, gen_random_uuid(),
        gen_random_uuid(), 'CARD', gen_random_uuid(), now() + interval '24 hours', 'WEB'
 from (values ('10000000-0000-4000-8000-00000000000a', 'a0000000-0000-4000-8000-00000000000a', 'NX-261221-AAAAAA'),
-             ('10000000-0000-4000-8000-00000000000b', 'b0000000-0000-4000-8000-00000000000b', 'NX-261221-BBBBBB'))
+             ('10000000-0000-4000-8000-00000000000b', 'b0000000-0000-4000-8000-00000000000b', 'NX-261221-BBBBBB'),
+             ('10000000-0000-4000-8000-00000000000c', 'a0000000-0000-4000-8000-00000000000a', 'NX-261221-CCCCCC'))
   t(id, tenant, ref);
 insert into compliance.case (id, tenant_id, transfer_id, transfer_ref, source, level, sla_due_at) values
   ('c1000000-0000-4000-8000-00000000000a', 'a0000000-0000-4000-8000-00000000000a',
    '10000000-0000-4000-8000-00000000000a', 'NX-A', 'SCREENING_HIT', 'FIRST_LINE', now() + interval '24 hours'),
   ('c1000000-0000-4000-8000-00000000000b', 'b0000000-0000-4000-8000-00000000000b',
-   '10000000-0000-4000-8000-00000000000b', 'NX-B', 'SCREENING_HIT', 'MLRO', now() + interval '72 hours');
+   '10000000-0000-4000-8000-00000000000b', 'NX-B', 'SCREENING_HIT', 'MLRO', now() + interval '72 hours'),
+  ('c1000000-0000-4000-8000-00000000000c', 'a0000000-0000-4000-8000-00000000000a',
+   '10000000-0000-4000-8000-00000000000c', 'NX-C', 'SCREENING_HIT', 'MLRO', now() + interval '72 hours');
+update compliance.case set decision_rationale = 'MLRO-ONLY' where id = 'c1000000-0000-4000-8000-00000000000c';
 insert into compliance.case_event (tenant_id, case_id, type, actor_type) values
   ('a0000000-0000-4000-8000-00000000000a', 'c1000000-0000-4000-8000-00000000000a', 'OPENED', 'SYSTEM'),
   ('b0000000-0000-4000-8000-00000000000b', 'c1000000-0000-4000-8000-00000000000b', 'OPENED', 'SYSTEM');
@@ -70,14 +76,47 @@ select set_config('app.tenant_id', 'a0000000-0000-4000-8000-00000000000a', true)
 select set_config('app.actor_type', 'TENANT_STAFF', true);
 
 select results_eq(
-  $$ select id from compliance.case $$,
-  array['c1000000-0000-4000-8000-00000000000a'::uuid],
+  $$ select id from compliance.case order by id $$,
+  array['c1000000-0000-4000-8000-00000000000a'::uuid, 'c1000000-0000-4000-8000-00000000000c'::uuid],
   'staff of tenant A see only tenant A cases'
 );
-select results_eq(
+select throws_ok(
+  $$ select decision_rationale from compliance.case $$,
+  '42501', null, 'rule 12: the tenant pool cannot read the reason of a decision'
+);
+select throws_ok(
+  $$ select * from compliance.case $$,
+  '42501', null, 'rule 12: not even with select *'
+);
+select throws_ok(
   $$ select case_id from compliance.case_event $$,
-  array['c1000000-0000-4000-8000-00000000000a'::uuid],
-  'and only tenant A events'
+  '42501', null, 'rule 12: nor any case event (an event body is a reason)'
+);
+select throws_ok(
+  $$ update compliance.case set assigned_to = 'd0000000-0000-4000-8000-00000000000d'
+     where id = 'c1000000-0000-4000-8000-00000000000a' $$,
+  '42501', null, 'first line does not assign a case'
+);
+select throws_ok(
+  $$ update compliance.case set frozen = true where id = 'c1000000-0000-4000-8000-00000000000a' $$,
+  '42501', null, 'nor freeze one'
+);
+select throws_ok(
+  $$ update compliance.case set sla_alerted_at = now() where id = 'c1000000-0000-4000-8000-00000000000c' $$,
+  '42501', null, 'the tenant pool never changes a case the MLRO has'
+);
+select lives_ok(
+  $$ insert into compliance.case_event (tenant_id, case_id, type, actor_type)
+     values ('a0000000-0000-4000-8000-00000000000a', 'c1000000-0000-4000-8000-00000000000a', 'ESCALATION', 'TENANT_STAFF') $$,
+  'first line writes an event of its own'
+);
+select throws_ok(
+  $$ insert into compliance.case_event (tenant_id, case_id, type, actor_type)
+     values ('a0000000-0000-4000-8000-00000000000a', 'c1000000-0000-4000-8000-00000000000a', 'DECISION', 'PLATFORM_STAFF') $$,
+  '42501', null, 'but never one that claims to be the MLRO''s or the system''s'
+);
+select throws_ok(
+  $$ select 1 from jobs.sweep_state $$, '42501', null, 'the sweep state is not for the tenant pool'
 );
 select throws_ok(
   $$ insert into compliance.case (tenant_id, transfer_id, transfer_ref, source, level, sla_due_at)
@@ -97,7 +136,7 @@ select throws_ok(
   '42501', null, 'nor its transfer'
 );
 select is_empty(
-  $$ update compliance.case set assigned_to = 'd0000000-0000-4000-8000-00000000000d'
+  $$ update compliance.case set sla_alerted_at = now()
      where id = 'c1000000-0000-4000-8000-00000000000b' returning 1 $$,
   'tenant A cannot touch tenant B''s case'
 );
@@ -125,9 +164,11 @@ select throws_ok(
 select set_config('app.actor_type', 'CUSTOMER', true);
 select set_config('app.customer_id', 'c0000000-0000-4000-8000-00000000000a', true);
 select is_empty($$ select 1 from compliance.case $$, 'rule 12: a customer reads no case');
-select is_empty($$ select 1 from compliance.case_event $$, 'rule 12: and no case event');
+select throws_ok(
+  $$ select 1 from compliance.case_event $$, '42501', null, 'rule 12: and no case event'
+);
 select is_empty(
-  $$ update compliance.case set assigned_to = 'd0000000-0000-4000-8000-00000000000d' returning 1 $$,
+  $$ update compliance.case set sla_alerted_at = now() returning 1 $$,
   'rule 12: and changes none'
 );
 

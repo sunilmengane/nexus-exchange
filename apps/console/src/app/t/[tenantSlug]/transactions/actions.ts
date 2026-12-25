@@ -1,12 +1,14 @@
 'use server';
-// story: T3-03 · screen: T02 · Releases a held transfer as the signed-in staff member. The API checks
-// permission, tenant mode, the transfer's state and the Idempotency-Key; this only passes them on.
+// story: T3-03, P8-03 · screen: T02 · Releases a held transfer, or hands its review on, as the
+// signed-in staff member. The API checks permission, tenant mode, the transfer's state and the
+// Idempotency-Key; this only passes them on.
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import type { StepUpResult } from '@nexus/web-auth/step-up-result';
 import { transfersSource } from '../../../../lib/api/transfers-source';
 import type { ReleaseState } from '../../../../components/transactions/release-hold';
 import type { RefundState } from '../../../../components/transactions/refund-transfer';
+import type { EscalateState } from '../../../../components/transactions/escalate-hold';
 
 const input = z.object({
   transferId: z.uuid(),
@@ -40,6 +42,27 @@ export async function releaseTransfer(
   }
   revalidatePath('/t/[tenantSlug]/transactions', 'page');
   return { error: null, released: true };
+}
+
+/** Hands the review of a hold on (P8-03, EC-CO-06). Not 🔐: the transfer stays on hold. */
+export async function escalateTransfer(
+  _previous: EscalateState,
+  form: FormData,
+): Promise<EscalateState> {
+  const parsed = input.safeParse({
+    transferId: form.get('transferId'),
+    idempotencyKey: form.get('idempotencyKey'),
+    reason: form.get('reason'),
+  });
+  if (!parsed.success) return { error: 'reason' };
+  const outcome = await transfersSource().escalate(
+    parsed.data.transferId,
+    parsed.data.reason,
+    parsed.data.idempotencyKey,
+  );
+  if (!outcome.ok) return { error: outcome.error };
+  revalidatePath('/t/[tenantSlug]/transactions', 'page');
+  return { error: null, escalated: true };
 }
 
 /** Checks the code that was emailed to the signed-in staff member for a release (OQ-80). */

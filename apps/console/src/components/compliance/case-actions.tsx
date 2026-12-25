@@ -32,7 +32,7 @@ const NEEDS_REASON: readonly CaseActionName[] = [
 ];
 const LABEL: Record<CaseActionName, MessageKey> = {
   RELEASE: 'console.case.action.RELEASE',
-  ESCALATE: 'console.case.action.RELEASE', // never offered to the MLRO; kept so the map is total
+  ESCALATE: 'console.case.action.ESCALATE', // never offered to the MLRO; kept so the map is total
   REJECT: 'console.case.action.REJECT',
   FREEZE: 'console.case.action.FREEZE',
   UNFREEZE: 'console.case.action.UNFREEZE',

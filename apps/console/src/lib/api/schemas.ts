@@ -142,7 +142,7 @@ export const tenantTransferDetailSchema = tenantTransferSchema.extend({
       .nullable(),
   }),
   /** Staff actions accepted now (rule 14): buttons render from this and nothing else. */
-  actions: z.array(z.enum(['RELEASE', 'REFUND'])).default([]),
+  actions: z.array(z.enum(['RELEASE', 'ESCALATE', 'REFUND'])).default([]),
   /** The refund in progress, if any: a status word, never a reason (rule 12). */
   refund: z
     .object({ status: z.string(), attempt: z.number().int().positive() })

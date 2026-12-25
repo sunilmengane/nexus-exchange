@@ -89,6 +89,7 @@ describe('OpenAPI contract (P19-02)', () => {
       '/v1/tenant/transfers/counts',
       '/v1/tenant/transfers/{id}',
       '/v1/tenant/transfers/{id}/release',
+      '/v1/tenant/transfers/{id}/actions/escalate',
       '/v1/tenant/transfers/{id}/refund',
       '/v1/platform/compliance/cases',
       '/v1/platform/compliance/cases/{id}',

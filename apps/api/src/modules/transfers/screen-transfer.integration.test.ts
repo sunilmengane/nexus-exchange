@@ -49,6 +49,16 @@ const withPermissions = (ctx: TenantContext): CaseActor => ({
   permissions: new Set(['tenant.compliance.review']),
 });
 const system: TenantContext = { tenantId: T, actorType: 'SYSTEM', actorId: null };
+/**
+ * First line may release only a hold that came from a rule, not a screening potential match
+ * (EC-CO-06, OQ-90 o). No rule engine yet (P8-02): the tests set the case's source.
+ */
+const asRuleHold = (transferId: string) =>
+  admin.transaction().execute(async (trx) => {
+    await sql`set local session_replication_role = replica`.execute(trx);
+    await sql`update compliance.case set source = 'RULE_HOLD'
+              where transfer_id = ${transferId}::uuid`.execute(trx);
+  });
 const meta = { requestId: 'req-screening-it', ip: null, userAgent: null };
 const keyProvider = envKeyProvider(randomBytes(32).toString('base64'));
 const keyring = tenantKeyring(keyProvider);
@@ -391,6 +401,7 @@ describe('compliance.screen-transfer (P8-01)', () => {
   it('releaseHold moves ON_HOLD to READY_FOR_FX and records who and why', async () => {
     const id = await funded('Sanction');
     await work();
+    await asRuleHold(id);
     await withTenant(db, staff, (trx) =>
       releaseHold(trx, reviewer, id, 'Checked: different person'),
     );
@@ -413,6 +424,7 @@ describe('compliance.screen-transfer (P8-01)', () => {
   it('rule 12: after a release, no transfer table holds the reason a customer could read', async () => {
     const id = await funded('Sanction');
     await work();
+    await asRuleHold(id);
     await withTenant(db, staff, (trx) =>
       releaseHold(trx, reviewer, id, 'Checked: different person'),
     );
@@ -471,6 +483,7 @@ describe('compliance.screen-transfer (P8-01)', () => {
     expect((await work(half)).failed).toBe(0);
     expect(await status(id)).toBe('ON_HOLD');
     expect(await checks(id)).toHaveLength(1);
+    await asRuleHold(id); // so it is the incomplete screening that refuses, not EC-CO-06
     expect(logged.mock.calls.map((c) => JSON.parse(String(c[0])) as unknown)).toContainEqual(
       expect.objectContaining({ alert: 'screening.incomplete_hold', transferId: id }),
     );
@@ -510,6 +523,7 @@ describe('compliance.screen-transfer (P8-01)', () => {
     const clear = await funded();
     const held = await funded('Sanction');
     await work();
+    await asRuleHold(held);
     const release = (ctx: TenantContext, id: string, reason: string) =>
       withTenant(db, ctx, (trx) => releaseHold(trx, withPermissions(ctx), id, reason));
     await expect(release(staff, clear, 'Looks fine to me')).rejects.toMatchObject({

@@ -10,6 +10,7 @@ export {
 } from './idempotency-store';
 export {
   REPLAY_PERMISSION,
+  claimSweep,
   deadMessagesDue,
   type DeadMessageRef,
   TIMER_EVENT,

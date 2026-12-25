@@ -109,4 +109,8 @@ export {
 } from './decide-case';
 export { rescreen } from './rescreen';
 export { SCREENING_EVENTS } from './screen-transfer';
-export { replayDeadScreenings, type ReplayScreeningDeps } from './replay-screening';
+export {
+  openMissingCases,
+  replayDeadScreenings,
+  type ReplayScreeningDeps,
+} from './replay-screening';

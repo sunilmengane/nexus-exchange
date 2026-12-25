@@ -11,9 +11,12 @@
 --      length of a clock, readable by the tenant pool (a first-line escalation restarts the clock).
 --  (7) the route of transfer.timer through the outbox: the tenant pool cannot send to a queue, so a
 --      first-line escalation queues the MLRO's clock check as an outbox event.
---  (6) a case for every transfer that is on hold or frozen now, so no hold is without one.
--- No customer reads any of it (rule 12). Which staff may read it is the API's check (02 §4): the
--- case routes are for the MLRO only.
+--  (6) a case (and a clock check) for every transfer that is on hold or frozen now, so no hold is
+--      without one; the drain's hold check (openMissingCases) keeps it so afterwards.
+--  (8) jobs.sweep_state: the drain's periodic sweeps run at most once a minute.
+-- No customer reads any of it (rule 12). The tenant pool cannot read a decision's reason or any
+-- case event; which staff may read a case is the API's check (02 §4): the case routes are for the
+-- MLRO only.
 
 insert into platform.setting
   (key, category, label, description, type, value, default_value, risk, scope_text, min_value,
@@ -82,6 +85,10 @@ begin
      or new.type <> old.type or new.source <> old.source then
     raise exception 'a case keeps its tenant, transfer and source' using errcode = '23514';
   end if;
+  -- The tenant pool decides only a case its first line still has (CF-08): never the MLRO's.
+  if current_user = 'app_user' and old.level <> 'FIRST_LINE' then
+    raise exception 'only the MLRO changes this case' using errcode = '42501';
+  end if;
   new.updated_at := now();
   return new;
 end $$;
@@ -99,11 +106,21 @@ create policy readonly_read on compliance.case for select to app_readonly using 
 
 -- Cases are opened by the system (the worker, or a platform route in the same transaction as a
 -- hold). Staff change only what a decision changes. Never deleted.
-grant select on compliance.case to app_user, app_readonly;
+-- The tenant pool reads every column but the decision's reason (rule 12): the MLRO's reasons are
+-- not readable by tenant staff even through a bug in the API. It writes only what a first-line
+-- release or escalation changes (no assignment, no freeze).
+grant select (id, tenant_id, type, transfer_id, transfer_ref, source, status, level, assigned_to,
+              frozen, sla_due_at, sla_alerted_at, decision, decided_by, decided_at, created_at,
+              updated_at)
+  on compliance.case to app_user;
+grant select on compliance.case to app_readonly;
 grant select, insert on compliance.case to app_platform;
+grant update (status, level, sla_due_at, sla_alerted_at, decision, decision_rationale, decided_by,
+              decided_at)
+  on compliance.case to app_user;
 grant update (status, level, assigned_to, frozen, sla_due_at, sla_alerted_at, decision,
               decision_rationale, decided_by, decided_at)
-  on compliance.case to app_user, app_platform;
+  on compliance.case to app_platform;
 
 -- (2) compliance.case_event
 create table compliance.case_event (
@@ -128,10 +145,25 @@ create policy no_customer_access on compliance.case_event as restrictive for all
 create policy platform_all on compliance.case_event for all to app_platform
   using (true) with check (true);
 create policy readonly_read on compliance.case_event for select to app_readonly using (true);
--- Append-only.
-grant select on compliance.case_event to app_user, app_readonly;
+-- Append-only. The tenant pool may add an event (a first-line release or escalation) but read none:
+-- an event's body is a reason (rule 12).
+grant select on compliance.case_event to app_readonly;
 grant select, insert on compliance.case_event to app_platform;
 grant insert on compliance.case_event to app_user;
+
+-- An event written by the tenant pool is the tenant's staff's own: it cannot claim to be the
+-- system's or the MLRO's.
+create function compliance.case_event_actor_guard() returns trigger
+language plpgsql as $$
+begin
+  if current_user = 'app_user' and new.actor_type is distinct from app.actor_type() then
+    raise exception 'a case event is written as who is acting' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+create trigger case_event_actor_guard before insert on compliance.case_event
+  for each row execute function compliance.case_event_actor_guard();
+revoke all on function compliance.case_event_actor_guard() from public, anon, authenticated;
 
 -- (3) compliance.screening_replay: the system replays a dead-lettered screening once per transfer.
 create table compliance.screening_replay (
@@ -180,15 +212,58 @@ grant execute on function compliance.sla_hours(text) to app_user, app_platform;
 -- the case's due time (rule 6: no in-memory timers).
 insert into jobs.event_route (event_type, queue) values ('transfer.timer', 'q_transfer_steps');
 
--- (6) Holds that exist now get a case (their clock starts now; no timer is set for them, OQ-90 j).
-insert into compliance.case (tenant_id, transfer_id, transfer_ref, source, status, level, frozen, sla_due_at)
-select h.tenant_id, h.id, h.ref, 'SCREENING_HIT', 'OPEN', h.level, h.frozen,
-       now() + make_interval(hours => compliance.sla_hours(h.level))
-from (
-  select t.tenant_id, t.id, t.ref, t.status = 'FROZEN' as frozen,
-         case when tn.compliance_mode = 'FIRST_LINE' and t.status <> 'FROZEN' then 'FIRST_LINE'
-              else 'MLRO' end as level
-  from transfer.transfer t
-  join tenancy.tenant tn on tn.id = t.tenant_id
-  where t.status in ('ON_HOLD', 'FROZEN')
-) h;
+-- (8) The last run of a periodic sweep the drain does (the dead-letter replay and the hold check
+-- run at most once a minute, M-5). Platform pool only.
+create table jobs.sweep_state (
+  name text primary key check (name ~ '^[a-z][a-z0-9_.]*$'),
+  last_run_at timestamptz not null
+);
+alter table jobs.sweep_state enable row level security;
+alter table jobs.sweep_state force row level security;
+create policy platform_all on jobs.sweep_state for all to app_platform using (true) with check (true);
+grant select, insert, update on jobs.sweep_state to app_platform;
+
+-- (6) Holds that exist now get a case and a clock check (the transfer.timer route above, so the
+-- check is queued with the case). The migration role bypasses RLS (it sees every tenant's rows);
+-- the block refuses to run without that, and fails if any hold is left without an open case.
+do $$
+declare
+  v_holds bigint;
+  v_cases bigint;
+begin
+  if not (select rolsuper or rolbypassrls from pg_roles where rolname = current_user) then
+    raise exception 'the case backfill must run as a role that sees every tenant';
+  end if;
+  with made as (
+    insert into compliance.case (tenant_id, transfer_id, transfer_ref, source, status, level, frozen, sla_due_at)
+    select h.tenant_id, h.id, h.ref, 'SCREENING_HIT', 'OPEN', h.level, h.frozen,
+           now() + make_interval(hours => compliance.sla_hours(h.level))
+    from (
+      select t.tenant_id, t.id, t.ref, t.status = 'FROZEN' as frozen,
+             case when tn.compliance_mode = 'FIRST_LINE' and t.status <> 'FROZEN' then 'FIRST_LINE'
+                  else 'MLRO' end as level
+      from transfer.transfer t
+      join tenancy.tenant tn on tn.id = t.tenant_id
+      where t.status in ('ON_HOLD', 'FROZEN')
+        and not exists (select 1 from compliance.case c
+                        where c.tenant_id = t.tenant_id and c.transfer_id = t.id
+                          and c.status <> 'CLOSED')
+    ) h
+    returning id, tenant_id, transfer_id
+  ), opened as (
+    insert into compliance.case_event (tenant_id, case_id, type, body, actor_type)
+    select tenant_id, id, 'OPENED', 'SCREENING_HIT', 'SYSTEM' from made
+  )
+  insert into jobs.outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+  select tenant_id, 'transfer', transfer_id::text, 'transfer.timer',
+         '{"kind": "HOLD_SLA", "status": null}'::jsonb
+  from made;
+
+  select count(*) into v_holds from transfer.transfer where status in ('ON_HOLD', 'FROZEN');
+  select count(*) into v_cases from compliance.case c
+    join transfer.transfer t on t.id = c.transfer_id and t.tenant_id = c.tenant_id
+    where c.status <> 'CLOSED' and t.status in ('ON_HOLD', 'FROZEN');
+  if v_holds <> v_cases then
+    raise exception 'case backfill: % held transfers but % open cases', v_holds, v_cases;
+  end if;
+end $$;

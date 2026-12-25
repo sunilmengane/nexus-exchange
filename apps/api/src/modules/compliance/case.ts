@@ -2,7 +2,9 @@
 // The case behind a held transfer: who decides it now, by when, and what was decided. This module
 // keeps the case; the transfers module moves the transfer around it (decideCase, rescreen: 08 §4).
 // Cases, their reasons and any SAR are for the MLRO only: nothing here is returned to a customer
-// or a tenant, and the routes that read it need platform.compliance.mlro (OQ-90).
+// or a tenant, and the routes that read it need platform.compliance.mlro (OQ-90). The tenant pool
+// cannot read a reason or a case event at all (the migration's grants): its reads use the 'tenant'
+// variant of the case query.
 import { AppError } from '@nexus/core';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import { recordAudit, recordPlatformAudit, type AuditDb } from '../audit';
@@ -79,13 +81,28 @@ interface CaseRow {
   incomplete: boolean | null;
 }
 
-const SELECT = sql`
+/**
+ * Which pool reads the case. The tenant pool may not read a decision's reason (rule 12: the
+ * migration grants it every column but decision_rationale), so its read puts null there.
+ */
+export type CasePool = 'tenant' | 'platform';
+
+const selectCase = (pool: CasePool) => sql`
   select c.id, c.tenant_id, c.transfer_id, c.transfer_ref, c.source, c.status, c.level, c.assigned_to,
-         c.frozen, c.sla_due_at, c.sla_alerted_at, c.decision, c.decision_rationale, c.decided_by,
-         c.decided_at, c.created_at,
+         c.frozen, c.sla_due_at, c.sla_alerted_at, c.decision,
+         ${pool === 'platform' ? sql`c.decision_rationale` : sql`null::text`} as decision_rationale,
+         c.decided_by, c.decided_at, c.created_at,
          (select not k.complete from compliance.transfer_check k
           where k.transfer_id = c.transfer_id and k.tenant_id = c.tenant_id) as incomplete
   from compliance.case c`;
+const SELECT = selectCase('platform');
+
+/**
+ * The pool a staff decision runs on: platform staff (the MLRO) on the platform pool, anyone else on
+ * the tenant pool. When unsure, 'tenant' (it reads less).
+ */
+export const poolOf = (ctx: TenantContext): CasePool =>
+  ctx.actorType === 'PLATFORM_STAFF' ? 'platform' : 'tenant';
 
 const record = (r: CaseRow): CaseRecord => ({
   id: r.id,
@@ -189,26 +206,17 @@ async function slaHours(trx: Transaction<unknown>, level: CaseLevel): Promise<nu
 }
 
 /**
- * Restarts the case's clock for its level from now and queues a check of it. The tenant pool
- * cannot send to a queue, so the check goes through the outbox: it arrives at once, and the
- * handler (breachCase) re-arms it for the due time.
+ * Queues a check of the case's clock. The tenant pool cannot send to a queue, so the check goes
+ * through the outbox: it arrives at once, and the handler (breachCase) re-arms it for the due time.
  */
-async function startClock(
+async function queueClockCheck(
   trx: Transaction<unknown>,
-  ctx: TenantContext,
-  c: { id: string; transferId: string },
-  level: CaseLevel,
+  tenantId: string,
+  transferId: string,
 ): Promise<void> {
-  const hours = await slaHours(trx, level);
-  const { rows } = await sql<{ sla_due_at: Date }>`
-    update compliance.case set sla_due_at = now() + make_interval(hours => ${hours}),
-      sla_alerted_at = null
-    where id = ${c.id}::uuid and tenant_id = ${ctx.tenantId}::uuid
-    returning sla_due_at`.execute(trx);
-  if (!rows[0]) throw new AppError('NOT_FOUND');
   await sql`
     insert into jobs.outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload)
-    values (${ctx.tenantId}::uuid, 'transfer', ${c.transferId}::uuid, ${TIMER_EVENT},
+    values (${tenantId}::uuid, 'transfer', ${transferId}::uuid, ${TIMER_EVENT},
             ${JSON.stringify({ kind: 'HOLD_SLA', status: null })}::jsonb)`.execute(trx);
 }
 
@@ -222,15 +230,18 @@ export async function openCase(
   ctx: TenantContext,
   transferId: string,
   source: CaseSource,
-  transfer: { readonly ref: string },
+  transfer: { readonly ref: string; readonly frozen?: boolean },
 ): Promise<{ id: string; level: CaseLevel; created: boolean }> {
+  // A frozen transfer is the MLRO's whatever the tenant does (only the MLRO unfreezes).
+  const frozen = transfer.frozen === true;
   const level: CaseLevel =
-    (await complianceModeOf(trx, ctx.tenantId)) === 'FIRST_LINE' ? 'FIRST_LINE' : 'MLRO';
+    !frozen && (await complianceModeOf(trx, ctx.tenantId)) === 'FIRST_LINE' ? 'FIRST_LINE' : 'MLRO';
   const hours = await slaHours(trx, level);
   const made = await sql<{ id: string }>`
-    insert into compliance.case (tenant_id, transfer_id, transfer_ref, source, level, sla_due_at)
+    insert into compliance.case (tenant_id, transfer_id, transfer_ref, source, level, frozen,
+                                 sla_due_at)
     values (${ctx.tenantId}::uuid, ${transferId}::uuid, ${transfer.ref}, ${source}, ${level},
-            now() + make_interval(hours => ${hours}))
+            ${frozen}, now() + make_interval(hours => ${hours}))
     on conflict (tenant_id, transfer_id) where status <> 'CLOSED' do nothing
     returning id`.execute(trx);
   const id = made.rows[0]?.id;
@@ -254,28 +265,32 @@ export async function openCase(
   return { id, level, created: true };
 }
 
-/** Locks one case of the tenant; null when it does not exist. */
+/**
+ * Locks one case of the tenant; null when it does not exist. On the tenant pool (`pool` 'tenant')
+ * the reason of a decision reads as null: that pool may not read it (rule 12).
+ */
 export async function lockCase(
   trx: Transaction<unknown>,
   tenantId: string,
   caseId: string,
+  pool: CasePool = 'platform',
 ): Promise<CaseRecord | null> {
   const { rows } = await sql<CaseRow>`
-    ${SELECT} where c.id = ${caseId}::uuid and c.tenant_id = ${tenantId}::uuid for update of c`.execute(
-    trx,
-  );
+    ${selectCase(pool)} where c.id = ${caseId}::uuid and c.tenant_id = ${tenantId}::uuid
+      for update of c`.execute(trx);
   return rows[0] ? record(rows[0]) : null;
 }
 
-/** The open case of a held transfer, locked. */
+/** The open case of a held transfer, locked (the reason as in lockCase). */
 export async function lockOpenCaseOf(
   trx: Transaction<unknown>,
   tenantId: string,
   transferId: string,
+  pool: CasePool = 'platform',
 ): Promise<CaseRecord | null> {
   const { rows } = await sql<CaseRow>`
-    ${SELECT} where c.transfer_id = ${transferId}::uuid and c.tenant_id = ${tenantId}::uuid
-      and c.status <> 'CLOSED' for update of c`.execute(trx);
+    ${selectCase(pool)} where c.transfer_id = ${transferId}::uuid
+      and c.tenant_id = ${tenantId}::uuid and c.status <> 'CLOSED' for update of c`.execute(trx);
   return rows[0] ? record(rows[0]) : null;
 }
 
@@ -316,19 +331,24 @@ export async function assignCase(
 
 /**
  * The first-line to MLRO hand-over: the case now belongs to the MLRO and its clock restarts with
- * the MLRO's time (07 §9 ESCALATED_TO_MLRO).
+ * the MLRO's time (07 §9 ESCALATED_TO_MLRO), in one statement (once the MLRO has it, the tenant
+ * pool may not change it). Whoever it was assigned to (an MLRO's person) keeps it. The event body
+ * is the reason; the system's own hand-over (`body` null) has none.
  */
 export async function escalateCase(
   trx: Transaction<unknown>,
   ctx: TenantContext,
-  c: CaseRecord,
-  reason: string,
+  c: { readonly id: string; readonly transferId: string },
+  reason: string | null,
 ): Promise<void> {
-  await sql`
-    update compliance.case set level = 'MLRO', status = 'ESCALATED_TO_MLRO', assigned_to = null
-    where id = ${c.id}::uuid and tenant_id = ${ctx.tenantId}::uuid`.execute(trx);
+  const hours = await slaHours(trx, 'MLRO');
+  const { rows } = await sql`
+    update compliance.case set level = 'MLRO', status = 'ESCALATED_TO_MLRO',
+      sla_due_at = now() + make_interval(hours => ${hours}), sla_alerted_at = null
+    where id = ${c.id}::uuid and tenant_id = ${ctx.tenantId}::uuid returning 1`.execute(trx);
+  if (!rows[0]) throw new AppError('NOT_FOUND');
   await addCaseEvent(trx, ctx, c.id, 'ESCALATION', reason);
-  await startClock(trx, ctx, c, 'MLRO');
+  await queueClockCheck(trx, ctx.tenantId, c.transferId);
 }
 
 /** Records the end of a case (or, for a freeze, that it is frozen) with its reason. */
@@ -339,10 +359,11 @@ export async function closeCase(
   decision: 'CLEARED' | 'REJECTED',
   reason: string,
 ): Promise<void> {
+  // frozen is written only when it changes: the tenant pool (first line) cannot write it.
   await sql`
     update compliance.case set status = 'CLOSED', decision = ${decision},
-      decision_rationale = ${reason}, decided_by = ${ctx.actorId}::uuid, decided_at = now(),
-      frozen = false
+      decision_rationale = ${reason}, decided_by = ${ctx.actorId}::uuid, decided_at = now()
+      ${c.frozen ? sql`, frozen = false` : sql``}
     where id = ${c.id}::uuid and tenant_id = ${ctx.tenantId}::uuid`.execute(trx);
   await addCaseEvent(trx, ctx, c.id, 'DECISION', reason);
 }
@@ -361,23 +382,48 @@ export async function freezeCase(
 }
 
 /**
- * A HOLD_SLA timer fired for the transfer's open case: raises the alert once per level when the
- * clock has run out. When the clock is not due yet (it was restarted by an escalation, or the
- * check came through the outbox at once), the check is re-armed for the due time. A closed case
- * or one already alerted does nothing.
+ * A HOLD_SLA timer fired for the transfer's open case (platform pool).
+ * - A first-line case of a tenant that no longer reviews its own holds is the MLRO's now (CF-08):
+ *   it is handed over at once, with the MLRO's clock (M-4).
+ * - When the clock has run out the alert is raised once per level (EC-CO-11, BR-AML-09). A
+ *   first-line case is then handed to the MLRO with the MLRO's clock: a first-line breach never
+ *   leaves a hold with nobody to decide it.
+ * - When the clock is not due yet (restarted by an escalation, or the check came through the
+ *   outbox at once), the check is re-armed for the due time.
+ * A closed case, or one already alerted at its level, does nothing.
  */
 export async function breachCase(
   trx: Transaction<unknown>,
   tenantId: string,
   transferId: string,
 ): Promise<boolean> {
-  const { rows } = await sql<{ id: string; level: CaseLevel; due: boolean; sla_due_at: Date }>`
-    select id, level, sla_due_at <= now() as due, sla_due_at from compliance.case
+  const { rows } = await sql<{
+    id: string;
+    level: CaseLevel;
+    due: boolean;
+    sla_due_at: Date;
+    frozen: boolean;
+  }>`
+    select id, level, sla_due_at <= now() as due, sla_due_at, frozen from compliance.case
     where tenant_id = ${tenantId}::uuid and transfer_id = ${transferId}::uuid
       and status <> 'CLOSED' and sla_alerted_at is null
     for update`.execute(trx);
   const open = rows[0];
   if (!open) return false;
+  const ctx: TenantContext = { tenantId, actorType: 'SYSTEM', actorId: null };
+  const handOver = async (why: 'SLA_BREACH' | 'NOT_FIRST_LINE') => {
+    await escalateCase(trx, ctx, { id: open.id, transferId }, null);
+    await auditCase(trx, ctx, {
+      action: 'compliance.case_auto_escalate',
+      caseId: open.id,
+      before: { level: 'FIRST_LINE' },
+      after: { level: 'MLRO', why },
+    });
+  };
+  if (open.level === 'FIRST_LINE' && (await complianceModeOf(trx, tenantId)) !== 'FIRST_LINE') {
+    await handOver('NOT_FIRST_LINE');
+    return false;
+  }
   if (!open.due) {
     await scheduleTimer(trx, { transferId, tenantId, kind: 'HOLD_SLA', runAt: open.sla_due_at });
     return false;
@@ -385,19 +431,20 @@ export async function breachCase(
   await sql`update compliance.case set sla_alerted_at = now() where id = ${open.id}::uuid`.execute(
     trx,
   );
-  const ctx: TenantContext = { tenantId, actorType: 'SYSTEM', actorId: null };
   await addCaseEvent(trx, ctx, open.id, 'SLA_BREACH', open.level);
   await auditCase(trx, ctx, {
     action: 'compliance.case_sla_breach',
     caseId: open.id,
     after: { level: open.level },
   });
+  // To the tenant's compliance staff and the MLRO alike (EC-CO-11): ids and the level only.
   alert('compliance.case_sla_breach', {
     tenantId,
     transferId,
     caseId: open.id,
     level: open.level,
   });
+  if (open.level === 'FIRST_LINE') await handOver('SLA_BREACH');
   return true;
 }
 
@@ -465,21 +512,49 @@ export async function markScreeningComplete(
 }
 
 /**
- * True when the transfer's open case is still with the tenant's first line (not handed to the
- * MLRO, not frozen). Lets the tenant routes offer or refuse a release honestly without showing
- * anything of the case (rule 12): they only see whether the action exists.
+ * What the tenant's first line may do with the transfer's open case, or null when it has none
+ * (not handed to the MLRO, not frozen). `release` is false for a screening potential match: until
+ * matches have a type (P8-06) any of them may be a sanctions-list hit, which only the MLRO clears
+ * (EC-CO-06, OQ-90 o); first line escalates those. Lets the tenant routes offer or refuse an action
+ * honestly without showing anything of the case (rule 12): they only see whether it exists.
  */
-export async function firstLineCaseOpen(
+export async function firstLineCaseOf(
   trx: Transaction<unknown>,
   tenantId: string,
   transferId: string,
-): Promise<boolean> {
-  const { rows } = await sql`
-    select 1 from compliance.case
+): Promise<{ readonly release: boolean; readonly escalate: true } | null> {
+  const { rows } = await sql<{ source: CaseSource }>`
+    select source from compliance.case
     where tenant_id = ${tenantId}::uuid and transfer_id = ${transferId}::uuid
       and status <> 'CLOSED' and level = 'FIRST_LINE' and not frozen`.execute(trx);
-  return rows.length > 0;
+  const c = rows[0];
+  return c ? { release: firstLineMayRelease(c.source), escalate: true } : null;
 }
+
+/** EC-CO-06: first line never clears a screening potential match (it may be a sanctions hit). */
+export const firstLineMayRelease = (source: CaseSource): boolean => source !== 'SCREENING_HIT';
+
+/**
+ * Of the given held transfers (the transfers module lists them), those with no open case: a hold
+ * must always have one (the migration's backfill, and the drain's hold check after it).
+ */
+export async function transfersWithoutOpenCase(
+  trx: Transaction<unknown>,
+  held: readonly { readonly tenantId: string; readonly transferId: string }[],
+): Promise<{ tenantId: string; transferId: string }[]> {
+  if (held.length === 0) return [];
+  const { rows } = await sql<{ tenant_id: string; transfer_id: string }>`
+    select h.tenant_id, h.transfer_id
+    from unnest(${held.map((h) => h.tenantId)}::uuid[], ${held.map((h) => h.transferId)}::uuid[])
+      as h(tenant_id, transfer_id)
+    where not exists (select 1 from compliance.case c
+                      where c.tenant_id = h.tenant_id and c.transfer_id = h.transfer_id
+                        and c.status <> 'CLOSED')`.execute(trx);
+  return rows.map((r) => ({ tenantId: r.tenant_id, transferId: r.transfer_id }));
+}
+
+/** An alert raised by another module about a case (ids only). */
+export const caseAlert = alert;
 
 /**
  * OQ-75: records that the system replayed a dead-lettered screening of this transfer. True the

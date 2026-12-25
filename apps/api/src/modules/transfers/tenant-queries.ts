@@ -103,7 +103,7 @@ export interface TenantTransferDetail extends TenantTransfer {
   }[];
   readonly compliance: { status: StaffComplianceStatus; caseRef: string | null };
   /** Staff actions the API would accept now for this caller (rule 14). */
-  actions: ('RELEASE' | 'REFUND')[];
+  actions: ('RELEASE' | 'ESCALATE' | 'REFUND')[];
   /** The refund of this transfer, if one was started (staff see its status, never a reason). */
   readonly refund: { status: string; attempt: number } | null;
 }
@@ -376,8 +376,9 @@ export async function getTenantTransfer(
     payoutAttempts: attempts.map(attemptView),
     compliance: { status: staffComplianceStatus(t.status), caseRef: null },
     // Only a screening hold (ON_HOLD): a freeze reads as a hold to staff but is not released here.
+    // The route keeps each of RELEASE and ESCALATE only while the transfer's case allows it.
     actions: [
-      ...(canRelease && t.status === 'ON_HOLD' ? (['RELEASE'] as const) : []),
+      ...(canRelease && t.status === 'ON_HOLD' ? (['RELEASE', 'ESCALATE'] as const) : []),
       ...(canRefund && refundOffered(t.status, attempts.length, refund)
         ? (['REFUND'] as const)
         : []),
