@@ -165,6 +165,9 @@ export async function matchSuspense(
 ): Promise<string> {
   const { tenantId } = ctx;
   const key = `SUSPENSE_MATCHED:${intentId}`;
+  // The intent row, like the refund job: a match and a refund of the same money never overlap.
+  await sql`select 1 from payment.payment_intent
+    where id = ${intentId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
   const intent = await paymentFacts(trx, tenantId, intentId);
   if (!intent) throw new RefundRejection('NO_SUCH_INTENT');
   const again = await replayed(trx, tenantId, key, 'SUSPENSE_MATCHED', intentId);
@@ -222,7 +225,7 @@ export async function unmatchedLeft(
 }
 
 /** What the payer is still owed on an intent: every credit less every debit on REFUND_PAYABLE. */
-async function owedOn(
+export async function owedOn(
   trx: Transaction<unknown>,
   tenantId: string,
   intentId: string,

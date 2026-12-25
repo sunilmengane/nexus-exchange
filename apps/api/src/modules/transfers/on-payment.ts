@@ -3,10 +3,11 @@
 // -> FUNDS_RECEIVED and the pay-in posted to the ledger, in one transaction. Failed: back to
 // AWAITING_PAYMENT (EXPIRED once the lock has passed). The stored payment intent is the source of
 // truth, not the event payload. Every check reads the current state first, so a repeat is a no-op.
-// Money that arrives and funds nothing (P6-02, OQ-70, EC-PI-05: after cancel or expiry, in another
-// state, a second payment for a funded transfer, a wrong amount, another customer's payment) is
-// posted to SUSPENSE_UNMATCHED (P-12, the captured amount) in the same transaction as its alert, then
-// refunded to the payer after payments.unmatched_refund_days business days (unmatched-refund.ts).
+// Money that arrives and funds nothing (P6-02, OQ-70, EC-PI-05: after the transfer or the payment
+// attempt was cancelled or expired, in another state, a second payment for a funded transfer, a
+// wrong amount, another customer's payment) is posted to SUSPENSE_UNMATCHED (P-12, the captured
+// amount) in the same transaction as its alert, then refunded to the payer after
+// payments.unmatched_refund_days business days (unmatched-refund.ts).
 // Another customer's payment is held for Ops and never refunded automatically. Payment booking
 // refuses an intent whose money is already in suspense, so one payment is never counted twice.
 // Anything else that should not happen is logged as an alert for Ops; nothing is posted for it.
@@ -18,11 +19,17 @@
 // is received and posted (P-01) but the transfer waits for the customer: fundsSettled ->
 // REQUOTE_REQUIRED, and the decision timer is set from that event (schedule-timers.ts). With no
 // usable current rate the message fails and dead-letters: nothing moves and Ops decides.
-import { withinRequoteTolerance } from '@nexus/core';
+import { RefundRejection, withinRequoteTolerance } from '@nexus/core';
 import { LedgerService } from '../ledger';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import type { FxRatePort } from '../integrations';
-import { hasLivePayment, paymentFacts, type PaymentFacts } from '../payments';
+import {
+  capturedAfterCancel,
+  hasLivePayment,
+  markIntentRefunding,
+  paymentFacts,
+  type PaymentFacts,
+} from '../payments';
 import { readSetting } from '../platform-settings';
 import { currentCustomerRate, quoteLockExpiresAt, repriceBasis } from '../pricing';
 import { advanceTransfer } from './advance';
@@ -85,8 +92,21 @@ async function holdUnmatched(
     ctx.tenantId,
     `UNMATCHED_FUNDS:${intent.id}`,
   );
-  await postUnmatchedFunds(trx, ctx, intent.id, { capturedMinor: intent.amount.minor });
+  try {
+    await postUnmatchedFunds(trx, ctx, intent.id, { capturedMinor: intent.amount.minor });
+  } catch (error) {
+    // The ledger refused (not captured, funded by this intent after all): nothing is posted, Ops
+    // looks. A thrown error here would dead-letter the message and be retried for nothing.
+    if (!(error instanceof RefundRejection)) throw error;
+    return alert('transfer.unmatched_not_posted', ctx.tenantId, intent.id, transferId, {
+      needsOps: true,
+      reason: error.reason,
+    });
+  }
   if (already || !opts.refund) return;
+  // On its way back: it no longer counts as a live payment, so the customer can pay again and the
+  // transfer can expire (hasLivePayment, cancelOpenPayments).
+  await markIntentRefunding(trx, ctx, intent.id);
   const days = await readSetting(trx, 'payments.unmatched_refund_days');
   await scheduleUnmatchedRefund(trx, ctx.tenantId, intent.id, days);
 }
@@ -136,6 +156,11 @@ async function captured(
   const { id, status } = transfer;
   const stray = (name: string) => holdUnmatched(trx, ctx, intent, name, id, { refund: true });
   if (status === 'CANCELLED' || status === 'EXPIRED') return stray('transfer.payment_after_cancel');
+  // We had cancelled or expired this attempt before the acquirer captured it (OQ-82): it never
+  // funds the transfer, even one still waiting for payment; the customer pays again if they want.
+  if (await capturedAfterCancel(trx, ctx.tenantId, intent.id)) {
+    return stray('transfer.payment_after_cancel');
+  }
   // Captured for a transfer that is not yet, or no longer, waiting for this kind of payment.
   if (status === 'DRAFT' || status === 'PENDING_APPROVAL' || status === 'AWAITING_TOP_UP') {
     return stray('transfer.payment_unexpected_state');
@@ -274,6 +299,8 @@ export async function handlePaymentEvent(
       const t = rows[0];
       if (!t || (t.status !== 'AWAITING_PAYMENT' && t.status !== 'PAYMENT_PROCESSING')) return null;
       if (intent.status !== 'CAPTURED' && intent.status !== 'SETTLED') return null;
+      // Never funds the transfer (see captured()): no price is needed.
+      if (await capturedAfterCancel(trx, tenantId, intentId)) return null;
       if (!isLate(await quoteLockExpiresAt(trx, tenantId, t.quote_id), intent)) return null;
       return repriceBasis(trx, tenantId, t.quote_id);
     });

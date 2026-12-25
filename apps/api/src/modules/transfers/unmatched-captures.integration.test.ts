@@ -11,7 +11,13 @@ import { encryptField, ensureTenantDataKey, envKeyProvider, tenantKeyring } from
 import type { CardPort, CardRefundLookup, CardRefundRequest } from '../integrations';
 import { onPaymentEvent, type PaymentEvent } from './on-payment';
 import { postUnmatchedFunds } from './suspense-postings';
-import { refundUnmatched, type UnmatchedRefundDeps } from './unmatched-refund';
+import { hasLivePayment, cancelOpenPayments } from '../payments';
+import { refundCallbackConsumer } from '../../worker/consumers';
+import {
+  applyUnmatchedRefundCallback,
+  refundUnmatched,
+  type UnmatchedRefundDeps,
+} from './unmatched-refund';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -101,6 +107,12 @@ async function captured(
       'fp-test-0006', now())`.execute(admin);
   return id;
 }
+
+const intentStatus = async (id: string) =>
+  (
+    await sql<{ status: string }>`
+      select status from payment.payment_intent where id = ${id}::uuid`.execute(admin)
+  ).rows[0]?.status;
 
 const event = (intent: string): PaymentEvent => ({
   event_type: 'payment.captured',
@@ -363,6 +375,22 @@ describe('EC-PI-05 money captured that funds no transfer (OQ-70)', () => {
     await everyJournalBalances();
   });
 
+  it('EC-PI-05 a late capture of an intent we cancelled never funds the transfer, even one still waiting for payment', async () => {
+    const id = await created();
+    // We cancelled the attempt; the acquirer captured it anyway (CANCELLED to CAPTURED, OQ-82).
+    const intent = await captured(id, { status: 'CANCELLED' });
+    await sql`update payment.payment_intent set status = 'CAPTURED', version = version + 1
+      where id = ${intent}::uuid`.execute(admin);
+    await capture(intent);
+    expect(alertNames()).toContain('transfer.payment_after_cancel');
+    expect(await transfer(id)).toMatchObject({ status: 'AWAITING_PAYMENT', version: 0 });
+    expect(await journalCount(id, 'PAYIN_SETTLED')).toBe('0');
+    expect(await journalCount(intent, 'UNMATCHED_FUNDS')).toBe('1');
+    expect(await queued(intent)).toHaveLength(1);
+    expect(await intentStatus(intent)).toBe('REFUND_PENDING');
+    await everyJournalBalances();
+  });
+
   it('a capture in an unexpected state is held in suspense and refunded too', async () => {
     const id = await created('PENDING_APPROVAL');
     const intent = await captured(id);
@@ -477,5 +505,92 @@ describe('the unmatched refund job (rule 7)', () => {
     expect(acquirer.refunds).toEqual([]);
     expect(await journalCount(intent, 'UNMATCHED_REFUND_OWED')).toBe('0');
     await everyJournalBalances();
+  });
+});
+
+describe('the transfer does not hang on money that is in suspense (I3), and the acquirer callback settles (I6)', () => {
+  it('an under-payment in suspense no longer counts as a live payment: the customer can pay again, the transfer can expire', async () => {
+    const id = await created();
+    const intent = await captured(id, { amount: TOTAL - 1n });
+    expect(await run((trx) => hasLivePayment(trx, T, id))).toBe(true);
+    await capture(intent);
+    expect(await intentStatus(intent)).toBe('REFUND_PENDING');
+    expect(await run((trx) => hasLivePayment(trx, T, id))).toBe(false);
+    // The expiry check no longer sees a payment that took the money.
+    expect(await run((trx) => cancelOpenPayments(trx, system, id))).toEqual({
+      cancelled: 0,
+      paid: false,
+    });
+    // A second, correct payment funds the transfer; the first stays in suspense and is refunded.
+    const second = await captured(id);
+    await capture(second);
+    expect(await transfer(id)).toMatchObject({ status: 'FUNDS_RECEIVED' });
+    expect(await journalCount(id, 'PAYIN_SETTLED')).toBe('1');
+    await refundThrough(intent);
+    expect(await intentStatus(intent)).toBe('REFUNDED');
+    await everyJournalBalances();
+  });
+
+  it('an RF-U- callback settles the refund even after the poll window ended, and clears REFUND_PAYABLE', async () => {
+    const id = await created();
+    await sql`update transfer.transfer set status = 'CANCELLED', last_event = 'cancel',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+    const intent = await captured(id);
+    await capture(intent);
+    await job(intent);
+    // 78 checks made, nothing answered: the poll chain stopped.
+    await job(intent, { checks: 77 });
+    expect(alertNames()).toContain('unmatched_refund.stuck');
+    expect(await journalCount(intent, 'UNMATCHED_REFUND_SETTLED')).toBe('0');
+
+    // The acquirer's callback arrives (through the real consumer).
+    const eventId = randomUUID();
+    await sql`insert into integration.provider_event (id, provider, event_id, event_type, payload)
+      values (${eventId}, 'mock-card', ${`cb-${eventId}`}, 'payment.refunded',
+        ${JSON.stringify({
+          type: 'payment.refunded',
+          reference: `RF-U-${intent}`,
+          amount: { minor: '50300', currency: 'GBP' },
+        })}::jsonb)`.execute(admin);
+    const consumer = refundCallbackConsumer({
+      card: () => card,
+      bank: () => ({}) as never,
+      rates: () => ({}) as never,
+    });
+    const message = { aggregate_id: eventId, tenant_id: T } as never;
+    await (consumer as { run: (e: never, db: Kysely<unknown>) => Promise<void> }).run(
+      message,
+      platform,
+    );
+    await (consumer as { run: (e: never, db: Kysely<unknown>) => Promise<void> }).run(
+      message,
+      platform,
+    ); // redelivered: nothing more
+    expect(await journalCount(intent, 'UNMATCHED_REFUND_SETTLED')).toBe('1');
+    expect(await suspenseLeft(intent)).toBe(0n);
+    expect(await intentStatus(intent)).toBe('REFUNDED');
+    const { rows } = await sql<{ net: string | null }>`
+      select sum(case e.side when 'CREDIT' then e.amount_minor else -e.amount_minor end)::text as net
+      from ledger.journal j join ledger.entry e on e.journal_id = j.id
+      join ledger.account a on a.id = e.account_id
+      where j.reference_id = ${intent} and a.code like 'REFUND_PAYABLE%'`.execute(admin);
+    expect(BigInt(rows[0]?.net ?? '0')).toBe(0n);
+    await everyJournalBalances();
+  });
+
+  it('an RF-U- callback with another amount, or for a refund never posted, settles nothing', async () => {
+    const id = await created();
+    await sql`update transfer.transfer set status = 'CANCELLED', last_event = 'cancel',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+    const intent = await captured(id);
+    await capture(intent);
+    await run((trx) => applyUnmatchedRefundCallback(trx, `RF-U-${intent}`));
+    expect(alertNames()).toContain('unmatched_refund.callback_unknown');
+    await job(intent);
+    await run((trx) =>
+      applyUnmatchedRefundCallback(trx, `RF-U-${intent}`, { minor: 1n, currency: 'GBP' }),
+    );
+    expect(alertNames()).toContain('unmatched_refund.callback_amount_mismatch');
+    expect(await journalCount(intent, 'UNMATCHED_REFUND_SETTLED')).toBe('0');
   });
 });

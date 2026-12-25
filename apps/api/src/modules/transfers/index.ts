@@ -96,6 +96,7 @@ export {
 } from './refund-job';
 export {
   UNMATCHED_REFUND_EVENT,
+  applyUnmatchedRefundCallback,
   refundUnmatched,
   scheduleUnmatchedRefund,
   unmatchedRefundReference,

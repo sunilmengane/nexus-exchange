@@ -50,5 +50,8 @@ describe('provider events (BR-PI-05: dedupe and out-of-order)', () => {
     expect(providerEventOutcome('SETTLED', 'captured', 'CAPTURED')).toBe('IGNORE');
     expect(providerEventOutcome('CAPTURED', 'actionRequired', 'REQUIRES_ACTION')).toBe('IGNORE');
     expect(providerEventOutcome('FAILED', 'captured', 'CAPTURED')).toBe('CONFLICT');
+    // P6-02: a capture after we cancelled or expired the attempt is recorded, then held as unmatched.
+    expect(providerEventOutcome('CANCELLED', 'captured', 'CAPTURED')).toBe('APPLY');
+    expect(providerEventOutcome('EXPIRED', 'captured', 'CAPTURED')).toBe('APPLY');
   });
 });

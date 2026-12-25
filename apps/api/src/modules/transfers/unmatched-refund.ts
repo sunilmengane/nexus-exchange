@@ -15,9 +15,10 @@ import { RefundRejection, addBusinessDays } from '@nexus/core';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import { randomUUID } from 'node:crypto';
 import type { CardPort } from '../integrations';
-import { paymentFacts, sourcePayment } from '../payments';
+import { intentTenant, markIntentRefunded, paymentFacts, sourcePayment } from '../payments';
 import { LedgerService } from '../ledger';
 import {
+  owedOn,
   postUnmatchedRefundOwed,
   postUnmatchedRefundSettled,
   unmatchedLeft,
@@ -92,6 +93,52 @@ export async function scheduleUnmatchedRefund(
 ): Promise<void> {
   const due = addBusinessDays(now, days);
   await send(trx, tenantId, intentId, {}, (due.getTime() - now.getTime()) / 1000);
+}
+
+/** The refund was paid: the payable is cleared and the intent is REFUNDED. Once; a repeat is a no-op. */
+async function settleUnmatched(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  intentId: string,
+): Promise<void> {
+  await postUnmatchedRefundSettled(trx, ctx, intentId);
+  await markIntentRefunded(trx, ctx, intentId);
+}
+
+/**
+ * The acquirer's callback for a refund reference RF-U-{intentId} (the webhook consumer hands it
+ * here): settles it, whenever it arrives, even after the poll chain has stopped. Nothing is
+ * settled for an unknown intent, a refund that was never posted as owed, or another amount.
+ */
+export async function applyUnmatchedRefundCallback(
+  trx: Transaction<unknown>,
+  reference: string,
+  amount?: { readonly minor: bigint; readonly currency: string },
+): Promise<void> {
+  const intentId = reference.slice('RF-U-'.length);
+  const tenantId = await intentTenant(trx, intentId);
+  if (!tenantId) return;
+  const ctx = SYSTEM(tenantId);
+  await sql`select 1 from payment.payment_intent
+    where id = ${intentId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
+  const intent = await paymentFacts(trx, tenantId, intentId);
+  const posted = await LedgerService.journalByKey(
+    trx,
+    tenantId,
+    `UNMATCHED_REFUND_OWED:${intentId}`,
+  );
+  if (!intent || !posted) {
+    return alert('unmatched_refund.callback_unknown', tenantId, intentId, { needsOps: true });
+  }
+  if (await LedgerService.journalByKey(trx, tenantId, `UNMATCHED_REFUND_SETTLED:${intentId}`))
+    return;
+  const owed = await owedOn(trx, tenantId, intentId, intent.amount.currency);
+  if (amount && (amount.minor !== owed || amount.currency !== intent.amount.currency)) {
+    return alert('unmatched_refund.callback_amount_mismatch', tenantId, intentId, {
+      needsOps: true,
+    });
+  }
+  await settleUnmatched(trx, ctx, intentId);
 }
 
 export interface UnmatchedRefundDeps {
@@ -170,7 +217,7 @@ export async function refundUnmatched(
   }
   await deps.transaction(async (trx) => {
     if (answer === 'SETTLED') {
-      await postUnmatchedRefundSettled(trx, ctx, intentId);
+      await settleUnmatched(trx, ctx, intentId);
       return;
     }
     if (answer === 'REJECTED') {
@@ -197,12 +244,18 @@ async function prepare(
   checks: number | null,
 ): Promise<Next> {
   const { tenantId } = ctx;
-  // One run at a time per intent, and the same lock a payment booking or a match takes first.
-  const locked = await sql<{ id: string }>`
-    select id from payment.payment_intent
+  // Lock order as the payment booking (on-payment.ts): the transfer first, then the intent. One run
+  // at a time per intent, and a booking or a match cannot slip in between.
+  const known = await paymentFacts(trx, tenantId, intentId);
+  if (!known || known.purpose !== 'TRANSFER') return { kind: 'DONE' };
+  const tLock = await sql<{ customer_id: string; payment_intent_id: string | null }>`
+    select customer_id, payment_intent_id from transfer.transfer
+    where id = ${known.purposeId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
+  const transfer = tLock.rows[0];
+  await sql`select 1 from payment.payment_intent
     where id = ${intentId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
-  const intent = locked.rows[0] ? await paymentFacts(trx, tenantId, intentId) : null;
-  if (!intent || intent.purpose !== 'TRANSFER') return { kind: 'DONE' };
+  const intent = await paymentFacts(trx, tenantId, intentId);
+  if (!intent) return { kind: 'DONE' };
 
   const owed = await LedgerService.journalByKey(trx, tenantId, `UNMATCHED_REFUND_OWED:${intentId}`);
   if (owed) {
@@ -222,11 +275,11 @@ async function prepare(
   if (checks !== null) return { kind: 'DONE' };
 
   // First run: everything is checked again under the lock.
-  const { rows } = await sql<{ customer_id: string; payment_intent_id: string | null }>`
-    select customer_id, payment_intent_id from transfer.transfer
-    where id = ${intent.purposeId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
-  const transfer = rows[0];
-  if (intent.status !== 'CAPTURED' && intent.status !== 'SETTLED') {
+  if (
+    intent.status !== 'CAPTURED' &&
+    intent.status !== 'SETTLED' &&
+    intent.status !== 'REFUND_PENDING'
+  ) {
     alert('unmatched_refund.not_captured', tenantId, intentId);
     return { kind: 'DONE' };
   }

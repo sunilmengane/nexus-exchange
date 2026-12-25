@@ -11,6 +11,7 @@ export {
 export { assertReturnUrlAllowed, type ReturnUrlPolicy } from './return-url';
 export { applyCardEvent, intentTenant, type CardEventResult } from './card-events';
 export {
+  capturedAfterCancel,
   hasLivePayment,
   paymentCard,
   paymentFacts,
@@ -30,6 +31,7 @@ export {
   type CardWebhookDeps,
   type ProviderEventMessage,
 } from './card-webhook';
+export { markIntentRefunded, markIntentRefunding } from './intent-moves';
 export { cancelOpenPayments, type CancelledPayments } from './cancel-payments';
 export {
   attachApproval,

@@ -35,6 +35,9 @@ const TABLE: ReadonlyArray<readonly [string, readonly S[], readonly S[]]> = [
   ['actionRequired', ['CREATED'], ['REQUIRES_ACTION']],
   ['authorised', ['CREATED', 'REQUIRES_ACTION'], ['AUTHORISED']],
   ['captured', OPEN, ['CAPTURED']],
+  // P6-02, OQ-70, EC-PI-05: the acquirer took the money after we cancelled or expired the attempt.
+  // The capture is recorded (the money is real) and handled as unmatched funds, not as a conflict.
+  ['captured', ['CANCELLED', 'EXPIRED'], ['CAPTURED']],
   ['settled', ['CAPTURED'], ['SETTLED']],
   ['failed', OPEN, ['FAILED']],
   ['cancelled', OPEN, ['CANCELLED']],

@@ -94,3 +94,29 @@ export async function recentDeclines(
     where fingerprint = ${fingerprint} and at > now() - interval '48 hours'`.execute(trx);
   return rows.map((r) => new Date(r.at));
 }
+
+/**
+ * P6-02: an unmatched capture is on its way back to the payer (CAPTURED or SETTLED to REFUND_PENDING,
+ * the `refundRequested` event). From then on it no longer counts as a live payment for its transfer
+ * (hasLivePayment), so the customer can pay again or the transfer can expire. A repeat is a no-op.
+ */
+export async function markIntentRefunding(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  intentId: string,
+): Promise<void> {
+  const intent = await lockIntent(trx, intentId);
+  if (!intent || (intent.status !== 'CAPTURED' && intent.status !== 'SETTLED')) return;
+  await moveIntent(trx, ctx, intent, 'refundRequested', 'REFUND_PENDING');
+}
+
+/** The acquirer paid the unmatched capture back: REFUND_PENDING to REFUNDED. A repeat is a no-op. */
+export async function markIntentRefunded(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  intentId: string,
+): Promise<void> {
+  const intent = await lockIntent(trx, intentId);
+  if (!intent || intent.status !== 'REFUND_PENDING') return;
+  await moveIntent(trx, ctx, intent, 'refunded', 'REFUNDED');
+}

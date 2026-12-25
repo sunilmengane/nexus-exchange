@@ -66,6 +66,21 @@ export async function hasLivePayment(
   return rows.length > 0;
 }
 
+/** P6-02, OQ-82: the acquirer captured this intent after we had cancelled or expired it. Such money
+ *  never funds anything: we had already told the customer the attempt was over. */
+export async function capturedAfterCancel(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  intentId: string,
+): Promise<boolean> {
+  const { rows } = await sql`
+    select 1 from payment.payment_intent_status_history
+    where payment_intent_id = ${intentId}::uuid and tenant_id = ${tenantId}::uuid
+      and from_status in ('CANCELLED', 'EXPIRED') and to_status = 'CAPTURED'
+    limit 1`.execute(trx);
+  return rows.length > 0;
+}
+
 /** The transfer's payment that is waiting for the customer at 3-D Secure, so they can go back to
  *  the same page. Never a reason to start another attempt. */
 export async function pendingChallenge(

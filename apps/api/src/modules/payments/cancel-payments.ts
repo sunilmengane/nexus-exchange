@@ -12,13 +12,14 @@ export interface CancelledPayments {
   readonly paid: boolean;
 }
 
-// OQ-82: this cancels in OUR database only; the card port has no void yet. An AUTHORISED intent
-// must be voided at the provider once a port method exists, and a capture that still arrives for a
-// cancelled intent is only an alert today (payment.event_conflict). Both depend on Task 4 (late
-// capture to suspense) and Task 6 (refund) of docs/superpowers/plans/2026-12-18-fail-safe-transfers.md.
-// The test "LATE-CAPTURE-PIN" in jobs/timers.integration.test.ts pins today's behaviour.
+// OQ-82: this cancels in OUR database only; the card port has no void yet, so an AUTHORISED intent
+// is not voided at the provider. A capture that still arrives for a cancelled or expired intent is
+// recorded (CANCELLED/EXPIRED to CAPTURED, P6-02), posted to suspense and refunded to the payer
+// (transfers/on-payment.ts, unmatched-refund.ts). Test: LATE-CAPTURE in jobs/timers.integration.test.ts.
 const OPEN = ['CREATED', 'REQUIRES_ACTION', 'AUTHORISED'];
-const PAID = ['CAPTURED', 'SETTLED', 'REFUND_PENDING', 'CHARGEBACK_OPEN'];
+// REFUND_PENDING is not here (P6-02): a payment that is on its way back to the payer (an unmatched
+// capture) no longer funds the transfer, so the transfer may expire under it.
+const PAID = ['CAPTURED', 'SETTLED', 'CHARGEBACK_OPEN'];
 
 /** Workers run as app_platform, which sees every tenant: the tenant of `ctx` is the filter. */
 export async function cancelOpenPayments(

@@ -28,6 +28,7 @@ import {
   handlePaymentEvent,
   onRefundApproval,
   applyRefundCallback,
+  applyUnmatchedRefundCallback,
   pollRefund,
   refundUnmatched,
   startRefundFromEvent,
@@ -386,6 +387,19 @@ export function refundCallbackConsumer(deps: RefundConsumerDeps): RunConsumer {
         if (!ref.startsWith('RF-')) return;
         const amount = stored.payload['amount'] as
           { minor?: unknown; currency?: unknown } | undefined;
+        const money = amount
+          ? {
+              minor: BigInt(String(amount.minor)),
+              currency: String(amount.currency) as CurrencyCode,
+            }
+          : undefined;
+        // P6-02: a refund of unmatched card money (RF-U-{intentId}) has no refund row.
+        if (ref.startsWith('RF-U-')) {
+          await applyUnmatchedRefundCallback(trx, ref, money);
+          await sql`update integration.provider_event set processed_at = now()
+                    where id = ${event.aggregate_id}::uuid`.execute(trx);
+          return;
+        }
         await applyRefundCallback(
           job,
           trx,
