@@ -7,8 +7,8 @@ set local search_path = extensions, public;
 
 select plan(25);
 
-select is((select count(*)::int from platform.setting), 78,
-  'all 78 settings of 25 §2 are seeded (63 + platform.approval_ttl_hours, P21-03 + kyc.kyb_decision_days, C4-13 + the three transfer timeouts, P4-03 + the two step-up settings, P1-03 + two step-up hardening settings + limits.requote_tolerance_bps, payments.card_unconfirmed_minutes and payments.card_unconfirmed_max_hours, C7-09 + refund.maker_checker_threshold_gbp and refund.fee_refund_after_fx, P6-04 + recon.match_window_business_days, P13-02)');
+select is((select count(*)::int from platform.setting), 79,
+  'all 79 settings of 25 §2 are seeded (63 + platform.approval_ttl_hours, P21-03 + kyc.kyb_decision_days, C4-13 + the three transfer timeouts, P4-03 + the two step-up settings, P1-03 + two step-up hardening settings + limits.requote_tolerance_bps, payments.card_unconfirmed_minutes and payments.card_unconfirmed_max_hours, C7-09 + refund.maker_checker_threshold_gbp and refund.fee_refund_after_fx, P6-04 + payments.unmatched_refund_days, P6-02 + recon.match_window_business_days, P13-02)');
 select is(
   (select value from platform.setting where key = 'security.pwd'), '12'::jsonb,
   'security.pwd is 12 characters'

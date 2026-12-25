@@ -21,7 +21,7 @@ import {
   type TenantKeys,
 } from '../../security';
 import { drain } from '../../worker';
-import { timerConsumer, timerSchedulingConsumer } from '../../worker/consumers';
+import { paymentConsumer, timerConsumer, timerSchedulingConsumer } from '../../worker/consumers';
 import { mockCard, mockCardTokenise, type CardPort } from '../integrations';
 import { applyCardEvent, startCardPayment } from '../payments';
 import { advanceTransfer } from '../transfers';
@@ -272,6 +272,41 @@ describe('transfer timers (P4-03)', () => {
     await work();
     expect((await transfer(id))?.status).toBe('AWAITING_PAYMENT');
     expect(await intents(id)).toEqual(['CAPTURED']);
+    // P6-02: the timer comes back later, in case that payment turns out not to fund the transfer.
+    const again = await sql<{ payload: Record<string, unknown> }>`
+      select message->'payload' as payload from pgmq.q_q_transfer_steps
+      where message->>'aggregate_id' = ${id} and message->>'event_type' = 'transfer.timer'
+        and read_ct = 0`.execute(admin);
+    expect(again.rows.map((r) => r.payload)).toEqual([
+      { kind: 'PAYMENT_TIMEOUT', status: 'AWAITING_PAYMENT', attempt: 1 },
+    ]);
+  });
+
+  it('P6-02 a payment timer that keeps finding an unapplied payment stops coming back and alerts Ops', async () => {
+    const { id } = await newTransfer();
+    await pay(id, '4242424242424242');
+    const errors = vi.mocked(console.error);
+    errors.mockClear();
+    await withPlatform(platform, SYSTEM, (trx) =>
+      scheduleTimer(trx, {
+        transferId: id,
+        tenantId: T,
+        kind: 'PAYMENT_TIMEOUT',
+        runAt: new Date(Date.now() - 1000),
+        status: 'AWAITING_PAYMENT',
+        attempt: 12,
+      }),
+    );
+    await work();
+    expect((await transfer(id))?.status).toBe('AWAITING_PAYMENT');
+    const pending = await sql<{ n: number }>`
+      select count(*)::int as n from pgmq.q_q_transfer_steps
+      where message->>'aggregate_id' = ${id} and message->>'event_type' = 'transfer.timer'
+        and read_ct = 0`.execute(admin);
+    expect(pending.rows[0]?.n).toBe(0);
+    expect(errors.mock.calls.map((c) => JSON.parse(String(c[0]))['alert'])).toContain(
+      'transfer.payment_timeout_stuck',
+    );
   });
 
   it('a timer message delivered twice moves the transfer once', async () => {
@@ -370,8 +405,8 @@ describe('stale timers re-read the status (07 §0, rule 6)', () => {
   });
 });
 
-describe('LATE-CAPTURE-PIN (OQ-82: Tasks 4 and 6 of the fail-safe plan must change this test)', () => {
-  it('LATE-CAPTURE-PIN a capture after expiry for the cancelled intent only raises payment.event_conflict: no state change, no ledger entry', async () => {
+describe('LATE-CAPTURE (OQ-70, OQ-82, EC-PI-05): the acquirer captures after the transfer expired', () => {
+  it('LATE-CAPTURE a capture after expiry for the cancelled intent is recorded, posted to suspense and queued for refund', async () => {
     const { id } = await newTransfer();
     const challenge = await pay(id, '4000000000003220');
     expect(challenge.status).toBe('REQUIRES_ACTION');
@@ -380,8 +415,6 @@ describe('LATE-CAPTURE-PIN (OQ-82: Tasks 4 and 6 of the fail-safe plan must chan
     expect((await transfer(id))?.status).toBe('EXPIRED');
     expect(await intents(id)).toEqual(['CANCELLED']);
 
-    const errors = vi.mocked(console.error);
-    errors.mockClear();
     const provider = (
       await sql<{ provider: string }>`
         select provider from payment.payment_intent where id = ${challenge.paymentIntentId}::uuid`.execute(
@@ -399,21 +432,33 @@ describe('LATE-CAPTURE-PIN (OQ-82: Tasks 4 and 6 of the fail-safe plan must chan
           reference: challenge.paymentIntentId,
         }),
     );
-    // Today: reported to Ops as an alert only. When Task 4 lands this must post to suspense and
-    // queue a refund instead, and this expectation changes with it.
-    expect(result).toBe('CONFLICT');
-    expect(errors.mock.calls.map((c) => String(c[0]))).toContainEqual(
-      expect.stringContaining('payment.event_conflict'),
-    );
-    expect(await intents(id)).toEqual(['CANCELLED']);
+    // The late capture is recorded through the intent state machine, no longer a conflict.
+    expect(result).toBe('APPLIED');
+    expect(await intents(id)).toEqual(['CAPTURED']);
+
+    // The on-payment consumer handles the capture event: P-12 and the refund, one transaction.
+    const done = await drain(platform, {
+      consumers: [
+        paymentConsumer({
+          rates: () => ({
+            rates: async () => {
+              throw new Error('no rates needed for a cancelled transfer');
+            },
+          }),
+        }),
+      ],
+    });
+    expect(done.failed).toBe(0);
     expect((await transfer(id))?.status).toBe('EXPIRED');
-    expect(await journalCount(id)).toBe(0);
-    const { rows } = await sql<{ n: number }>`
-      select count(*)::int as n from jobs.outbox_event
-      where aggregate_id = ${challenge.paymentIntentId} and event_type = 'payment.captured'`.execute(
-      admin,
-    );
-    expect(rows[0]?.n).toBe(0);
+    expect(await journalCount(id)).toBe(0); // no PAYIN_SETTLED
+    const { rows } = await sql<{ n: number; refund: number }>`
+      select (select count(*)::int from ledger.journal
+              where reference_id = ${challenge.paymentIntentId} and event_type = 'UNMATCHED_FUNDS') as n,
+             (select count(*)::int from pgmq.q_q_transfer_steps
+              where message->>'aggregate_id' = ${challenge.paymentIntentId}
+                and message->>'event_type' = 'unmatched.refund') as refund`.execute(admin);
+    expect(rows[0]).toEqual({ n: 1, refund: 1 });
+    expect(await intents(id)).toEqual(['REFUND_PENDING']);
   });
 });
 

@@ -95,8 +95,20 @@ export {
   type RefundJobEvent,
 } from './refund-job';
 export {
+  UNMATCHED_REFUND_EVENT,
+  applyUnmatchedRefundCallback,
+  refundUnmatched,
+  scheduleUnmatchedRefund,
+  unmatchedRefundReference,
+  type UnmatchedRefundDeps,
+  type UnmatchedRefundEvent,
+} from './unmatched-refund';
+export {
   matchSuspense,
   postUnmatchedFunds,
+  postUnmatchedRefundOwed,
+  postUnmatchedRefundSettled,
+  unmatchedLeft,
   type SuspenseTarget,
   type UnmatchedOptions,
 } from './suspense-postings';

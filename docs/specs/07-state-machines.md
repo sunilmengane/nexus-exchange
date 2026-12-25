@@ -102,7 +102,7 @@ Each step handler runs inside a job invocation that may be killed at any time (f
 | "Taking longer" notice | 24 h from funds received | notification |
 
 ## 2. Payment (pay-in) — `payment_intent`
-`CREATED → REQUIRES_ACTION (redirect/3DS) → AUTHORISED → CAPTURED/EXECUTED → SETTLED` ; failures: `FAILED`, `CANCELLED`, `EXPIRED`; post-settle: `REFUND_PENDING → REFUNDED (partial|full)`, `CHARGEBACK_OPEN → CHARGEBACK_WON | CHARGEBACK_LOST`.
+`CREATED → REQUIRES_ACTION (redirect/3DS) → AUTHORISED → CAPTURED/EXECUTED → SETTLED` ; failures: `FAILED`, `CANCELLED`, `EXPIRED`; late capture: `CANCELLED | EXPIRED → CAPTURED` (the acquirer took the money after we cancelled; recorded, never funds the transfer, posted to suspense and refunded, P6-02, OQ-70, OQ-82); post-settle: `REFUND_PENDING → REFUNDED (partial|full)`, `CHARGEBACK_OPEN → CHARGEBACK_WON | CHARGEBACK_LOST`; a chargeback opens from `CAPTURED`, `SETTLED`, `REFUND_PENDING` (it arrived while our refund of unmatched money waited: the refund is then never sent, Ops is alerted, P6-02) or `REFUNDED`.
 Rules: webhook-driven; out-of-order events ignored if they would move backwards (state rank); duplicate events deduped by provider event id.
 
 ## 3. Payout — `payout_attempt`
