@@ -18,7 +18,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { encryptField, ensureTenantDataKey, envKeyProvider, tenantKeyring } from '../security';
 import { drain, type Consumer } from './index';
 import { fxBookingConsumer, refundApprovalConsumer, refundStartConsumer } from './consumers';
-import { recordCheck } from '../modules/compliance';
+import { MLRO_PERMISSION, openCase, recordCheck } from '../modules/compliance';
 import {
   mockFxRates,
   mockFxTrade,
@@ -36,6 +36,7 @@ import {
   type SettingsService,
 } from '../modules/platform-settings';
 import { advanceTransfer } from '../modules/transfers/advance';
+import { decideCase } from '../modules/transfers/decide-case';
 import {
   REFUND_NOT_AVAILABLE,
   isRefundBlocked,
@@ -270,6 +271,8 @@ afterAll(async () => {
     'payment.payment_intent_status_history',
     'payment.payment_intent',
     'jobs.outbox_event',
+    'compliance.case_event',
+    'compliance.case',
     'compliance.transfer_check',
     'transfer.transfer_status_history',
     'transfer.transfer',
@@ -525,6 +528,12 @@ describe('BR-RF-02 refund after FX', () => {
 });
 
 const openRefund_ = (id: string) => run((trx) => openRefund(trx, T, id));
+const refundReason = (id: string) =>
+  run(async (trx) => {
+    const { rows } = await sql<{ reason: string }>`
+      select reason from payment.refund where transfer_id = ${id}::uuid`.execute(trx);
+    return rows[0]?.reason;
+  });
 
 describe('BR-RF-08 maker-checker', () => {
   const maker: ApprovalActor = {
@@ -1179,5 +1188,68 @@ describe('tenant isolation', () => {
       await code(run((trx) => startRefund(trx, stranger, id, request(), { policy: POLICY }))),
     ).toMatch(/^NOT_FOUND/);
     expect(await run((trx) => refundByReference(trx, `RF-${id}-9`))).toBeNull();
+  });
+});
+
+describe('P8-03 a rejected hold is refunded, a frozen one is not', () => {
+  const mlro = {
+    tenantId: T,
+    actorType: 'PLATFORM_STAFF',
+    actorId: randomUUID(),
+    permissions: new Set([MLRO_PERMISSION]),
+  } as const;
+  const eventOf = (type: string, id: string) => ({
+    event_type: type,
+    tenant_id: T,
+    aggregate_id: id,
+  });
+
+  /** A funded card transfer that screening has put on hold, with its case. */
+  async function onHold(): Promise<{ id: string; caseId: string }> {
+    const id = await funded('CARD');
+    await move(id, 'startScreening', 'SCREENING');
+    await run(async (trx) => {
+      await recordCheck(trx, T, id, { outcome: 'POTENTIAL_MATCH', complete: true });
+      await advanceTransfer(trx, system, id, 'screeningHit', 'ON_HOLD');
+    });
+    const caseId = await run(async (trx) => {
+      const { rows } = await sql<{ ref: string }>`
+        select ref from transfer.transfer where id = ${id}::uuid`.execute(trx);
+      return (await openCase(trx, system, id, 'SCREENING_HIT', { ref: rows[0]?.ref ?? '' })).id;
+    });
+    return { id, caseId };
+  }
+
+  it('reject: REFUND_PENDING, and the refund job then makes the refund of the money received', async () => {
+    const { id, caseId } = await onHold();
+    await run((trx) => decideCase(trx, mlro, caseId, 'REJECT', 'Confirmed true match'));
+    expect(await statusOf(id)).toBe('REFUND_PENDING');
+    expect(await outboxTypes(id)).toContain('transfer.auto_refund');
+    // The worker's consumer for that event starts the refund (as it does for any REFUND_PENDING).
+    await run((trx) => startRefundFromEvent(trx, eventOf('transfer.auto_refund', id), POLICY));
+    expect(await openRefund_(id)).toMatchObject({
+      kind: 'FULL',
+      initiatedByType: 'SYSTEM',
+      status: 'APPROVED',
+      method: 'CARD',
+    });
+    // M-7: tenant staff read payment.refund.reason, so it never says the transfer was rejected.
+    expect(await refundReason(id)).toBe('Refund');
+  });
+
+  it('freeze: the transfer stays FROZEN and no refund is made, whatever is delivered', async () => {
+    const { id, caseId } = await onHold();
+    await run((trx) => decideCase(trx, mlro, caseId, 'FREEZE', 'Frozen pending the MLRO review'));
+    expect(await statusOf(id)).toBe('FROZEN');
+    expect(await outboxTypes(id)).not.toContain('transfer.auto_refund');
+    await run((trx) => startRefundFromEvent(trx, eventOf('transfer.auto_refund', id), POLICY));
+    expect(await openRefund_(id)).toBeNull();
+    // Lifted to a refund: now the money goes back.
+    await run((trx) => decideCase(trx, mlro, caseId, 'UNFREEZE_REFUND', 'Confirmed true match'));
+    expect(await statusOf(id)).toBe('REFUND_PENDING');
+    await run((trx) => startRefundFromEvent(trx, eventOf('transfer.unfreeze', id), POLICY));
+    expect(await openRefund_(id)).toMatchObject({ kind: 'FULL', status: 'APPROVED' });
+    // M-7: nor that it was frozen.
+    expect(await refundReason(id)).toBe('Refund');
   });
 });

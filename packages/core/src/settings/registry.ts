@@ -170,6 +170,10 @@ export const SETTINGS = {
   // 2.13 Refunds (P6-04): BR-RF-08 second approver above this; OQ-17 fee after FX (Placeholder, OQ-86)
   'refund.maker_checker_threshold_gbp': gbp(100_000n),
   'refund.fee_refund_after_fx': bool(true),
+  // 2.15 Compliance cases (P8-03, OQ-75; Placeholders, OQ-90)
+  'comp.sla_first_line_hours': whole('int', 24, { min: 1, max: 168 }),
+  'comp.sla_mlro_hours': whole('int', 72, { min: 1, max: 336 }),
+  'comp.screening_replay_minutes': whole('minutes', 30, { min: 5, max: 1440 }),
 } as const satisfies Record<string, SettingDef>;
 
 export type SettingKey = keyof typeof SETTINGS;

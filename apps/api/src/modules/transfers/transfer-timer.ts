@@ -7,6 +7,7 @@ import { sql } from '@nexus/db';
 import type { TransferStatus } from '@nexus/core';
 import { cancelOpenPayments } from '../payments';
 import { releaseQuote } from '../pricing';
+import { breachCase } from '../compliance';
 import { scheduleTimer, type TimerMessage } from '../jobs';
 import { advanceTransfer } from './advance';
 
@@ -129,8 +130,15 @@ export async function onTransferTimer(
                 ${JSON.stringify({ transferId: timer.transferId })}::jsonb)`.execute(trx);
       return;
     }
+    case 'HOLD_SLA': {
+      // P8-03: the clock of the transfer's case may have run out. Raised once per level; a case
+      // whose clock is not due yet (handed on: new clock) gets the check re-armed for its due time;
+      // a closed or already alerted case: nothing.
+      await breachCase(trx, timer.tenantId, timer.transferId);
+      return;
+    }
     default:
-      // QUOTE_LOCK and HOLD_SLA have no behaviour yet (07 §1.3 names no action); not invented here.
+      // QUOTE_LOCK has no behaviour yet (07 §1.3 names no action); not invented here.
       return note('timer kind has no handler yet', timer);
   }
 }

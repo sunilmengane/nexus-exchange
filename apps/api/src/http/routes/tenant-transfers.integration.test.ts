@@ -259,6 +259,8 @@ afterAll(async () => {
   for (const table of [
     'identity.step_up_challenge',
     'payout.payout_attempt',
+    'compliance.case_event',
+    'compliance.case',
     'compliance.transfer_check',
     'transfer.transfer_status_history',
     'transfer.transfer',
@@ -611,6 +613,9 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
   /** A transfer ON_HOLD with a complete potential match, as screening leaves it. */
   async function held(
     check: 'OPEN' | 'INCOMPLETE' | 'DECIDED' | 'CLEAR' | 'NONE' = 'OPEN',
+    // A screening potential match is the MLRO's to clear (EC-CO-06); first line may release a
+    // hold from a rule (OQ-90 o). No rule engine yet (P8-02), so the tests set the source.
+    source: 'RULE_HOLD' | 'SCREENING_HIT' = 'RULE_HOLD',
   ): Promise<string> {
     const id = randomUUID();
     const { rows } = await sql<{ wrapped_key: string }>`
@@ -633,6 +638,10 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
       await sql`update compliance.transfer_check set decided_by = ${ADMIN_A.account},
                 decision_reason = 'Earlier decision' where transfer_id = ${id}`.execute(admin);
     }
+    // P8-03: a hold is a case; the first line has it.
+    await sql`insert into compliance.case (tenant_id, transfer_id, transfer_ref, source, level, sla_due_at)
+              values (${TENANT_A}, ${id}, ${refs[id] ?? ''}, ${source}, 'FIRST_LINE',
+                now() + interval '24 hours')`.execute(admin);
     return id;
   }
   const rawRelease = (
@@ -680,7 +689,7 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
 
   it('release moves ON_HOLD to READY_FOR_FX, audits the reason and queues the next step', async () => {
     const id = await held();
-    expect(await actionsOf(ADMIN_A, id)).toEqual(['RELEASE']);
+    expect(await actionsOf(ADMIN_A, id)).toEqual(['RELEASE', 'ESCALATE']);
     const res = await release(ADMIN_A, id);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ id, actions: ['REFUND'] });
@@ -815,10 +824,10 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
   });
 
   it.each(['INCOMPLETE', 'DECIDED', 'CLEAR', 'NONE'] as const)(
-    'a hold nobody can decide (%s) offers no RELEASE and a POST is 409',
+    'a hold nobody can decide (%s) offers no RELEASE (only ESCALATE) and a POST is 409',
     async (check) => {
       const id = await held(check);
-      expect(await actionsOf(ADMIN_A, id)).toEqual([]);
+      expect(await actionsOf(ADMIN_A, id)).toEqual(['ESCALATE']);
       const res = await release(ADMIN_A, id);
       expect(res.status).toBe(409);
       expect((await json(res)).code).toBe('INVALID_STATE_TRANSITION');
@@ -844,6 +853,134 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
     const audit = await sql`select 1 from audit.audit_event
       where target_id = ${id} and action = 'transfer.release'`.execute(admin);
     expect(audit.rows).toHaveLength(1);
+  });
+});
+
+describe('POST /v1/tenant/transfers/{id}/actions/escalate (P8-03, EC-CO-06)', () => {
+  const REASON = 'Possible sanctions list match';
+  const mode = (tenant: string, value: 'FIRST_LINE' | 'STATUS_ONLY') =>
+    sql`update tenancy.tenant set compliance_mode = ${value} where id = ${tenant}`.execute(admin);
+
+  async function heldWith(source: 'RULE_HOLD' | 'SCREENING_HIT', level = 'FIRST_LINE') {
+    const id = randomUUID();
+    const { rows } = await sql<{ wrapped_key: string }>`
+      select wrapped_key from platform.tenant_data_key where tenant_id = ${TENANT_A}`.execute(
+      admin,
+    );
+    const keys = tenantKeys(TENANT_A, await provider.unwrap(rows[0]?.wrapped_key ?? ''));
+    await seedTransfer(id, TENANT_A, CUSTOMER_A, keys, { minutesAgo: 1, last: 'Sanction' });
+    for (const [event, to] of HELD_PATH) await move(id, event, to);
+    await sql`insert into compliance.transfer_check (tenant_id, transfer_id, outcome, complete)
+              values (${TENANT_A}, ${id}, 'POTENTIAL_MATCH', true)`.execute(admin);
+    await sql`insert into compliance.case (tenant_id, transfer_id, transfer_ref, source, level, sla_due_at)
+              values (${TENANT_A}, ${id}, ${refs[id] ?? 'NX-E'}, ${source}, ${level},
+                now() + interval '24 hours')`.execute(admin);
+    return id;
+  }
+  const escalate = (
+    who: { auth: string },
+    id: string,
+    body: unknown = { reason: REASON },
+    key: string | null = `esc-${randomUUID()}`,
+  ) =>
+    app.request(`/v1/tenant/transfers/${id}/actions/escalate`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer a.${who.auth}.b`,
+        'content-type': 'application/json',
+        ...(key ? { 'idempotency-key': key } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+  const actionsOf = async (who: { auth: string }, id: string) =>
+    ((await json(await get(who, `/v1/tenant/transfers/${id}`))).actions ?? null) as string[] | null;
+  const statusOf = async (id: string) =>
+    (
+      await sql<{ status: string }>`select status from transfer.transfer where id = ${id}`.execute(
+        admin,
+      )
+    ).rows[0]?.status;
+  const caseOf = async (id: string) =>
+    (
+      await sql<{ level: string; status: string }>`
+        select level, status from compliance.case where transfer_id = ${id}::uuid`.execute(admin)
+    ).rows[0];
+
+  beforeAll(async () => {
+    await mode(TENANT_A, 'FIRST_LINE');
+  });
+  afterAll(async () => {
+    await mode(TENANT_A, 'STATUS_ONLY');
+  });
+
+  it('EC-CO-06 a screening potential match offers ESCALATE, not RELEASE; a release is 403', async () => {
+    const id = await heldWith('SCREENING_HIT');
+    expect(await actionsOf(ADMIN_A, id)).toEqual(['ESCALATE']);
+    const res = await withStepUpRetry(app, `Bearer a.${ADMIN_A.auth}.b`, stepUpSent, (extra) =>
+      app.request(`/v1/tenant/transfers/${id}/release`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer a.${ADMIN_A.auth}.b`,
+          'content-type': 'application/json',
+          'idempotency-key': `rel-${randomUUID()}`,
+          ...extra,
+        },
+        body: JSON.stringify({ reason: 'Checked: a different person' }),
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect(JSON.stringify(await json(res))).not.toMatch(/sanction|screening|MLRO/i);
+    expect(await caseOf(id)).toMatchObject({ level: 'FIRST_LINE' });
+  });
+
+  it('first line escalates: the case goes to the MLRO, nothing is offered after, and it is audited', async () => {
+    const id = await heldWith('SCREENING_HIT');
+    const res = await escalate(ADMIN_A, id);
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body).toMatchObject({ id, actions: [] });
+    // (The fake recipient is called "Sanction": only the word MLRO is looked for.)
+    expect(JSON.stringify(body)).not.toMatch(/MLRO|ESCALATED/i);
+    expect(await caseOf(id)).toEqual({ level: 'MLRO', status: 'ESCALATED_TO_MLRO' });
+    expect(await statusOf(id)).toBe('ON_HOLD');
+    const audit = await sql<{ action: string; reason: string; actor_id: string }>`
+      select action, reason, actor_id from audit.audit_event
+      where tenant_id = ${TENANT_A} and action = 'compliance.case_escalate'
+        and target_id in (select id::text from compliance.case where transfer_id = ${id}::uuid)`.execute(
+      admin,
+    );
+    expect(audit.rows).toEqual([
+      { action: 'compliance.case_escalate', reason: REASON, actor_id: ADMIN_A.account },
+    ]);
+    // Again: the case is the MLRO's now.
+    expect((await escalate(ADMIN_A, id)).status).toBe(409);
+  });
+
+  it('needs the permission, a first-line tenant, an Idempotency-Key and a reason; another tenant is 404', async () => {
+    const id = await heldWith('RULE_HOLD');
+    expect((await escalate(SUPPORT_A, id)).status).toBe(403);
+    expect((await escalate(ADMIN_A, id, { reason: 'short' })).status).toBe(400);
+    expect((await escalate(ADMIN_A, id, { reason: REASON }, null)).status).toBe(400);
+    await mode(TENANT_B, 'FIRST_LINE');
+    try {
+      expect((await escalate(ADMIN_B, id)).status).toBe(404);
+    } finally {
+      await mode(TENANT_B, 'STATUS_ONLY');
+    }
+    await mode(TENANT_A, 'STATUS_ONLY');
+    try {
+      expect(await actionsOf(ADMIN_A, id)).toEqual([]);
+      const res = await escalate(ADMIN_A, id);
+      expect(res.status).toBe(403);
+      expect((await json(res)).code).toBe('FEATURE_NOT_ENABLED');
+    } finally {
+      await mode(TENANT_A, 'FIRST_LINE');
+    }
+    expect(await caseOf(id)).toMatchObject({ level: 'FIRST_LINE' });
+    // A case that is already the MLRO's, or a transfer that is not held: 409.
+    const mlroCase = await heldWith('RULE_HOLD', 'MLRO');
+    expect((await escalate(ADMIN_A, mlroCase)).status).toBe(409);
+    expect((await escalate(ADMIN_A, ids.delivered)).status).toBe(409);
   });
 });
 

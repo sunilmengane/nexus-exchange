@@ -37,6 +37,7 @@ import {
   scheduleTransferTimers,
   transferLockEnds,
   screenTransfer,
+  SCREENING_EVENTS,
   type PayOutDeps,
   type PayoutPollRef,
   type RefundJobDeps,
@@ -150,7 +151,7 @@ export function screeningConsumer(deps: {
   return {
     name: 'compliance.screen-transfer',
     queue: 'q_transfer_steps',
-    eventTypes: ['transfer.funds_settled', 'transfer.wallet_debited', 'transfer.requote_accepted'],
+    eventTypes: SCREENING_EVENTS,
     run: (event, db) =>
       screenTransfer(
         {

@@ -116,6 +116,95 @@ const eventTenant = (event: unknown): string | null =>
 
 const QUEUE_NAME = /^q_[a-z0-9_]+$/;
 
+/** A dead-lettered message, as other modules may see it: ids, never the payload (rule 13). */
+export interface DeadMessageRef {
+  readonly messageId: number;
+  readonly tenantId: string;
+  readonly aggregateId: string;
+}
+
+/**
+ * The dead-lettered messages of one queue and some event types that have been dead for at least
+ * `minutes`, oldest first (OQ-75: the compliance replay sweep), from the message after
+ * `afterMsgId`: a caller pages through q_dead with the last id it saw, so messages it cannot
+ * replay never hide the ones behind them. `lastMsgId` is the last id read (also of a message
+ * without ids), null when nothing was read. Read-only; the caller replays one with
+ * requeueDeadMessage().
+ */
+export async function deadMessagesDue(
+  trx: Transaction<unknown>,
+  query: {
+    readonly queue: string;
+    readonly eventTypes: readonly string[];
+    readonly minutes: number;
+    readonly limit: number;
+    readonly afterMsgId?: number;
+  },
+): Promise<{ messages: DeadMessageRef[]; read: number; lastMsgId: number | null }> {
+  const { rows } = await sql<{
+    msg_id: string;
+    tenant_id: string | null;
+    aggregate_id: string | null;
+  }>`
+    select d.msg_id::text as msg_id, d.message->'event'->>'tenant_id' as tenant_id,
+           d.message->'event'->>'aggregate_id' as aggregate_id
+    from pgmq.q_q_dead d
+    where d.message->>'queue' = ${query.queue}
+      and d.message->'event'->>'event_type' = any(${[...query.eventTypes]}::text[])
+      and d.enqueued_at <= now() - make_interval(mins => ${query.minutes})
+      and d.msg_id > ${query.afterMsgId ?? 0}::bigint
+    order by d.msg_id limit ${query.limit}`.execute(trx);
+  const last = rows.at(-1);
+  return {
+    messages: rows.flatMap((r) =>
+      r.tenant_id && r.aggregate_id
+        ? [{ messageId: Number(r.msg_id), tenantId: r.tenant_id, aggregateId: r.aggregate_id }]
+        : [],
+    ),
+    read: rows.length,
+    lastMsgId: last ? Number(last.msg_id) : null,
+  };
+}
+
+/**
+ * Claims this period of a periodic sweep (jobs.sweep_state): true at most once per `seconds` for
+ * one name, across every instance of the worker. A claim is taken in the caller's transaction.
+ */
+export async function claimSweep(
+  trx: Transaction<unknown>,
+  name: string,
+  seconds: number,
+): Promise<boolean> {
+  const { rows } = await sql`
+    insert into jobs.sweep_state (name, last_run_at) values (${name}, now())
+    on conflict (name) do update set last_run_at = now()
+      where jobs.sweep_state.last_run_at <= now() - make_interval(secs => ${seconds})
+    returning 1`.execute(trx);
+  return rows.length > 0;
+}
+
+/**
+ * Takes one message out of q_dead and sends it, untouched, to the queue it came from: the delete
+ * and the send are in the caller's transaction, so two callers cannot both find it and a failed
+ * send puts it back. Throws NOT_FOUND (not there) or INVALID_STATE_TRANSITION (not replayable).
+ */
+export async function requeueDeadMessage(
+  trx: Transaction<unknown>,
+  messageId: number,
+): Promise<{ queue: string; event: unknown }> {
+  const taken = await sql<{ message: DeadMessage }>`
+    delete from pgmq.q_q_dead where msg_id = ${messageId}::bigint returning message`.execute(trx);
+  const dead = taken.rows[0]?.message;
+  if (!dead) throw new AppError('NOT_FOUND');
+  const queue = dead.queue;
+  if (typeof queue !== 'string' || !QUEUE_NAME.test(queue) || queue === 'q_dead' || !dead.event) {
+    // Rolls the delete back: the message stays where Ops can see it.
+    throw new AppError('INVALID_STATE_TRANSITION', { detail: 'this message cannot be replayed' });
+  }
+  await sql`select pgmq.send(${queue}, ${JSON.stringify(dead.event)}::jsonb)`.execute(trx);
+  return { queue, event: dead.event };
+}
+
 /**
  * OQ-75: moves one message from q_dead back to the queue it came from, once. The delete of the
  * dead message and the send are one transaction: two Ops people replaying at once cannot both
@@ -137,16 +226,7 @@ export async function replayDeadLetter(
   if (!Number.isSafeInteger(messageId) || messageId <= 0) throw new AppError('NOT_FOUND');
 
   await withPlatform(db, { actorType: 'PLATFORM_STAFF', actorId: ctx.actorId }, async (trx) => {
-    const taken = await sql<{ message: DeadMessage }>`
-      delete from pgmq.q_q_dead where msg_id = ${messageId}::bigint returning message`.execute(trx);
-    const dead = taken.rows[0]?.message;
-    if (!dead) throw new AppError('NOT_FOUND');
-    const queue = dead.queue;
-    if (typeof queue !== 'string' || !QUEUE_NAME.test(queue) || queue === 'q_dead' || !dead.event) {
-      // Rolls the delete back: the message stays where Ops can see it.
-      throw new AppError('INVALID_STATE_TRANSITION', { detail: 'this message cannot be replayed' });
-    }
-    await sql`select pgmq.send(${queue}, ${JSON.stringify(dead.event)}::jsonb)`.execute(trx);
+    const { queue, event } = await requeueDeadMessage(trx, messageId);
     await recordPlatformAudit(
       trx as Transaction<AuditDb>,
       { actorType: 'PLATFORM_STAFF', actorId: ctx.actorId },
@@ -159,7 +239,7 @@ export async function replayDeadLetter(
         action: 'jobs.dead_letter_replay',
         targetType: 'dead_letter',
         targetId: String(messageId),
-        after: { queue, tenantId: eventTenant(dead.event) },
+        after: { queue, tenantId: eventTenant(event) },
         reason: why,
       },
     );
