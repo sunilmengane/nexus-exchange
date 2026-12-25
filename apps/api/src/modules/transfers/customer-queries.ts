@@ -17,6 +17,7 @@ import {
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import { sendingProfile } from '../customers';
 import { hasLivePayment, pendingChallenge } from '../payments';
+import { replacedWatchRunning } from '../payouts';
 import type { SettingsService } from '../platform-settings';
 import { quoteLockExpiresAt } from '../pricing';
 import { pinnedRecipient, type PinnedRecipient } from '../recipients';
@@ -94,6 +95,13 @@ async function actionsFor(
 ): Promise<CustomerTransferView['actions']> {
   // BR-TR-12: the money has arrived and the rate moved; the customer chooses (C11-04).
   if (t.status === 'REQUOTE_REQUIRED') return ['ACCEPT_REQUOTE', 'REFUND'];
+  // BR-TR-25, BR-TR-26: a payout that failed or came back: fix the recipient, or take the money back.
+  // No REFUND while a payout reference replaced after "not found" may still be paid (OQ-88 g, I-3).
+  if (t.status === 'PAYOUT_FAILED' || t.status === 'RETURNED') {
+    return (await replacedWatchRunning(trx, ctx.tenantId, t.id))
+      ? ['CORRECT_RECIPIENT']
+      : ['CORRECT_RECIPIENT', 'REFUND'];
+  }
   if (t.status !== 'AWAITING_PAYMENT') return [];
   const live = await hasLivePayment(trx, ctx.tenantId, t.id);
   const cancel: 'CANCEL'[] = live ? [] : ['CANCEL'];

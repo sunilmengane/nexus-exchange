@@ -101,6 +101,10 @@ export const SETTINGS = {
   'payout.bank': bool(true),
   'payout.mwallet': bool(false), // BR-ST-08: Off in prod until OQ-40 (CF-22)
   'payout.cash': bool(false),
+  // P4-04, BR-TR-24: a partner call that takes longer counts as unknown (Placeholder, OQ-88)
+  'payout.call_timeout_seconds': whole('int', 30, { min: 5, max: 120 }),
+  // P4-04 review, OQ-88 g: how long a reference replaced after "not found" is still watched (Placeholder)
+  'payout.late_watch_hours': whole('int', 72, { min: 1, max: 720 }),
   // 2.5 Identity checks
   'kyc.idfirst': bool(true),
   'kyc.live': bool(true),

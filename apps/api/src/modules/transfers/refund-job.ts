@@ -30,6 +30,7 @@ import {
   type RefundRecord,
 } from '../payments';
 import type { ApprovalService } from '../platform-settings';
+import { transferAttempts } from '../payouts';
 import { currentCustomerRate, repriceBasis } from '../pricing';
 import { advanceTransfer } from './advance';
 import { assertRefundable } from './refund';
@@ -242,7 +243,11 @@ async function prepare(
           row.transferId,
           `REFUND_AFTER_FX:${row.transferId}:${row.refundNo}`,
           row.rateAtRefund as string,
-          { fault: 'CUSTOMER', refundFee: await deps.refundFee(trx) },
+          // BR-RF-04: a payout that failed or came back is not the customer's doing here (OQ-88):
+          // everything paid goes back, the position is valued at the refund-day rate.
+          (await transferAttempts(trx, ctx.tenantId, row.transferId)).length > 0
+            ? { fault: 'PROVIDER' }
+            : { fault: 'CUSTOMER', refundFee: await deps.refundFee(trx) },
         )
       : await postRefundBeforeFx(
           trx,

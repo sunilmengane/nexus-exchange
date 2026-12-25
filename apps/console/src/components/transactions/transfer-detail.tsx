@@ -11,6 +11,8 @@ import NextLink from 'next/link';
 import type { ReactNode } from 'react';
 import type { TenantTransferDetail } from '../../lib/api/schemas';
 import { CountryTag, PAY_IN } from './transactions-table';
+import { PayoutAction, type PayoutActionHandler } from './payout-action';
+import { PAYOUT_ACTION_KINDS } from './payout-action-kinds';
 import { RefundTransfer, type RefundAction } from './refund-transfer';
 import { EscalateHold, type EscalateAction } from './escalate-hold';
 import { ReleaseHold, type ReleaseAction, type ReleaseVerify } from './release-hold';
@@ -83,6 +85,7 @@ export function TransferDetail({
   release,
   escalate,
   refund,
+  payoutAction,
   verifyCode,
 }: {
   detail: TenantTransferDetail;
@@ -92,6 +95,8 @@ export function TransferDetail({
   escalate?: EscalateAction;
   /** The server action behind the Refund button (T3-05); the button renders only from `actions`. */
   refund?: RefundAction;
+  /** The server action behind the payout actions (P4-04); each renders only from `actions`. */
+  payoutAction?: PayoutActionHandler;
   /** Checks the emailed step-up code the release asks for (OQ-80). */
   verifyCode?: ReleaseVerify;
   now: Date;
@@ -111,6 +116,17 @@ export function TransferDetail({
       {refund && detail.actions.includes('REFUND') ? (
         <RefundTransfer transferId={detail.id} action={refund} verifyCode={verifyCode} />
       ) : null}
+      {payoutAction
+        ? PAYOUT_ACTION_KINDS.filter((kind) => detail.actions.includes(kind)).map((kind) => (
+            <PayoutAction
+              key={kind}
+              transferId={detail.id}
+              kind={kind}
+              action={payoutAction}
+              verifyCode={verifyCode}
+            />
+          ))
+        : null}
       {detail.refund ? (
         <Alert tone="info" className="mb-4" role="status">
           {t('console.txd.refund.status', { status: detail.refund.status })}

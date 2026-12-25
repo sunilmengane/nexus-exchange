@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { createApp } from '../../app';
 import { mockCard, mockCardTokenise, type CardPort } from '../../modules/integrations';
 import { createIdempotencyStore, type IdempotencyDb } from '../../modules/jobs';
+import type { SwitchResolver } from '../../modules/platform-settings';
 import {
   encryptField,
   ensureTenantDataKey,
@@ -69,6 +70,8 @@ const AUNTY = 'd9000000-0000-4000-8000-000000000003';
 const provider = envKeyProvider(randomBytes(32).toString('base64'));
 let admin: Kysely<unknown>;
 let db: Kysely<unknown>;
+/** Switches a test turns off (rule 10); every other one is on. */
+const switchesOff = new Set<string>();
 let app: ReturnType<typeof createApp>;
 let stepUpSent: ReturnType<typeof recordedStepUp>['sent'];
 /** False in the tests that look at the raw 🔐 refusal; otherwise a refusal is answered like the website does. */
@@ -203,6 +206,11 @@ beforeAll(async () => {
       settings,
       stepUp: recorded.stepUp,
       card,
+      switches: {
+        resolve: async (key: string) =>
+          switchesOff.has(key) ? { enabled: false, disabledBy: 'TENANT' } : { enabled: true },
+        isEnabled: async (key: string) => !switchesOff.has(key),
+      } as unknown as SwitchResolver,
       connectorMode: 'mock',
       keyring: tenantKeyring(provider),
       idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
@@ -1288,5 +1296,192 @@ describe('GET /v1/customer/transfers (C11-01)', () => {
       );
     });
     expect((await detail(waiting)).actions).toEqual(['CANCEL']);
+  });
+});
+
+describe('POST /v1/customer/transfers/{id}/refund-choice (C11-04, M20)', () => {
+  const tunde = PEOPLE.tunde[0];
+  const zed = PEOPLE.zed[0];
+  // Tunde's recipient whose account name the bank confirmed (BR-RC-05), and one it did not.
+  const CHECKED = 'd9000000-0000-4000-8000-000000000011';
+  const CHECKED_VERSION = 'd9100000-0000-4000-8000-000000000011';
+  const SANCTION = 'd9000000-0000-4000-8000-000000000012';
+
+  async function addChecked(id: string, version: string | null, last: string) {
+    const { rows } = await sql<{ wrapped_key: string }>`
+      select wrapped_key from platform.tenant_data_key where tenant_id = ${TENANT}`.execute(admin);
+    const keys = tenantKeys(TENANT, await provider.unwrap(rows[0]?.wrapped_key ?? ''));
+    await sql`insert into recipient.recipient (id, tenant_id, customer_id, status, relationship)
+              values (${id}, ${TENANT}, ${PEOPLE.tunde[3]}, 'VERIFIED', 'FAMILY')`.execute(admin);
+    await sql`insert into recipient.recipient_version (id, tenant_id, recipient_id, version,
+                recipient_type, first_name, last_name, country, currency, payout_method, bank_code,
+                bank_name, account_number, account_last4, name_enquiry_status)
+              values (coalesce(${version}::uuid, gen_random_uuid()), ${TENANT}, ${id}, 1,
+                'INDIVIDUAL', ${encryptField(keys, 'recipient_first_name', 'Ada')},
+                ${encryptField(keys, 'recipient_last_name', last)}, 'NG', 'NGN', 'BANK', '044',
+                'Access Bank', ${encryptField(keys, 'recipient_account_number', '0000000011')},
+                '0011', 'VERIFIED')`.execute(admin);
+  }
+
+  beforeAll(async () => {
+    SETTINGS['payin.card'] = true;
+    SETTINGS['kyc.tier2'] = usd(10_000_000n);
+    await addChecked(CHECKED, CHECKED_VERSION, 'Okafor');
+    await addChecked(SANCTION, null, 'Sanction');
+  });
+
+  /** A $10 transfer to Mama whose payout the bank refused (07 §1.2, moved by the admin). */
+  async function failed(last: [string, string] = ['payoutFailed', 'PAYOUT_FAILED']) {
+    const res = await post(
+      tunde,
+      '/v1/customer/transfers',
+      order(await indicative('1000'), { payInMethod: 'CARD' }),
+      key(),
+    );
+    const id = ((await res.json()) as { id: string }).id;
+    const steps: [string, string][] = [
+      ['payInInitiated', 'PAYMENT_PROCESSING'],
+      ['fundsSettled', 'FUNDS_RECEIVED'],
+      ['startScreening', 'SCREENING'],
+      ['screeningClear', 'READY_FOR_FX'],
+      ['fxBooked', 'FX_BOOKED'],
+      ['submitPayout', 'PAYOUT_SUBMITTED'],
+      ...(last[1] === 'RETURNED' ? ([['payoutSucceeded', 'COMPLETED']] as [string, string][]) : []),
+      last,
+    ];
+    for (const [event, to] of steps) {
+      await sql`update transfer.transfer set status = ${to}, last_event = ${event},
+                  version = version + 1 where id = ${id}::uuid`.execute(admin);
+    }
+    return id;
+  }
+  const row = async (id: string) =>
+    (
+      await sql<{ status: string; recipient_version_id: string }>`
+        select status, recipient_version_id from transfer.transfer where id = ${id}::uuid`.execute(
+        admin,
+      )
+    ).rows[0];
+  const events = async (id: string) =>
+    (
+      await sql<{ event_type: string }>`
+        select event_type from jobs.outbox_event where aggregate_id = ${id}`.execute(admin)
+    ).rows.map((e) => e.event_type);
+  const choose = (who: string, id: string, body: unknown, k: string | undefined = key()) =>
+    rawPost(who, `/v1/customer/transfers/${id}/refund-choice`, body, k);
+
+  it('BR-TR-25 a failed payout offers the two choices from the API actions', async () => {
+    const id = await failed();
+    const res = await app.request(`/v1/customer/transfers/${id}`, {
+      headers: { authorization: `Bearer x.${tunde}.y` },
+    });
+    expect(await res.json()).toMatchObject({ actions: ['CORRECT_RECIPIENT', 'REFUND'] });
+  });
+
+  it('BR-TR-25 REFUND moves the transfer to REFUND_PENDING for the refund job, once per key', async () => {
+    const id = await failed();
+    const k = key();
+    const res = await choose(tunde, id, { choice: 'REFUND' }, k);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id, actions: [] });
+    expect((await row(id))?.status).toBe('REFUND_PENDING');
+    expect((await choose(tunde, id, { choice: 'REFUND' }, k)).status).toBe(200);
+    expect((await events(id)).filter((e) => e === 'transfer.refund')).toHaveLength(1);
+  });
+
+  it('BR-TR-25 CORRECT_RECIPIENT pins the new, name-checked recipient and returns to FX_BOOKED', async () => {
+    const id = await failed();
+    const res = await choose(tunde, id, { choice: 'CORRECT_RECIPIENT', recipientId: CHECKED });
+    expect(res.status).toBe(200);
+    expect(await row(id)).toEqual({ status: 'FX_BOOKED', recipient_version_id: CHECKED_VERSION });
+    expect(await events(id)).toContain('transfer.recipient_corrected');
+  });
+
+  it('BR-TR-26 a returned payout reopens the same choices', async () => {
+    const id = await failed(['payoutReturned', 'RETURNED']);
+    const res = await choose(tunde, id, { choice: 'CORRECT_RECIPIENT', recipientId: CHECKED });
+    expect(res.status).toBe(200);
+    expect((await row(id))?.status).toBe('FX_BOOKED');
+  });
+
+  it('rule 12 a recipient that cannot be used is a 400 that never says why; nothing moves', async () => {
+    const id = await failed();
+    // Not name-checked (Mama), another customer's (Aunty).
+    for (const recipientId of [MAMA, AUNTY]) {
+      const res = await choose(tunde, id, { choice: 'CORRECT_RECIPIENT', recipientId });
+      const body = await res.text();
+      expect([res.status, body]).toEqual([400, expect.stringContaining('RECIPIENT_NOT_USABLE')]);
+      expect(body).not.toMatch(/sanction|screen|match|compliance|name check/i);
+    }
+    expect((await row(id))?.status).toBe('PAYOUT_FAILED');
+  });
+
+  it('rule 12 a recipient that will screen as a match is accepted like any other: the worker screens it, the customer learns nothing', async () => {
+    const id = await failed();
+    const res = await choose(tunde, id, { choice: 'CORRECT_RECIPIENT', recipientId: SANCTION });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { customerStatus: { label: string } };
+    // The recipient's own name is in the body; nothing else says anything about a check.
+    expect(JSON.stringify({ ...body, recipient: null })).not.toMatch(
+      /sanction|screen|match|compliance|review/i,
+    );
+    expect(body.customerStatus.label).toBe('processing');
+    expect((await row(id))?.status).toBe('FX_BOOKED');
+  });
+
+  it('EC-PO-01 rule 10 a correction needs the payout method switched on; the list M20 offers follows the same checks', async () => {
+    const id = await failed();
+    const list = async () => {
+      const res = await app.request(`/v1/customer/transfers/${id}/correction-recipients`, {
+        headers: { authorization: `Bearer x.${tunde}.y` },
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { data: { id: string }[] }).data.map((r) => r.id).sort();
+    };
+    // Name-checked, Tunde's own, same corridor: not Mama (the one that failed, not name-checked),
+    // not Aunty (another customer's).
+    expect(await list()).toEqual([CHECKED, SANCTION].sort());
+    switchesOff.add('payout.bank');
+    try {
+      expect(await list()).toEqual([]);
+      const res = await choose(tunde, id, { choice: 'CORRECT_RECIPIENT', recipientId: CHECKED });
+      expect(res.status).toBe(400);
+      expect((await row(id))?.status).toBe('PAYOUT_FAILED');
+    } finally {
+      switchesOff.delete('payout.bank');
+    }
+    // Another customer's transfer is a 404; one with nothing to correct lists nobody.
+    const other = await app.request(`/v1/customer/transfers/${id}/correction-recipients`, {
+      headers: { authorization: `Bearer x.${zed}.y` },
+    });
+    expect(other.status).toBe(404);
+  });
+
+  it('the body, the key, the owner and the state are checked', async () => {
+    const id = await failed();
+    for (const body of [
+      { choice: 'REFUND', recipientId: CHECKED },
+      { choice: 'CORRECT_RECIPIENT' },
+      { choice: 'TOP_UP' },
+    ]) {
+      expect((await choose(tunde, id, body)).status).toBe(400);
+    }
+    const keyless = await rawPost(tunde, `/v1/customer/transfers/${id}/refund-choice`, {
+      choice: 'REFUND',
+    });
+    expect(keyless.status).toBe(400);
+    const other = await choose(zed, id, { choice: 'REFUND' });
+    expect([other.status, await codeOf(other)]).toEqual([404, 'NOT_FOUND']);
+    expect((await row(id))?.status).toBe('PAYOUT_FAILED');
+    // A transfer whose payout did not fail has nothing to choose.
+    const res = await post(
+      tunde,
+      '/v1/customer/transfers',
+      order(await indicative('1000'), { payInMethod: 'CARD' }),
+      key(),
+    );
+    const fresh = ((await res.json()) as { id: string }).id;
+    const refused = await choose(tunde, fresh, { choice: 'REFUND' });
+    expect([refused.status, await codeOf(refused)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
   });
 });

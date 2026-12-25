@@ -6,9 +6,12 @@ export { screenSubjects, type CheckOutcome, type SubjectsResult } from './screen
 export {
   checkOutcome,
   decideHold,
+  recipientCheck,
   recordCheck,
+  recordRecipientCheck,
   screeningCleared,
   screeningDecidable,
+  type RecipientCheck,
 } from './transfer-check';
 export {
   FIRST_LINE_PERMISSION,

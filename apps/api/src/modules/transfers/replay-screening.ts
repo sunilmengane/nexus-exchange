@@ -13,9 +13,16 @@
 import type { Transaction } from '@nexus/db';
 import { sql } from '@nexus/db';
 import { recordAudit, type AuditDb } from '../audit';
-import { caseAlert, claimScreeningReplay, openCase, transfersWithoutOpenCase } from '../compliance';
+import {
+  caseAlert,
+  claimScreeningReplay,
+  openCase,
+  screeningDecidable,
+  transfersWithoutOpenCase,
+} from '../compliance';
 import { TIMER_QUEUE, claimSweep, deadMessagesDue, requeueDeadMessage } from '../jobs';
 import { readSetting } from '../platform-settings';
+import { correctedRecipient } from './corrected-recipient';
 import { SCREENING_EVENTS } from './screen-transfer';
 
 export interface ReplayScreeningDeps {
@@ -135,8 +142,14 @@ export async function openMissingCases(
   for (;;) {
     const held = await deps.transaction(async (trx) => {
       const { rows } = await sql<{ id: string; tenant_id: string }>`
-        select id, tenant_id from transfer.transfer
-        where status in ('ON_HOLD', 'FROZEN') and id > ${after}::uuid
+        select id, tenant_id from transfer.transfer t
+        where (status in ('ON_HOLD', 'FROZEN')
+               -- A corrected recipient may hold the payout at FX_BOOKED (OQ-88 n): looked at below.
+               or (status = 'FX_BOOKED' and exists (
+                     select 1 from transfer.transfer_status_history h
+                     where h.transfer_id = t.id and h.tenant_id = t.tenant_id
+                       and h.event = 'recipientCorrected')))
+          and id > ${after}::uuid
           ${deps.tenantId ? sql`and tenant_id = ${deps.tenantId}::uuid` : sql``}
         order by id limit ${HOLD_BATCH}`.execute(trx);
       return rows;
@@ -155,14 +168,25 @@ export async function openMissingCases(
           trx,
         );
         const t = rows[0];
-        if (!t || (t.status !== 'ON_HOLD' && t.status !== 'FROZEN')) return false;
-        const c = await openCase(
-          trx,
-          { tenantId: m.tenantId, actorType: 'SYSTEM', actorId: null },
-          m.transferId,
-          'SCREENING_HIT',
-          { ref: t.ref, frozen: t.status === 'FROZEN' },
-        );
+        if (!t) return false;
+        const system = { tenantId: m.tenantId, actorType: 'SYSTEM' as const, actorId: null };
+        if (t.status === 'FX_BOOKED') {
+          // Only a corrected recipient's match a person can decide now (complete, undecided).
+          const corrected = await correctedRecipient(trx, m.tenantId, m.transferId);
+          if (!corrected || !(await screeningDecidable(trx, m.tenantId, m.transferId, corrected))) {
+            return false;
+          }
+          const c = await openCase(trx, system, m.transferId, 'SCREENING_HIT', {
+            ref: t.ref,
+            correctedRecipientVersionId: corrected.recipientVersionId,
+          });
+          return c.created;
+        }
+        if (t.status !== 'ON_HOLD' && t.status !== 'FROZEN') return false;
+        const c = await openCase(trx, system, m.transferId, 'SCREENING_HIT', {
+          ref: t.ref,
+          frozen: t.status === 'FROZEN',
+        });
         return c.created;
       });
       if (made) {

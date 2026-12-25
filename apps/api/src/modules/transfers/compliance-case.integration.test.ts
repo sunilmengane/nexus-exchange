@@ -548,6 +548,42 @@ describe('compliance case (P8-03)', () => {
     expect(await eventTypes(caseId)).toEqual(['OPENED', 'RESCREEN', 'RESCREEN', 'DECISION']);
   });
 
+  it('P4-04 I-3 a corrected recipient\u2019s check beside the transfer\u2019s own: the case reads and re-screens only its own check', async () => {
+    const id = await funded();
+    const half = consumerWith({
+      screenPerson: async (req) => {
+        if (req.ref.endsWith(':RECIPIENT')) throw new Error('provider timeout');
+        return { outcome: 'POTENTIAL_MATCH' };
+      },
+    });
+    await work(half);
+    // A corrected recipient's check of its own (P4-04), still incomplete: a second row.
+    const corrected = randomUUID();
+    await sql`insert into compliance.transfer_check (tenant_id, transfer_id, recipient_version_id,
+                outcome, complete)
+              values (${T}, ${id}::uuid, ${corrected}::uuid, 'POTENTIAL_MATCH', false)`.execute(
+      admin,
+    );
+    const { id: caseId } = await theCase(id);
+    const deps = (screening: ScreeningPort) => ({
+      screening,
+      keys: async () => keys,
+      transaction: <R>(fn: (trx: Transaction<unknown>) => Promise<R>) =>
+        platform.transaction().execute(fn),
+    });
+    expect(await rescreen(deps(recording), mlro(), id)).toEqual({ complete: true });
+    const rows = await sql<{ version: string | null; complete: boolean }>`
+      select recipient_version_id as version, complete from compliance.transfer_check
+      where transfer_id = ${id}::uuid order by recipient_version_id nulls first`.execute(admin);
+    // The transfer's own check is complete; the corrected recipient's is left as it was.
+    expect(rows.rows).toEqual([
+      { version: null, complete: true },
+      { version: corrected, complete: false },
+    ]);
+    await decideAsPlatform(mlro(), caseId, 'RELEASE', 'Both are different people');
+    expect(await status(id)).toBe('READY_FOR_FX');
+  });
+
   it('SLA breach of the MLRO clock raises an alert once, not again, and not for a case that is closed', async () => {
     await setMode('STATUS_ONLY');
     try {

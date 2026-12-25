@@ -50,6 +50,12 @@ export interface CaseRecord {
   readonly createdAt: string;
   /** True when someone could not be screened: the hold cannot be released until it is re-screened (OQ-76). */
   readonly incomplete: boolean;
+  /**
+   * Set when the case is about a corrected recipient's screening match (BR-TR-25, OQ-88 n): the
+   * recipient version its check is for. The transfer waits at FX_BOOKED, not ON_HOLD. Null on the
+   * tenant pool (rule 12).
+   */
+  readonly correctedRecipientVersionId: string | null;
 }
 
 export interface CaseEventRecord {
@@ -79,6 +85,7 @@ interface CaseRow {
   decided_at: Date | null;
   created_at: Date;
   incomplete: boolean | null;
+  recipient_version_id: string | null;
 }
 
 /**
@@ -92,8 +99,11 @@ const selectCase = (pool: CasePool) => sql`
          c.frozen, c.sla_due_at, c.sla_alerted_at, c.decision,
          ${pool === 'platform' ? sql`c.decision_rationale` : sql`null::text`} as decision_rationale,
          c.decided_by, c.decided_at, c.created_at,
+         ${pool === 'platform' ? sql`c.recipient_version_id` : sql`null::uuid`} as recipient_version_id,
          (select not k.complete from compliance.transfer_check k
-          where k.transfer_id = c.transfer_id and k.tenant_id = c.tenant_id) as incomplete
+          where k.transfer_id = c.transfer_id and k.tenant_id = c.tenant_id
+            -- The transfer's own check: a corrected recipient's checks are rows of their own (I-3).
+            and k.recipient_version_id is null) as incomplete
   from compliance.case c`;
 const SELECT = selectCase('platform');
 
@@ -122,6 +132,7 @@ const record = (r: CaseRow): CaseRecord => ({
   decidedAt: r.decided_at?.toISOString() ?? null,
   createdAt: r.created_at.toISOString(),
   incomplete: r.incomplete ?? false,
+  correctedRecipientVersionId: r.recipient_version_id,
 });
 
 const META = { requestId: 'compliance.case', ip: null, userAgent: null } as const;
@@ -223,25 +234,35 @@ async function queueClockCheck(
 /**
  * Opens the case for a transfer that has just been put on hold, in the transaction of that move.
  * Exactly one case is open per held transfer: a second call returns the one that exists. Who
- * decides first depends on the tenant (CF-08): its own first line, or the MLRO.
+ * decides first depends on the tenant (CF-08): its own first line, or the MLRO. A corrected
+ * recipient's match (`correctedRecipientVersionId`, BR-TR-25) is a potential sanctions hit the MLRO alone
+ * clears (EC-CO-06): its case starts at MLRO level, on the MLRO clock.
  */
 export async function openCase(
   trx: Transaction<unknown>,
   ctx: TenantContext,
   transferId: string,
   source: CaseSource,
-  transfer: { readonly ref: string; readonly frozen?: boolean },
+  transfer: {
+    readonly ref: string;
+    readonly frozen?: boolean;
+    /** A corrected recipient's match (BR-TR-25): the recipient version the case is about. */
+    readonly correctedRecipientVersionId?: string;
+  },
 ): Promise<{ id: string; level: CaseLevel; created: boolean }> {
   // A frozen transfer is the MLRO's whatever the tenant does (only the MLRO unfreezes).
   const frozen = transfer.frozen === true;
+  const corrected = transfer.correctedRecipientVersionId ?? null;
   const level: CaseLevel =
-    !frozen && (await complianceModeOf(trx, ctx.tenantId)) === 'FIRST_LINE' ? 'FIRST_LINE' : 'MLRO';
+    !frozen && !corrected && (await complianceModeOf(trx, ctx.tenantId)) === 'FIRST_LINE'
+      ? 'FIRST_LINE'
+      : 'MLRO';
   const hours = await slaHours(trx, level);
   const made = await sql<{ id: string }>`
     insert into compliance.case (tenant_id, transfer_id, transfer_ref, source, level, frozen,
-                                 sla_due_at)
+                                 sla_due_at, recipient_version_id)
     values (${ctx.tenantId}::uuid, ${transferId}::uuid, ${transfer.ref}, ${source}, ${level},
-            ${frozen}, now() + make_interval(hours => ${hours}))
+            ${frozen}, now() + make_interval(hours => ${hours}), ${corrected}::uuid)
     on conflict (tenant_id, transfer_id) where status <> 'CLOSED' do nothing
     returning id`.execute(trx);
   const id = made.rows[0]?.id;
@@ -506,9 +527,8 @@ export async function markScreeningComplete(
 ): Promise<void> {
   await sql`
     update compliance.transfer_check set complete = true
-    where transfer_id = ${transferId}::uuid and tenant_id = ${ctx.tenantId}::uuid and not complete`.execute(
-    trx,
-  );
+    where transfer_id = ${transferId}::uuid and tenant_id = ${ctx.tenantId}::uuid and not complete
+      and recipient_version_id is null`.execute(trx);
 }
 
 /**

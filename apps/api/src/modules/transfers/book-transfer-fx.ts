@@ -7,16 +7,20 @@
 //      P-03 and FX_BOOKED.
 // The fx module books and posts; this moves the transfer (08 §4). A provider that cannot say throws,
 // so the message is retried (then dead-lettered with an alert) and asked again. A refused booking
-// leaves the transfer READY_FOR_FX with an alert: nothing retries it by itself (OQ-77).
+// leaves the transfer READY_FOR_FX with an alert: nothing retries it by itself. A person asks for
+// ONE re-book (transfer.fx_rebook_requested), which buys again under a new reference `FX-{id}-2`
+// (OQ-77a); a second refusal is final until Ops decides what else to do.
 import type { TenantContext, Transaction } from '@nexus/db';
 import { screeningCleared } from '../compliance';
 import {
+  MAX_FX_ATTEMPTS,
   allocateTrade,
   executeTrade,
   findTrade,
   fxClientRef,
   recordTradeResult,
   requestTrade,
+  type FxTrade,
 } from '../fx';
 import type { FxTradePort } from '../integrations';
 import { quoteRevenue } from '../pricing';
@@ -26,7 +30,11 @@ import { transferForFx, type TransferForFx } from './for-fx';
 export interface FxBookingEvent {
   readonly tenant_id: string | null;
   readonly aggregate_id: string;
+  /** transfer.fx_rebook_requested asks for the one re-book (OQ-77a). */
+  readonly event_type?: string;
 }
+
+export const FX_REBOOK_EVENT = 'transfer.fx_rebook_requested';
 
 export interface BookTransferFxDeps {
   readonly trades: FxTradePort;
@@ -73,13 +81,34 @@ async function deferredRevenue(
 }
 
 /** Step 1. Returns the trade to take to the provider, or null when there is nothing to do. */
-async function start(deps: BookTransferFxDeps, ctx: TenantContext, transferId: string) {
+async function start(
+  deps: BookTransferFxDeps,
+  ctx: TenantContext,
+  transferId: string,
+  rebook: boolean,
+) {
   return deps.transaction(async (trx) => {
     const { tenantId } = ctx;
     const t = await transferForFx(trx, tenantId, transferId);
     if (!t) throw new Error('fx: no such transfer');
-    const clientRef = fxClientRef(transferId);
-    const existing = await findTrade(trx, clientRef);
+    // The trade in charge is the newest one; only a refused one, and only on a person's request,
+    // is followed by another (OQ-77a). Every reference is asked for before one is made.
+    let attempt = 1;
+    let existing: FxTrade | null = await findTrade(trx, fxClientRef(transferId, 1));
+    for (let n = 2; n <= MAX_FX_ATTEMPTS; n++) {
+      const later = await findTrade(trx, fxClientRef(transferId, n));
+      if (later) {
+        attempt = n;
+        existing = later;
+      }
+    }
+    if (rebook && existing?.status === 'FAILED' && attempt < MAX_FX_ATTEMPTS) {
+      attempt += 1;
+      existing = null;
+    } else if (rebook && existing?.status === 'FAILED') {
+      alert('fx.rebook_refused_once', tenantId, transferId);
+    }
+    const clientRef = fxClientRef(transferId, attempt);
     if (existing && existing.status !== 'REQUESTED') return null;
     const cleared = await mayBuy(trx, tenantId, transferId, t);
     // A request already on file is followed up even if the transfer has moved on since.
@@ -110,7 +139,7 @@ export async function bookTransferFx(
   const transferId = event.aggregate_id;
   const ctx: TenantContext = { tenantId, actorType: 'SYSTEM', actorId: null };
 
-  const step = await start(deps, ctx, transferId);
+  const step = await start(deps, ctx, transferId, event.event_type === FX_REBOOK_EVENT);
   if (!step) return;
 
   const result = await executeTrade(deps.trades, step.trade, step.mayBook);

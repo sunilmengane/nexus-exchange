@@ -728,7 +728,7 @@ describe('BR-RF-06 refusals', () => {
     expect(await lines(id, 'REFUND_BEFORE_FX')).toEqual([]);
   });
 
-  it('a transfer whose payout is in flight, unknown or paid is not refunded (rule 7, BR-TR-24)', async () => {
+  it('a transfer whose payout is in flight, unknown or paid is not refunded, one whose payout ended may be (rule 7, BR-TR-24, BR-TR-25)', async () => {
     const base = {
       fx_booked_at: new Date(),
       pay_in_method: 'CARD',
@@ -736,15 +736,16 @@ describe('BR-RF-06 refusals', () => {
     } as const;
     const refundPending = { ...base, status: 'REFUND_PENDING' } as const;
     expect(isRefundBlocked(refundPending, [], 'STAFF', 1n)).toBe(false);
-    for (const attempt of [
-      'SUBMITTING',
-      'SUBMITTED',
-      'PENDING_CONFIRMATION',
-      'SUCCEEDED',
-      'RETURNED',
-      'FAILED',
-    ]) {
+    for (const attempt of ['SUBMITTING', 'SUBMITTED', 'PENDING_CONFIRMATION', 'SUCCEEDED']) {
       expect(isRefundBlocked(refundPending, [attempt], 'STAFF', 1n)).toBe(true);
+      // An earlier attempt that ended does not open the door while a later one is open or paid.
+      expect(isRefundBlocked(refundPending, ['FAILED', attempt], 'SYSTEM', 1n)).toBe(true);
+    }
+    // P4-04, BR-TR-25, BR-TR-26: once every attempt ended (failed, or returned after it was paid)
+    // the money may go back, also on the customer's own choice after FX.
+    for (const ended of [['FAILED'], ['RETURNED'], ['FAILED', 'RETURNED']]) {
+      expect(isRefundBlocked(refundPending, ended, 'STAFF', 1n)).toBe(false);
+      expect(isRefundBlocked(refundPending, ended, 'SYSTEM', 1n)).toBe(false);
     }
     for (const status of [
       'COMPLETED',

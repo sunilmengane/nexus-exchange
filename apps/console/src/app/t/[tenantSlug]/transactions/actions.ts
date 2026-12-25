@@ -8,6 +8,7 @@ import type { StepUpResult } from '@nexus/web-auth/step-up-result';
 import { transfersSource } from '../../../../lib/api/transfers-source';
 import type { ReleaseState } from '../../../../components/transactions/release-hold';
 import type { RefundState } from '../../../../components/transactions/refund-transfer';
+import type { PayoutActionState } from '../../../../components/transactions/payout-action';
 import type { EscalateState } from '../../../../components/transactions/escalate-hold';
 
 const input = z.object({
@@ -95,4 +96,42 @@ export async function refundTransfer(_previous: RefundState, form: FormData): Pr
   }
   revalidatePath('/t/[tenantSlug]/transactions', 'page');
   return { error: null, refunded: true };
+}
+
+/** The API path of each payout action the panel offers (P4-04). */
+const PAYOUT_PATHS = {
+  RETRY_PAYOUT: 'retry-payout',
+  REBOOK_FX: 'rebook-fx',
+  PAYOUT_NOT_FOUND: 'payout-not-found',
+} as const;
+
+/** P4-04: an Ops action on a payout or a currency purchase. The API decides everything. */
+export async function payoutTransferAction(
+  _previous: PayoutActionState,
+  form: FormData,
+): Promise<PayoutActionState> {
+  const parsed = input
+    .extend({ kind: z.enum(['RETRY_PAYOUT', 'REBOOK_FX', 'PAYOUT_NOT_FOUND']) })
+    .safeParse({
+      transferId: form.get('transferId'),
+      kind: form.get('kind'),
+      idempotencyKey: form.get('idempotencyKey'),
+      reason: form.get('reason'),
+      stepUpToken: form.get('stepUpToken') || undefined,
+    });
+  if (!parsed.success) return { error: 'reason' };
+  const outcome = await transfersSource().payoutAction(
+    parsed.data.transferId,
+    PAYOUT_PATHS[parsed.data.kind],
+    parsed.data.reason,
+    parsed.data.idempotencyKey,
+    parsed.data.stepUpToken,
+  );
+  if (!outcome.ok) {
+    return outcome.error === 'stepUp'
+      ? { error: 'stepUp', challengeId: outcome.challengeId }
+      : { error: outcome.error };
+  }
+  revalidatePath('/t/[tenantSlug]/transactions', 'page');
+  return { error: null, done: true };
 }

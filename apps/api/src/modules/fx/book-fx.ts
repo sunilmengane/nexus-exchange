@@ -24,7 +24,15 @@ export interface FxTrade {
   readonly buy: Money;
 }
 
-export const fxClientRef = (transferId: string) => `FX-${transferId}`;
+/**
+ * Our reference for a trade (rule 5). The first booking keeps `FX-{id}`; the one re-book after a
+ * refusal (OQ-77a) is `FX-{id}-2`, a NEW reference, so the first is never reused.
+ */
+export const fxClientRef = (transferId: string, attempt = 1) =>
+  attempt === 1 ? `FX-${transferId}` : `FX-${transferId}-${attempt}`;
+
+/** A transfer's currency is bought at most this many times: the booking and one re-book. */
+export const MAX_FX_ATTEMPTS = 2;
 
 /** The trade for a reference, row locked, or null. */
 export async function findTrade(

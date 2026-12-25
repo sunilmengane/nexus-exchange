@@ -28,6 +28,7 @@ import {
   handlePaymentEvent,
   onRefundApproval,
   applyRefundCallback,
+  applyPayoutNotFound,
   applyUnmatchedRefundCallback,
   pollRefund,
   refundUnmatched,
@@ -170,7 +171,12 @@ export function fxBookingConsumer(deps: { trades: () => FxTradePort }): RunConsu
     name: 'fx.book',
     queue: 'q_transfer_steps',
     // Every way into READY_FOR_FX (07 §1.2).
-    eventTypes: ['transfer.screening_clear', 'transfer.release', 'transfer.unfreeze'],
+    eventTypes: [
+      'transfer.screening_clear',
+      'transfer.release',
+      'transfer.unfreeze',
+      'transfer.fx_rebook_requested',
+    ],
     run: (event, db) =>
       bookTransferFx(
         {
@@ -211,7 +217,7 @@ export function timerConsumer(): HandleConsumer {
 /** A status check is a delayed message (rule 6): P4-03 timers will replace this. */
 export async function schedulePayoutPoll(
   trx: Transaction<unknown>,
-  { tenantId, transferId, attemptId, poll }: PayoutPollRef,
+  { tenantId, transferId, attemptId, poll, kind, seen }: PayoutPollRef,
   delaySeconds: number,
 ): Promise<void> {
   const message = {
@@ -220,7 +226,7 @@ export async function schedulePayoutPoll(
     tenant_id: tenantId,
     aggregate_type: 'transfer',
     aggregate_id: transferId,
-    payload: { attemptId, poll },
+    payload: { attemptId, poll, ...(kind ? { kind } : {}), ...(seen ? { seen } : {}) },
     created_at: new Date().toISOString(),
   };
   await sql`select pgmq.send('q_payout_poll', ${JSON.stringify(message)}::jsonb,
@@ -230,6 +236,8 @@ export async function schedulePayoutPoll(
 interface PayoutConsumerDeps {
   payouts: () => PayoutPort;
   keyring: () => TenantKeyring;
+  /** Screens a recipient the customer corrected a failed payout to (BR-TR-25). */
+  screening?: () => ScreeningPort;
   /** Test seam. */
   now?: () => number;
 }
@@ -238,17 +246,62 @@ const payOutDeps = (deps: PayoutConsumerDeps, db: Kysely<unknown>): PayOutDeps =
   payouts: deps.payouts(),
   keys: (trx, tenantId) => deps.keyring().forTenant(trx, tenantId),
   schedulePoll: schedulePayoutPoll,
+  callTimeoutSeconds: (trx) => readSetting(trx, 'payout.call_timeout_seconds'),
+  lateWatchHours: (trx) => readSetting(trx, 'payout.late_watch_hours'),
   transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
+  // Lazy: the port is built only when a corrected recipient is screened again.
+  ...(deps.screening ? { screening: deps.screening } : {}),
   ...(deps.now ? { now: deps.now } : {}),
 });
 
-/** A transfer whose currency is bought is paid to the recipient (10 §3 P-05, P-06). */
+/**
+ * A transfer whose currency is bought is paid to the recipient (10 §3 P-05, P-06): the first time,
+ * and again only when the state machine moved it back to FX_BOOKED (a corrected recipient, a
+ * partner that has no such payout, liquidity restored) or Ops asked for a retry (BR-TR-25).
+ */
+export const PAYOUT_START_EVENTS = [
+  'transfer.fx_booked',
+  'transfer.recipient_corrected',
+  'transfer.partner_says_not_found',
+  'transfer.liquidity_restored',
+  'transfer.payout_retry_requested',
+] as const;
+
 export function payoutConsumer(deps: PayoutConsumerDeps): RunConsumer {
   return {
     name: 'payout.submit',
     queue: 'q_transfer_steps',
-    eventTypes: ['transfer.fx_booked'],
+    eventTypes: PAYOUT_START_EVENTS,
     run: (event, db) => payOutTransfer(payOutDeps(deps, db), event),
+  };
+}
+
+/**
+ * The second person approved a "the partner has no such payout" request (Review-4, BR-TR-24): the
+ * partner is asked once more by our reference, and only a clear "not found" lets a new attempt go.
+ */
+export function payoutNotFoundConsumer(deps: PayoutConsumerDeps): RunConsumer {
+  return {
+    name: 'payout.not-found',
+    queue: 'q_transfer_steps',
+    eventTypes: ['approval.approved'],
+    run: (event, db) =>
+      applyPayoutNotFound(
+        {
+          payouts: deps.payouts(),
+          // Only get, markApplied and lapse are used here; a request is never made by the job.
+          approvals: createApprovalService({
+            settings: {
+              get: () => Promise.reject(new Error('not used by the payout job')),
+            } as unknown as SettingsService,
+          }),
+          transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
+          schedulePoll: schedulePayoutPoll,
+          callTimeoutSeconds: (trx) => readSetting(trx, 'payout.call_timeout_seconds'),
+          ...(deps.now ? { now: () => new Date(deps.now?.() ?? Date.now()) } : {}),
+        },
+        event,
+      ),
   };
 }
 
@@ -466,8 +519,13 @@ export const consumers: readonly Consumer[] = [
   fxBookingConsumer({
     trades: () => (workerTrades ??= fxTradePort(process.env.CONNECTOR_MODE)),
   }),
-  payoutConsumer({ payouts: payoutsFromEnv, keyring: keyringFromEnv }),
+  payoutConsumer({
+    payouts: payoutsFromEnv,
+    keyring: keyringFromEnv,
+    screening: () => screeningPort(process.env.CONNECTOR_MODE),
+  }),
   payoutPollConsumer({ payouts: payoutsFromEnv, keyring: keyringFromEnv }),
+  payoutNotFoundConsumer({ payouts: payoutsFromEnv, keyring: keyringFromEnv }),
   refundStartConsumer(),
   refundApprovalConsumer(),
   refundExecuteConsumer(refundDeps),

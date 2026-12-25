@@ -132,6 +132,8 @@ function quotesOrNothing(
             connectorMode: env.CONNECTOR_MODE,
             idempotency: createIdempotencyStore(database as unknown as Kysely<IdempotencyDb>),
             ...(stepUp ? { stepUp } : {}),
+            // C11-04: a correction keeps a payout method only while its switch is on (rule 10).
+            ...(switches ? { switches } : {}),
           },
         }
       : {}),

@@ -21,9 +21,14 @@ import {
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import type { TenantKeys } from '../../security';
 import { customerSummaries, type CustomerSummary } from '../customers';
+import { rebookPossible } from '../fx';
 import { openRefund, paymentCard } from '../payments';
 import { transferAttempts, type AttemptRecord } from '../payouts';
+import { approvalOpen } from '../platform-settings';
 import { quoteRevenue } from '../pricing';
+// 07 §1.2: not before two hours of not knowing (the same figure the request itself checks).
+import { NOT_FOUND_AFTER_MS } from './payout-failure';
+import { holdDecidable } from './corrected-recipient';
 import { pinnedRecipients, recipientNameChecked, type PinnedRecipient } from '../recipients';
 
 export const TENANT_TRANSFER_FILTERS = [
@@ -78,6 +83,19 @@ export interface TimelineStep {
   readonly actor: { type: 'CUSTOMER' | 'STAFF' | 'SYSTEM' | 'PARTNER'; name: string | null };
 }
 
+/** What staff can do now (rule 14): the API renders its buttons from this list. */
+export type TenantAction =
+  | 'RELEASE'
+  /** Hand the transfer's review on to the MLRO (P8-03). */
+  | 'ESCALATE'
+  | 'REFUND'
+  /** The payout can be tried again (liquidity came back, or it was held back). */
+  | 'RETRY_PAYOUT'
+  /** The currency can be bought again, once, after the provider refused (OQ-77a). */
+  | 'REBOOK_FX'
+  /** The partner says it has no such payout; a second person may let a new attempt go. */
+  | 'PAYOUT_NOT_FOUND';
+
 export interface TenantTransferDetail extends TenantTransfer {
   readonly recipient: TenantTransfer['recipient'] & {
     accountMasked: string;
@@ -103,7 +121,7 @@ export interface TenantTransferDetail extends TenantTransfer {
   }[];
   readonly compliance: { status: StaffComplianceStatus; caseRef: string | null };
   /** Staff actions the API would accept now for this caller (rule 14). */
-  actions: ('RELEASE' | 'ESCALATE' | 'REFUND')[];
+  actions: TenantAction[];
   /** The refund of this transfer, if one was started (staff see its status, never a reason). */
   readonly refund: { status: string; attempt: number } | null;
 }
@@ -311,6 +329,41 @@ function refundOffered(
   );
 }
 
+/** Staff actions for the payout and the currency purchase (P4-04, OQ-77a), for a caller who may act. */
+async function payoutActions(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  t: Row,
+  attempts: readonly AttemptRecord[],
+  /** A corrected recipient's screening holds the payout: a person releases it, a retry cannot. */
+  held: boolean,
+): Promise<TenantAction[]> {
+  const last = attempts.at(-1);
+  const out: TenantAction[] = [];
+  if (t.status === 'AWAITING_LIQUIDITY') out.push('RETRY_PAYOUT');
+  // Held back before any attempt, or the last one ended and the transfer is waiting again.
+  if (
+    t.status === 'FX_BOOKED' &&
+    !held &&
+    (!last || last.status === 'FAILED' || last.status === 'RETURNED')
+  ) {
+    out.push('RETRY_PAYOUT');
+  }
+  if (t.status === 'READY_FOR_FX' && (await rebookPossible(trx, tenantId, t.id)))
+    out.push('REBOOK_FX');
+  if (
+    t.status === 'PAYOUT_PENDING_CONFIRMATION' &&
+    last?.status === 'PENDING_CONFIRMATION' &&
+    last.pendingSince &&
+    Date.now() - last.pendingSince.getTime() >= NOT_FOUND_AFTER_MS &&
+    // One open request per transfer (I-1): not offered again while one waits or is being applied.
+    !(await approvalOpen(trx, tenantId, 'PAYOUT_NOT_FOUND', { type: 'transfer', id: t.id }))
+  ) {
+    out.push('PAYOUT_NOT_FOUND');
+  }
+  return out;
+}
+
 /** GET /v1/tenant/transfers/{id}. Null when unknown or another tenant's. */
 export async function getTenantTransfer(
   trx: Transaction<unknown>,
@@ -343,6 +396,7 @@ export async function getTenantTransfer(
     : null;
   const refund = await openRefund(trx, ctx.tenantId, t.id);
   const nameChecked = await recipientNameChecked(trx, ctx.tenantId, t.recipient_version_id);
+  const held = await holdDecidable(trx, ctx.tenantId, t.id, t.status);
 
   const base = item(t, customer, recipient);
   const money = (minor: string | bigint): MoneyJson => ({
@@ -374,14 +428,21 @@ export async function getTenantTransfer(
     },
     timeline: timelineOf(history.rows, customer.name, attempts.at(-1)?.partner ?? null),
     payoutAttempts: attempts.map(attemptView),
-    compliance: { status: staffComplianceStatus(t.status), caseRef: null },
+    // A corrected recipient's match waits at FX_BOOKED but reads like any hold (rule 12): In review.
+    compliance: {
+      status: held && t.status === 'FX_BOOKED' ? 'IN_REVIEW' : staffComplianceStatus(t.status),
+      caseRef: null,
+    },
     // Only a screening hold (ON_HOLD): a freeze reads as a hold to staff but is not released here.
-    // The route keeps each of RELEASE and ESCALATE only while the transfer's case allows it.
+    // The route keeps each of RELEASE and ESCALATE only while the transfer's case allows it. A
+    // corrected recipient's match (FX_BOOKED, OQ-88 n) is the MLRO's alone (EC-CO-06): it is not
+    // offered here, and it holds back RETRY_PAYOUT.
     actions: [
       ...(canRelease && t.status === 'ON_HOLD' ? (['RELEASE', 'ESCALATE'] as const) : []),
       ...(canRefund && refundOffered(t.status, attempts.length, refund)
         ? (['REFUND'] as const)
         : []),
+      ...(canRefund ? await payoutActions(trx, ctx.tenantId, t, attempts, held) : []),
     ],
     refund: refund ? { status: refund.status, attempt: refund.attempt } : null,
   };

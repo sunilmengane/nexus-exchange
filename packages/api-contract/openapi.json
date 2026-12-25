@@ -1019,10 +1019,13 @@
                   "enum": [
                     "RELEASE",
                     "ESCALATE",
-                    "REFUND"
+                    "REFUND",
+                    "RETRY_PAYOUT",
+                    "REBOOK_FX",
+                    "PAYOUT_NOT_FOUND"
                   ]
                 },
-                "description": "Staff actions accepted now (rule 14): RELEASE while a hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode, its review still with the first line, and not a screening potential match, which only the MLRO clears: EC-CO-06); ESCALATE while that review is still with the first line (it hands it on); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer."
+                "description": "Staff actions accepted now (rule 14): RELEASE while a hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode, its review still with the first line, and a hold the first line may clear: EC-CO-06); ESCALATE while that review is still with the first line (it hands it on); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer; RETRY_PAYOUT after liquidity came back or a payout was held back (not while the transfer is in review); REBOOK_FX once after the provider refused to sell the currency; PAYOUT_NOT_FOUND after two hours of not knowing whether the partner has the payout, while no such request is open (needs a second approver)."
               },
               "refund": {
                 "type": [
@@ -2305,7 +2308,8 @@
                 "PAY",
                 "CANCEL",
                 "ACCEPT_REQUOTE",
-                "REFUND"
+                "REFUND",
+                "CORRECT_RECIPIENT"
               ]
             }
           }
@@ -3660,6 +3664,146 @@
           },
           "409": {
             "description": "This transfer cannot be refunded now (one fixed message), or the Idempotency-Key is reused or in use",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenant/transfers/{id}/actions/{action}": {
+      "post": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Ops action on a payout or a currency purchase that needs a person (P4-04)",
+        "description": "Staff with tenant.transfer.action, with a reason, a step-up token (🔐) and an Idempotency-Key; audited. retry-payout: liquidity came back (AWAITING_LIQUIDITY) or a held-back payout is looked at again; it never resends a payout that is in flight or unknown (BR-TR-24). rebook-fx: buys the currency again, once, under a new reference, after the provider refused (OQ-77a). payout-not-found: the partner says it has no such payout; only after two hours of not knowing, and it files an approval request that a DIFFERENT person decides (Review-4); nothing is sent until they approve and the partner is asked once more by our reference. A transfer the action does not fit answers 409.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "retry-payout",
+                "rebook-fx",
+                "payout-not-found"
+              ]
+            },
+            "required": true,
+            "name": "action",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "Token from POST /v1/me/step-up/{challengeId}/verify, after a 403 STEP_UP_REQUIRED. Works once, for this action and person only."
+            },
+            "required": false,
+            "description": "Token from POST /v1/me/step-up/{challengeId}/verify, after a 403 STEP_UP_REQUIRED. Works once, for this action and person only.",
+            "name": "x-step-up-token",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done or asked for; the transfer as staff now see it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantTransferDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown transfer, or another tenant’s",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The action does not fit this transfer now, or the Idempotency-Key is reused",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7410,6 +7554,236 @@
           },
           "503": {
             "description": "RATES_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/transfers/{id}/refund-choice": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Choose what happens to a payout that failed or came back (C11-04, M20)",
+        "description": "REFUND gives the money back. CORRECT_RECIPIENT pays the same amount to another recipient of the customer’s own on the same corridor (currency, payout method and country; the method switched on) whose account name the bank confirmed; the worker screens the recipient again before it pays, under a new reference. A refusal says only that the transfer or recipient cannot be used: never why (rule 12).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "choice": {
+                    "type": "string",
+                    "enum": [
+                      "REFUND",
+                      "CORRECT_RECIPIENT"
+                    ]
+                  },
+                  "recipientId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "choice"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The transfer after the choice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerTransferDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing Idempotency-Key, or a recipient that cannot be used (RECIPIENT_NOT_USABLE)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: unknown transfer, or another customer’s",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing to choose (INVALID_STATE_TRANSITION), IDEMPOTENCY_KEY_REUSED or CONFLICT_VERSION",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A partner service is unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/transfers/{id}/correction-recipients": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "The recipients a failed payout may be corrected to (C11-04, M20)",
+        "description": "The customer’s own recipients that CORRECT_RECIPIENT would accept now: the same currency, payout method and country as the recipient that failed (a switched-off payout method offers none), verified with the bank’s name check, and not the one that failed. Empty when the transfer has nothing to correct.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recipient ids, in no order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: unknown transfer, or another customer’s",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Switches not configured",
             "content": {
               "application/problem+json": {
                 "schema": {
