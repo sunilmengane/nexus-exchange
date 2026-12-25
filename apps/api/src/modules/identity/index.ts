@@ -25,3 +25,21 @@ export {
   type VerifyOutcome,
 } from './step-up';
 export { platformStaffHolds } from './platform-staff';
+export {
+  issueOtp,
+  verifyOtp,
+  type IssueOtpInput,
+  type OtpChannel,
+  type OtpDeps,
+  type OtpOutcome,
+  type OtpPurpose,
+  type VerifyOtpInput,
+} from './otp';
+export {
+  MIN_PASSWORD_SCORE,
+  checkPassword,
+  type PasswordCheck,
+  type PasswordCheckOptions,
+  type PasswordRefusal,
+} from './password-policy';
+export { normalisePhone } from './phone';

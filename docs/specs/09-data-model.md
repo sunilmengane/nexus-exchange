@@ -67,6 +67,7 @@ identity.device(id, user_id, fingerprint_hash, platform ('WEB','IOS','ANDROID'),
    push_token, trusted bool, first_seen_at, last_seen_at, last_ip inet, rooted bool)
 identity.step_up_challenge(id, tenant_id, account_id, action, method, code_hash, status, attempts, expires_at, verified_at, token_hash, token_expires_at, used_at, created_at)
    -- P1-03: built as this (RLS forced + own-account policy; hashes only). account_id replaces user_id; no binding_hash: `action` names the record (e.g. transfer.pay:<id>).
+identity.otp_challenge(id, tenant_id, account_id, channel ('EMAIL','SMS'), purpose ('SIGNUP','PASSWORD_RESET'), code_hash (HMAC), status ('PENDING','VERIFIED','LOCKED','DEAD'), attempts, expires_at, verified_at, created_at)  -- C2-01, BR-SE-02
 identity.idempotency_record(key, tenant_id, user_id, route, request_hash, response_status, response_body jsonb, created_at, pk(key, user_id))
 ```
 
