@@ -468,9 +468,78 @@ async function refundableMinor<DB>(
   return BigInt(rows[0]?.total ?? '0');
 }
 
+/** One journal's movement on a platform account (P13-02 reconciliation). */
+export interface PlatformMovement {
+  readonly journalId: string;
+  readonly idempotencyKey: string;
+  readonly eventType: string;
+  readonly reference: { readonly type: string; readonly id: string };
+  /** YYYY-MM-DD. */
+  readonly valueDate: string;
+  /** Debits less credits on the account. */
+  readonly netMinor: bigint;
+  readonly tenantId: string | null;
+  /** PROVIDER / PARTNER codes of the journal's other accounts. */
+  readonly parties: readonly string[];
+}
+
+/**
+ * Platform work only: every journal that moved a PLATFORM account (by code, e.g.
+ * SAFEGUARD_BANK:GBP) with a value date in [from, to] (at most 100 days). A tenant or customer
+ * account code gives nothing.
+ */
+async function platformAccountMovements<DB>(
+  trx: Transaction<DB>,
+  accountCode: string,
+  from: string,
+  to: string,
+): Promise<PlatformMovement[]> {
+  const { rows } = await sql<{
+    journal_id: string;
+    idempotency_key: string;
+    event_type: string;
+    reference_type: string;
+    reference_id: string;
+    value_date: string;
+    net_minor: string;
+    tenant_id: string | null;
+    parties: string[];
+  }>`
+    select journal_id, idempotency_key, event_type, reference_type, reference_id,
+           to_char(value_date, 'YYYY-MM-DD') as value_date, net_minor::text, tenant_id, parties
+    from ledger.platform_account_movements(${accountCode}, ${from}::date, ${to}::date)`.execute(
+    trx,
+  );
+  return rows.map((r) => ({
+    journalId: r.journal_id,
+    idempotencyKey: r.idempotency_key,
+    eventType: r.event_type,
+    reference: { type: r.reference_type, id: r.reference_id },
+    valueDate: r.value_date,
+    netMinor: BigInt(r.net_minor),
+    tenantId: r.tenant_id,
+    parties: r.parties,
+  }));
+}
+
+/** Platform work only: debits less credits on a PLATFORM account up to a value date. */
+async function platformAccountPosition<DB>(
+  trx: Transaction<DB>,
+  accountCode: string,
+  asOf: string,
+): Promise<bigint> {
+  const { rows } = await sql<{ position: string }>`
+    select ledger.platform_account_position(${accountCode}, ${asOf}::date)::text as position`.execute(
+    trx,
+  );
+  return BigInt(rows[0]?.position ?? '0');
+}
+
 /** CLAUDE.md rule 2: post only through LedgerService.post() (and postPlatform for platform work). */
 export const LedgerService = {
   balance,
+  platformAccountMovements,
+  platformAccountPosition,
   referenceTotal,
   journalByKey,
   matchedIntoTransfer,
