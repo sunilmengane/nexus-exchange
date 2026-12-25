@@ -8,7 +8,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(17);
+select plan(19);
 
 create temporary table enc as select 'enc:v1:AAAAAAAAAAAAAAAA:BBBBBBBBBBBBBBBBBBBBBB:Q0lQSEVS'::text as v;
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
@@ -149,6 +149,10 @@ select is(
   fx.rebook_possible('a0000000-0000-4000-8000-00000000000a', '71000000-0000-4000-8000-00000000000b'),
   false, 'nor about tenant B''s transfer under its own tenant id (its refused trade stays B''s)'
 );
+select is(
+  fx.rebook_possible('a0000000-0000-4000-8000-00000000000a', 'not-a-transfer-id'),
+  false, 'a malformed transfer id is simply not re-bookable (no cast error)'
+);
 
 -- (4) tenant_request: a tenant asks for REFUND or PAYOUT_NOT_FOUND approvals for itself only.
 select lives_ok(
@@ -192,6 +196,12 @@ select ok(
   has_function_privilege('app_platform', 'ledger.journal_entries(uuid, uuid)', 'execute')
     and not has_function_privilege('app_user', 'ledger.journal_entries(uuid, uuid)', 'execute'),
   'the reversal of a returned payout reads the original entries through a platform-only door'
+);
+select ok(
+  not has_column_privilege('app_user', 'compliance.case', 'recipient_version_id', 'select')
+    and not has_column_privilege('app_user', 'compliance.case', 'recipient_version_id', 'update')
+    and not has_column_privilege('app_platform', 'compliance.case', 'recipient_version_id', 'update'),
+  'rule 12: the tenant pool cannot read which corrected recipient a case is about; nobody changes it'
 );
 
 select * from finish();

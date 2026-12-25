@@ -21,9 +21,10 @@
 // OQ-88 g): any sign that it was paid after all is alerted, never posted.
 // The payouts module records and posts; this moves the transfer (08 §4).
 import type { TransferEvent, TransferStatus } from '@nexus/core';
-import type { TenantContext, Transaction } from '@nexus/db';
+import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import type { TenantKeys } from '../../security';
 import {
+  openCase,
   recipientCheck,
   recordRecipientCheck,
   screenSubjects,
@@ -469,6 +470,18 @@ async function rescreen(
       return 'INCOMPLETE' as const;
     }
     alert('screening.hit', tenantId, transferId);
+    // A person decides it through a case, like a screening hold: the MLRO's, on the MLRO clock
+    // (EC-CO-06, OQ-88 n). In the same transaction as the check, so a match never lacks a case.
+    const { rows } = await sql<{ ref: string }>`
+      select ref from transfer.transfer
+      where id = ${transferId}::uuid and tenant_id = ${tenantId}::uuid`.execute(trx);
+    await openCase(
+      trx,
+      { tenantId, actorType: 'SYSTEM', actorId: null },
+      transferId,
+      'SCREENING_HIT',
+      { ref: rows[0]?.ref ?? '', correctedRecipientVersionId: r.recipientVersionId },
+    );
     return false;
   });
   // Recorded, but it could not finish: fail the message so the queue tries again later.
