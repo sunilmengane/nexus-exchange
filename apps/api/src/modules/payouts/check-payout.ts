@@ -12,24 +12,43 @@ import {
   type PayoutAttemptStatus,
 } from '@nexus/core';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
-import type { PayoutPort } from '../integrations';
+import type { PayoutPort, PayoutStatus } from '../integrations';
 import { LedgerService } from '../ledger';
 import { auditAttempt, type PayoutAttempt, type PayoutOutcome } from './attempt';
+import { withTimeout } from './submit-payout';
+
+/** The partner's own word about an attempt, asked by our reference; null when it cannot say. */
+export async function askRaw(
+  port: PayoutPort,
+  attempt: PayoutAttempt,
+  timeoutMs = 30_000,
+): Promise<PayoutStatus | null> {
+  // An attempt made with another partner than the one configured now: its answer would be about
+  // something else.
+  if (port.partner !== attempt.partner) return null;
+  try {
+    return await withTimeout(port.getStatus(attempt.payoutRef), timeoutMs);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Asks by our reference, outside any transaction. UNKNOWN when the partner cannot say or does not
  * know the reference (07 §0: neither is permission to submit again), and when the attempt was made
- * with a partner other than the one configured now: its answer would be about something else.
+ * with a partner other than the one configured now. Only a Review-4 decision by two people turns
+ * "not found" into a new attempt (partnerSaysNotFound).
  */
-export async function askStatus(port: PayoutPort, attempt: PayoutAttempt): Promise<PayoutOutcome> {
-  if (port.partner !== attempt.partner) return 'UNKNOWN';
-  try {
-    const status = await port.getStatus(attempt.payoutRef);
-    if (status === 'PENDING') return 'ACCEPTED';
-    return status === 'SUCCEEDED' || status === 'FAILED' ? status : 'UNKNOWN';
-  } catch {
-    return 'UNKNOWN';
-  }
+export async function askStatus(
+  port: PayoutPort,
+  attempt: PayoutAttempt,
+  timeoutMs = 30_000,
+): Promise<PayoutOutcome> {
+  const status = await askRaw(port, attempt, timeoutMs);
+  if (status === 'PENDING') return 'ACCEPTED';
+  return status === 'SUCCEEDED' || status === 'FAILED' || status === 'RETURNED'
+    ? status
+    : 'UNKNOWN';
 }
 
 /** BR-TR-24: 1, 2, 5, 10, 30, 60 minutes, then hourly. */
@@ -39,12 +58,18 @@ const PROMPT_CHECKS = 6;
 export const ESCALATE_AFTER_MS = 2 * 3_600_000;
 export const STOP_AFTER_MS = 72 * 3_600_000;
 
+/**
+ * Seconds until the next status check. An unknown payout (PENDING_CONFIRMATION) starts the backoff
+ * at its first step when it became unknown, whatever was asked before (BR-TR-24).
+ */
 export function nextCheckSeconds(
   status: PayoutAttemptStatus,
   checksDone: number,
   promptSeconds: number,
+  pollsAtPending = 0,
 ): number {
-  let step = checksDone;
+  let step =
+    status === 'PENDING_CONFIRMATION' ? Math.max(0, checksDone - pollsAtPending) : checksDone;
   if (status === 'SUBMITTED') {
     if (checksDone < PROMPT_CHECKS) return promptSeconds;
     step = checksDone - PROMPT_CHECKS;
@@ -59,13 +84,19 @@ export async function moveAttempt(
   attempt: PayoutAttempt,
   to: PayoutAttemptStatus,
   partnerRef?: string,
+  failureCode?: string,
 ): Promise<PayoutAttempt> {
   if (!canTransitionPayoutAttempt(attempt.status, to)) return attempt;
   const move = payoutAttemptTransition(attempt.status, to);
   await sql`
     update payout.payout_attempt set status = ${move.to},
       partner_ref = coalesce(${partnerRef ?? null}, partner_ref),
-      failure_code = case when ${move.to} = 'FAILED' then 'PARTNER_REJECTED' else failure_code end,
+      failure_code = case when ${move.to} = 'FAILED' then ${failureCode ?? 'PARTNER_REJECTED'}
+        else failure_code end,
+      pending_since = case when ${move.to} = 'PENDING_CONFIRMATION' then coalesce(pending_since, now())
+        else pending_since end,
+      polls_at_pending = case when ${move.to} = 'PENDING_CONFIRMATION' then poll_count
+        else polls_at_pending end,
       submitted_at = case when ${move.to} = 'SUBMITTED' then now() else submitted_at end,
       confirmed_at = case when ${move.to} in ('SUCCEEDED', 'FAILED') then now()
         else confirmed_at end
@@ -77,12 +108,28 @@ export async function moveAttempt(
     trx,
   );
   await auditAttempt(trx, ctx, attempt.id, move.outboxEvent, move.to);
-  return { ...attempt, status: move.to };
+  return {
+    ...attempt,
+    status: move.to,
+    ...(move.to === 'PENDING_CONFIRMATION' && {
+      pendingSince: attempt.pendingSince ?? new Date(),
+      pollsAtPending: attempt.pollCount,
+    }),
+  };
 }
 
-/** Counts a status check; the next queued message carries the new number. */
-export async function markPolled(trx: Transaction<unknown>, attemptId: string): Promise<void> {
-  await sql`update payout.payout_attempt set poll_count = poll_count + 1, last_polled_at = now()
+/**
+ * Counts a status check; the next queued message carries the new number. A check that found the
+ * payout unknown is the last one before the backoff of BR-TR-24 starts: `becameUnknown` records the
+ * count including it, so the first wait after it is the first step (1 minute).
+ */
+export async function markPolled(
+  trx: Transaction<unknown>,
+  attemptId: string,
+  becameUnknown = false,
+): Promise<void> {
+  await sql`update payout.payout_attempt set poll_count = poll_count + 1, last_polled_at = now(),
+      polls_at_pending = case when ${becameUnknown} then poll_count + 1 else polls_at_pending end
     where id = ${attemptId}::uuid`.execute(trx);
 }
 
@@ -105,13 +152,17 @@ export interface RevenueSplit {
   readonly tenantCommissionMinor: bigint;
 }
 
-/** P-06: the reservation is captured, the partner fee paid and the revenue recognised. */
-export async function postPayout(
+/** One payout's ledger key: the first attempt keeps the plain key, later ones carry their number. */
+const keyOf = (event: string, a: PayoutAttempt) =>
+  a.attemptNo === 1 ? `${event}:${a.transferId}` : `${event}:${a.transferId}:${a.attemptNo}`;
+
+/** The lines of P-06 (a return mirrors the posted journal's own entries, see reversePayout). */
+async function payoutLines(
   trx: Transaction<unknown>,
   attempt: PayoutAttempt,
   revenue: RevenueSplit,
-): Promise<void> {
-  const { tenantId, transferId, partner, amount, feeMinor } = attempt;
+): Promise<JournalLine[]> {
+  const { tenantId, partner, amount, feeMinor } = attempt;
   const tenant = { tenantId };
   const lines: JournalLine[] = [];
   const line = async (
@@ -143,13 +194,55 @@ export async function postPayout(
   await line('REV_CLIENT_FEE', 'CREDIT', clientFeeMinor, currency);
   await line('REV_CLIENT_FX', 'CREDIT', clientFxMinor, currency);
   await line('TENANT_COMMISSION_PAYABLE', 'CREDIT', commission, currency, tenant);
+  return lines;
+}
 
+/** P-06: the reservation is captured, the partner fee paid and the revenue recognised. */
+export async function postPayout(
+  trx: Transaction<unknown>,
+  attempt: PayoutAttempt,
+  revenue: RevenueSplit,
+): Promise<void> {
+  const { tenantId, transferId } = attempt;
   await LedgerService.postPlatform(trx, {
-    idempotencyKey: `PAYOUT_COMPLETED:${transferId}`,
+    idempotencyKey: keyOf('PAYOUT_COMPLETED', attempt),
     eventType: 'PAYOUT_COMPLETED',
     tenantId,
     reference: { type: 'transfer', id: transferId },
     captureHoldIds: holdsOf(attempt),
-    lines,
+    lines: await payoutLines(trx, attempt, revenue),
   });
+}
+
+/**
+ * BR-TR-26: the recipient's bank sent a paid payout back, so P-06 is undone by the ledger's own
+ * correction (10 §1.2): a reversal journal of the P-06 journal that mirrors its entries, read by the
+ * journal's id, with the sides swapped (nothing is recomputed, so a quote or split read later cannot
+ * make the two differ). The recipient is owed again (PAYOUT_PAYABLE), the revenue is deferred again,
+ * and the prefund has the money back. It assumes the partner returns the amount and the fee; the
+ * posting stays a reversal until Finance signs off a template (OQ-88 b). Returns false when there
+ * was no P-06 journal to undo.
+ */
+export async function reversePayout(
+  trx: Transaction<unknown>,
+  attempt: PayoutAttempt,
+): Promise<boolean> {
+  const { tenantId, transferId } = attempt;
+  const original = await LedgerService.journalByKey(
+    trx,
+    tenantId,
+    keyOf('PAYOUT_COMPLETED', attempt),
+  );
+  if (!original) return false;
+  const entries = await LedgerService.journalEntries(trx, tenantId, original.id);
+  if (entries.length === 0) return false;
+  await LedgerService.postPlatform(trx, {
+    idempotencyKey: keyOf('PAYOUT_RETURNED', attempt),
+    eventType: 'PAYOUT_RETURNED',
+    tenantId,
+    reference: { type: 'transfer', id: transferId },
+    reversalOf: original.id,
+    lines: entries.map((l) => ({ ...l, side: l.side === 'DEBIT' ? 'CREDIT' : 'DEBIT' })),
+  });
+  return true;
 }

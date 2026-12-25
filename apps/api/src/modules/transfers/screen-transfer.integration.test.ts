@@ -22,7 +22,7 @@ import {
 import { drain, type Consumer, type OutboxMessage } from '../../worker';
 import { screeningConsumer } from '../../worker/consumers';
 import { mockScreening, type ScreeningPort, type ScreeningRequest } from '../integrations';
-import { advanceTransfer, cancelTransfer, releaseHold } from './index';
+import { advanceTransfer, cancelTransfer, releaseHold, type CaseActor } from './index';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -42,7 +42,23 @@ const customer: TenantContext = {
   customerId: C,
 };
 const staff: TenantContext = { tenantId: T, actorType: 'TENANT_STAFF', actorId: randomUUID() };
+/** First-line staff of a FIRST_LINE tenant (CF-08): they may release a hold (P8-03). */
+const reviewer: CaseActor = { ...staff, permissions: new Set(['tenant.compliance.review']) };
+const withPermissions = (ctx: TenantContext): CaseActor => ({
+  ...ctx,
+  permissions: new Set(['tenant.compliance.review']),
+});
 const system: TenantContext = { tenantId: T, actorType: 'SYSTEM', actorId: null };
+/**
+ * First line may release only a hold that came from a rule, not a screening potential match
+ * (EC-CO-06, OQ-90 o). No rule engine yet (P8-02): the tests set the case's source.
+ */
+const asRuleHold = (transferId: string) =>
+  admin.transaction().execute(async (trx) => {
+    await sql`set local session_replication_role = replica`.execute(trx);
+    await sql`update compliance.case set source = 'RULE_HOLD'
+              where transfer_id = ${transferId}::uuid`.execute(trx);
+  });
 const meta = { requestId: 'req-screening-it', ip: null, userAgent: null };
 const keyProvider = envKeyProvider(randomBytes(32).toString('base64'));
 const keyring = tenantKeyring(keyProvider);
@@ -160,8 +176,10 @@ beforeAll(async () => {
   admin = createDatabase<unknown>({ connectionString: env('DATABASE_URL_DIRECT'), max: 1 });
   db = createDatabase<unknown>({ connectionString: env('DATABASE_URL'), max: 2 });
   platform = createDatabase<unknown>({ connectionString: env('DATABASE_URL_PLATFORM'), max: 2 });
-  await sql`insert into tenancy.tenant (id, slug, legal_name, brand_name, country)
-            values (${T}, ${`it-screen-${T.slice(0, 8)}`}, 'IT', 'IT', 'GB')`.execute(admin);
+  await sql`insert into tenancy.tenant (id, slug, legal_name, brand_name, country, compliance_mode)
+            values (${T}, ${`it-screen-${T.slice(0, 8)}`}, 'IT', 'IT', 'GB', 'FIRST_LINE')`.execute(
+    admin,
+  );
   await admin.transaction().execute((trx) => ensureTenantDataKey(trx, keyProvider, T));
   keys = await withTenant(db, system, (trx) => keyring.forTenant(trx, T));
   await sql`insert into customer.customer (id, tenant_id, type, status, customer_ref, kyc_tier, residence_country)
@@ -191,6 +209,8 @@ afterAll(async () => {
   await clearQueue();
   for (const table of [
     'jobs.outbox_event',
+    'compliance.case_event',
+    'compliance.case',
     'compliance.transfer_check',
     'transfer.transfer_status_history',
     'transfer.transfer',
@@ -381,7 +401,10 @@ describe('compliance.screen-transfer (P8-01)', () => {
   it('releaseHold moves ON_HOLD to READY_FOR_FX and records who and why', async () => {
     const id = await funded('Sanction');
     await work();
-    await withTenant(db, staff, (trx) => releaseHold(trx, staff, id, 'Checked: different person'));
+    await asRuleHold(id);
+    await withTenant(db, staff, (trx) =>
+      releaseHold(trx, reviewer, id, 'Checked: different person'),
+    );
     expect(await status(id)).toBe('READY_FOR_FX');
     expect((await history(id)).at(-1)).toBe('release');
     expect(await checks(id)).toEqual([
@@ -401,7 +424,10 @@ describe('compliance.screen-transfer (P8-01)', () => {
   it('rule 12: after a release, no transfer table holds the reason a customer could read', async () => {
     const id = await funded('Sanction');
     await work();
-    await withTenant(db, staff, (trx) => releaseHold(trx, staff, id, 'Checked: different person'));
+    await asRuleHold(id);
+    await withTenant(db, staff, (trx) =>
+      releaseHold(trx, reviewer, id, 'Checked: different person'),
+    );
     const seen = await asCustomer(async (trx) => ({
       transfer: (
         await sql<{ status_reason: string | null }>`
@@ -426,7 +452,7 @@ describe('compliance.screen-transfer (P8-01)', () => {
     await sql`update transfer.transfer set status = 'ON_HOLD', last_event = 'screeningHit',
       version = version + 1 where id = ${id}::uuid`.execute(admin);
     await expect(
-      withTenant(db, staff, (trx) => releaseHold(trx, staff, id, 'Looks fine to me')),
+      withTenant(db, staff, (trx) => releaseHold(trx, reviewer, id, 'Looks fine to me')),
     ).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
     expect(await status(id)).toBe('ON_HOLD');
   });
@@ -438,7 +464,9 @@ describe('compliance.screen-transfer (P8-01)', () => {
       await work();
       const ctx = { ...staff, actorType } as unknown as TenantContext;
       await expect(
-        withTenant(db, staff, (trx) => releaseHold(trx, ctx, id, 'Let it go please')),
+        withTenant(db, staff, (trx) =>
+          releaseHold(trx, withPermissions(ctx), id, 'Let it go please'),
+        ),
       ).rejects.toMatchObject({ code: 'FORBIDDEN' });
       expect(await status(id)).toBe('ON_HOLD');
     },
@@ -455,12 +483,15 @@ describe('compliance.screen-transfer (P8-01)', () => {
     expect((await work(half)).failed).toBe(0);
     expect(await status(id)).toBe('ON_HOLD');
     expect(await checks(id)).toHaveLength(1);
+    await asRuleHold(id); // so it is the incomplete screening that refuses, not EC-CO-06
     expect(logged.mock.calls.map((c) => JSON.parse(String(c[0])) as unknown)).toContainEqual(
       expect.objectContaining({ alert: 'screening.incomplete_hold', transferId: id }),
     );
     // BR-TR-20: the recipient was never screened, so nobody can release it.
     await expect(
-      withTenant(db, staff, (trx) => releaseHold(trx, staff, id, 'Sender is a different person')),
+      withTenant(db, staff, (trx) =>
+        releaseHold(trx, reviewer, id, 'Sender is a different person'),
+      ),
     ).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
     expect(await status(id)).toBe('ON_HOLD');
     expect((await checks(id))[0]?.decided_by).toBeNull();
@@ -492,8 +523,9 @@ describe('compliance.screen-transfer (P8-01)', () => {
     const clear = await funded();
     const held = await funded('Sanction');
     await work();
+    await asRuleHold(held);
     const release = (ctx: TenantContext, id: string, reason: string) =>
-      withTenant(db, ctx, (trx) => releaseHold(trx, ctx, id, reason));
+      withTenant(db, ctx, (trx) => releaseHold(trx, withPermissions(ctx), id, reason));
     await expect(release(staff, clear, 'Looks fine to me')).rejects.toMatchObject({
       code: 'INVALID_STATE_TRANSITION',
     });

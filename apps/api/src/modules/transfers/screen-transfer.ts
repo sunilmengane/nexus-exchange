@@ -11,12 +11,19 @@
 // question); once the transfer has moved on, nothing happens.
 import { type TenantContext, type Transaction } from '@nexus/db';
 import type { TenantKeys } from '../../security';
-import { checkOutcome, recordCheck, screenSubjects } from '../compliance';
+import { checkOutcome, openCase, recordCheck, screenSubjects } from '../compliance';
 import { customerScreeningSubject } from '../customers';
 import type { ScreeningPort } from '../integrations';
 import { recipientScreeningSubject } from '../recipients';
 import { advanceTransfer } from './advance';
 import { transferForScreening } from './for-screening';
+
+/** The events that take a transfer to FUNDS_RECEIVED: the ones the screening consumer reads. */
+export const SCREENING_EVENTS = [
+  'transfer.funds_settled',
+  'transfer.wallet_debited',
+  'transfer.requote_accepted',
+] as const;
 
 export interface ScreeningEvent {
   readonly tenant_id: string | null;
@@ -100,5 +107,7 @@ export async function screenTransfer(
         ? await advanceTransfer(trx, ctx, transferId, 'screeningClear', 'READY_FOR_FX')
         : await advanceTransfer(trx, ctx, transferId, 'screeningHit', 'ON_HOLD');
     if (!moved) throw new Error('screening: the transfer could not be moved');
+    // P8-03: a hold is a case, opened in the same transaction as the move (exactly one per hold).
+    if (moved.to === 'ON_HOLD') await openCase(trx, ctx, transferId, 'SCREENING_HIT', t);
   });
 }

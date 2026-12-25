@@ -1,5 +1,5 @@
-// story: T3-01, T3-02 · screen: T02 · 11 §3.3 (GET /v1/tenant/transfers, /{id}) · 02 §4.2 · rules 4,
-// 11, 12 · The tenant console's transaction list and detail. Tenant staff with tenant.transfer.read
+// story: T3-01, T3-02, P8-03 · screen: T02 · 11 §3.3 (GET /v1/tenant/transfers, /{id}, POST
+// /{id}/actions/escalate) · 02 §4.2 · rules 4, 11, 12 · The tenant console's transaction list and detail. Tenant staff with tenant.transfer.read
 // only; every query runs in withTenant() for the caller's own tenant. Opening one transfer is a
 // sensitive read and writes an audit event. Mounted after the tenant customer routes, which put
 // authenticate() (AAL2 for staff) on all of /v1/tenant/*.
@@ -14,10 +14,14 @@ import {
   cancelForRefund,
   getTenantTransfer,
   listTenantTransfers,
+  decideCase,
   releaseHold,
+  requestFxRebook,
+  requestPayoutNotFound,
+  retryPayout,
   startRefund,
 } from '../../modules/transfers';
-import { screeningDecidable } from '../../modules/compliance';
+import { firstLineCaseOf, lockOpenCaseOf, screeningDecidable } from '../../modules/compliance';
 import { tenantComplianceMode } from '../../modules/tenancy';
 import { requirePermission, tenantContextOf } from '../auth';
 import type { AppEnv } from '../context';
@@ -92,10 +96,14 @@ const detailSchema = transferSchema
       status: z.enum(['NOT_CHECKED', 'CHECKING', 'IN_REVIEW', 'CLEARED', 'CLOSED']),
       caseRef: z.string().nullable(),
     }),
-    actions: z.array(z.enum(['RELEASE', 'REFUND'])).openapi({
-      description:
-        'Staff actions accepted now (rule 14): RELEASE while a screening hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer.',
-    }),
+    actions: z
+      .array(
+        z.enum(['RELEASE', 'ESCALATE', 'REFUND', 'RETRY_PAYOUT', 'REBOOK_FX', 'PAYOUT_NOT_FOUND']),
+      )
+      .openapi({
+        description:
+          'Staff actions accepted now (rule 14): RELEASE while a hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode, its review still with the first line, and a hold the first line may clear: EC-CO-06); ESCALATE while that review is still with the first line (it hands it on); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer; RETRY_PAYOUT after liquidity came back or a payout was held back (not while the transfer is in review); REBOOK_FX once after the provider refused to sell the currency; PAYOUT_NOT_FOUND after two hours of not knowing whether the partner has the payout, while no such request is open (needs a second approver).',
+      }),
     refund: z
       .object({ status: z.string(), attempt: z.number().int().positive() })
       .nullable()
@@ -238,6 +246,39 @@ const releaseRoute = createRoute({
   },
 });
 
+const escalateRoute = createRoute({
+  method: 'post',
+  path: '/v1/tenant/transfers/{id}/actions/escalate',
+  tags: ['tenant'],
+  summary: 'Hand the review of a held transfer on (P8-03, 07 §9, EC-CO-06)',
+  description:
+    'First-line compliance only: the tenant must be in FIRST_LINE mode and the caller hold tenant.compliance.review. Offered (ESCALATE in actions) while the review of the hold is still with the first line; a screening potential match must be handed on, never released (EC-CO-06). Not 🔐 in 11 §3: no money moves and the transfer stays on hold. The reason is audited and never shown to the customer. Afterwards the tenant offers no action on the hold.',
+  security: [{ bearer: [] }],
+  middleware: [requirePermission(RELEASE_PERMISSION)] as const,
+  request: {
+    params: z.object({ id: z.uuid() }),
+    headers: z.object({ 'idempotency-key': z.string().min(8).max(128) }),
+    body: {
+      content: {
+        'application/json': {
+          schema: z.object({ reason: z.string().trim().min(10).max(500) }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: 'Handed on; the transfer as staff now see it',
+      content: { 'application/json': { schema: detailSchema } },
+    },
+    ...errors,
+    404: problem('Unknown transfer, or another tenant’s'),
+    409: problem(
+      'Not a hold whose review is with the first line, or the Idempotency-Key is reused or in use',
+    ),
+  },
+});
+
 const REFUND_PERMISSION = 'tenant.transfer.action';
 
 const refundRoute = createRoute({
@@ -286,6 +327,46 @@ const refundRoute = createRoute({
     409: problem(
       'This transfer cannot be refunded now (one fixed message), or the Idempotency-Key is reused or in use',
     ),
+  },
+});
+
+const PAYOUT_ACTIONS = ['retry-payout', 'rebook-fx', 'payout-not-found'] as const;
+/** The `actions` entry that offers each action (rule 14). */
+const OFFERED_AS = {
+  'retry-payout': 'RETRY_PAYOUT',
+  'rebook-fx': 'REBOOK_FX',
+  'payout-not-found': 'PAYOUT_NOT_FOUND',
+} as const;
+
+const payoutActionRoute = createRoute({
+  method: 'post',
+  path: '/v1/tenant/transfers/{id}/actions/{action}',
+  tags: ['tenant'],
+  summary: 'Ops action on a payout or a currency purchase that needs a person (P4-04)',
+  description:
+    'Staff with tenant.transfer.action, with a reason, a step-up token (🔐) and an Idempotency-Key; audited. retry-payout: liquidity came back (AWAITING_LIQUIDITY) or a held-back payout is looked at again; it never resends a payout that is in flight or unknown (BR-TR-24). rebook-fx: buys the currency again, once, under a new reference, after the provider refused (OQ-77a). payout-not-found: the partner says it has no such payout; only after two hours of not knowing, and it files an approval request that a DIFFERENT person decides (Review-4); nothing is sent until they approve and the partner is asked once more by our reference. A transfer the action does not fit answers 409.',
+  security: [{ bearer: [] }],
+  middleware: [requirePermission('tenant.transfer.action')] as const,
+  request: {
+    params: z.object({ id: z.uuid(), action: z.enum(PAYOUT_ACTIONS) }),
+    headers: z.object({
+      'idempotency-key': z.string().min(8).max(128),
+      ...STEP_UP_HEADER_SCHEMA,
+    }),
+    body: {
+      content: {
+        'application/json': { schema: z.object({ reason: z.string().trim().min(10).max(500) }) },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: 'Done or asked for; the transfer as staff now see it',
+      content: { 'application/json': { schema: detailSchema } },
+    },
+    ...errors,
+    404: problem('Unknown transfer, or another tenant’s'),
+    409: problem('The action does not fit this transfer now, or the Idempotency-Key is reused'),
   },
 });
 
@@ -391,12 +472,16 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
         canRelease,
         actor.permissions.has(REFUND_PERMISSION),
       );
-      // Offer RELEASE only for a hold a person can decide (complete, undecided match; BR-TR-20).
-      if (
-        found?.actions.includes('RELEASE') &&
-        !(await screeningDecidable(trx, ctx.tenantId, id))
-      ) {
-        found.actions = found.actions.filter((a) => a !== 'RELEASE');
+      // Offer RELEASE only for a hold a person can decide (complete, undecided match; BR-TR-20),
+      // while its case is with the first line (an escalated case is the MLRO's, P8-03) and is not
+      // a screening potential match (EC-CO-06). ESCALATE while the case is with the first line.
+      if (found?.actions.includes('RELEASE')) {
+        const firstLine = await firstLineCaseOf(trx, ctx.tenantId, id);
+        const releasable =
+          firstLine?.release === true && (await screeningDecidable(trx, ctx.tenantId, id));
+        found.actions = found.actions.filter(
+          (a) => (a !== 'RELEASE' || releasable) && (a !== 'ESCALATE' || firstLine !== null),
+        );
       }
       const viewKey = `view:${ctx.actorId}:${id}`;
       if (found && !backgroundRepeat(c.req.header(BACKGROUND_HEADER), viewKey)) {
@@ -443,14 +528,17 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
             const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
             // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
             if (!(await getTenantTransfer(trx, keys, ctx, id))) throw new AppError('NOT_FOUND');
-            if (!(await screeningDecidable(trx, ctx.tenantId, id))) {
+            const firstLine = await firstLineCaseOf(trx, ctx.tenantId, id);
+            // EC-CO-06: a screening potential match is the MLRO's to clear; first line escalates.
+            if (firstLine && !firstLine.release) throw new AppError('FORBIDDEN');
+            if (!firstLine || !(await screeningDecidable(trx, ctx.tenantId, id))) {
               throw new AppError('INVALID_STATE_TRANSITION');
             }
             // Everything is checked: spend the step-up token (rolled back with the rest on any failure).
             await check(trx);
             // Checks the staff actor and reason, decides the screening match, moves the transfer and
             // writes the history, the outbox event the worker continues from, and the audit event.
-            await releaseHold(trx, ctx, id, reason);
+            await releaseHold(trx, { ...ctx, permissions: actor.permissions }, id, reason);
             return getTenantTransfer(
               trx,
               keys,
@@ -470,6 +558,55 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
       );
       if (!released) throw new AppError('NOT_FOUND');
       return c.json(released, 200);
+    },
+  );
+
+  // Permission first, then the Idempotency-Key (a 403 is never stored against a key).
+  app.openapi(
+    { ...escalateRoute, middleware: [requirePermission(RELEASE_PERMISSION), idem] as const },
+    async (c) => {
+      const actor = c.get('actor');
+      if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+      const ctx = tenantContextOf(actor);
+      const { id } = c.req.valid('param');
+      const { reason } = c.req.valid('json');
+      const escalated = await withTenant(deps.db, ctx, async (trx) => {
+        if ((await tenantComplianceMode(trx)) !== 'FIRST_LINE') {
+          throw new AppError('FEATURE_NOT_ENABLED', {
+            detail: 'This tenant does not review holds itself (compliance mode is not FIRST_LINE).',
+          });
+        }
+        const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
+        // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
+        if (!(await getTenantTransfer(trx, keys, ctx, id))) throw new AppError('NOT_FOUND');
+        // The case, locked, read as the tenant pool may (no reason, rule 12).
+        const open = await lockOpenCaseOf(trx, ctx.tenantId, id, 'tenant');
+        if (!open || open.level !== 'FIRST_LINE' || open.frozen) {
+          throw new AppError('INVALID_STATE_TRANSITION');
+        }
+        // Checks the staff actor, permission, mode and reason; moves the case to the MLRO with the
+        // MLRO's clock; writes the case event and the audit event (the tenant's own log: it is the
+        // first line's own action).
+        await decideCase(
+          trx,
+          { ...ctx, permissions: actor.permissions },
+          open.id,
+          'ESCALATE',
+          reason,
+        );
+        return getTenantTransfer(
+          trx,
+          keys,
+          ctx,
+          id,
+          true,
+          actor.permissions.has(REFUND_PERMISSION),
+        );
+      });
+      if (!escalated) throw new AppError('NOT_FOUND');
+      // Nothing is left for the first line to do with this hold.
+      escalated.actions = escalated.actions.filter((a) => a !== 'RELEASE' && a !== 'ESCALATE');
+      return c.json(escalated, 200);
     },
   );
 
@@ -543,6 +680,69 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
       );
       if (!refunded) throw new AppError('NOT_FOUND');
       return c.json(refunded, 200);
+    },
+  );
+
+  // Permission first, then the Idempotency-Key (a 403 is never stored against a key).
+  app.openapi(
+    { ...payoutActionRoute, middleware: [requirePermission(REFUND_PERMISSION), idem] as const },
+    async (c) => {
+      const actor = c.get('actor');
+      if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+      const ctx = tenantContextOf(actor);
+      const { id, action } = c.req.valid('param');
+      const { reason } = c.req.valid('json');
+      const done = await requireStepUp(
+        c,
+        deps.stepUp,
+        ctx,
+        `transfer.${action}:${id}`,
+        (check) =>
+          withTenant(deps.db, ctx, async (trx) => {
+            const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
+            // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
+            const before = await getTenantTransfer(trx, keys, ctx, id, false, true);
+            if (!before) throw new AppError('NOT_FOUND');
+            if (!before.actions.includes(OFFERED_AS[action])) {
+              throw new AppError('INVALID_STATE_TRANSITION');
+            }
+            // Everything is checked: spend the step-up token (rolled back with the rest on any failure).
+            await check(trx);
+            const meta = c.get('ctx');
+            if (action === 'retry-payout') await retryPayout(trx, ctx, id, { reason }, meta);
+            else if (action === 'rebook-fx') await requestFxRebook(trx, ctx, id, { reason }, meta);
+            else {
+              await requestPayoutNotFound(
+                trx,
+                ctx,
+                id,
+                { reason },
+                {
+                  ...(deps.approvals && { approvals: deps.approvals }),
+                  actor: { accountId: actor.accountId, permissions: actor.permissions },
+                  meta,
+                },
+              );
+            }
+            return getTenantTransfer(
+              trx,
+              keys,
+              ctx,
+              id,
+              actor.permissions.has(RELEASE_PERMISSION) &&
+                (await tenantComplianceMode(trx)) === 'FIRST_LINE',
+              true,
+            );
+          }),
+        async () => {
+          const found = await withTenant(deps.db, ctx, async (trx) =>
+            getTenantTransfer(trx, await deps.keyring.forTenant(trx, ctx.tenantId), ctx, id),
+          );
+          return found ? { kind: 'payout', ref: found.ref } : undefined;
+        },
+      );
+      if (!done) throw new AppError('NOT_FOUND');
+      return c.json(done, 200);
     },
   );
 }

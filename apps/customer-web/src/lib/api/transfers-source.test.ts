@@ -2,7 +2,7 @@
 // profile, the allowance and the wallets: the real API with NEXUS_API_URL set, the sample mock without.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getLimits, getProfile, listWallets } from './account-source';
-import { TransferProblem, getTransfer, listTransfers } from './transfers-source';
+import { TransferProblem, getReceipt, getTransfer, listTransfers } from './transfers-source';
 
 vi.mock('@nexus/web-auth/server', () => ({
   createSupabaseServer: async () => ({
@@ -60,6 +60,9 @@ describe('transfers source', () => {
     answer({
       ...transfer,
       total: money('5300'),
+      fee: money('300'),
+      rate: '1937.12',
+      expectedBy: null,
       timeline: [{ label: 'delivered', at: '2026-12-16T10:01:00.000Z' }],
     });
     expect((await getTransfer(ID))?.total).toEqual({ minor: 5300n, currency: 'GBP' });
@@ -69,6 +72,26 @@ describe('transfers source', () => {
     answer({ code: 'INTERNAL_ERROR' }, 500);
     await expect(getTransfer(ID)).rejects.toThrow();
     await expect(listTransfers()).rejects.toThrow();
+  });
+
+  it('C11-03 reads a receipt; 404 (not delivered, not theirs) is null', async () => {
+    answer({
+      id: ID,
+      ref: transfer.ref,
+      recipient: transfer.recipient,
+      send: money('5000'),
+      fee: money('300'),
+      total: money('5300'),
+      paid: money('5300'),
+      rate: '1937.12',
+      receive: { amountMinor: '9685600', currency: 'NGN' },
+      payInMethod: 'CARD',
+      deliveredAt: '2026-12-16T10:01:00.000Z',
+    });
+    expect((await getReceipt(ID))?.paid).toEqual({ minor: 5300n, currency: 'GBP' });
+    expect(calledUrl()).toBe(`http://api.test/v1/customer/transfers/${ID}/receipt`);
+    answer({ code: 'NOT_FOUND' }, 404);
+    expect(await getReceipt(ID)).toBeNull();
   });
 
   it('an expired session (401) on one transfer redirects to sign-in instead of throwing a plain error', async () => {

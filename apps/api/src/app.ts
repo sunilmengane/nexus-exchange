@@ -29,6 +29,10 @@ import { registerStepUpRoutes, type StepUpRouteDeps } from './http/routes/step-u
 import { registerMockCardRoutes, type MockCardRouteDeps } from './http/routes/mock-card';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
 import { registerTenantTransferRoutes } from './http/routes/tenant-transfers';
+import {
+  registerPlatformComplianceRoutes,
+  type PlatformRouteDeps,
+} from './http/platform/compliance';
 import { registerJobRoutes, type WorkerDeps } from './worker/routes';
 import { registerPlatformReconRoutes, type ReconPlatformRouteDeps } from './http/platform/recon';
 
@@ -63,6 +67,8 @@ export interface AppDeps {
   authHooks?: AuthHookDeps;
   /** POST /v1/webhooks/{provider} (P6-02); without it every provider is unknown (404). */
   webhooks?: WebhookRouteDeps;
+  /** /v1/platform/compliance/* (P8-03): the MLRO's cases; without it every request is refused with 401. */
+  platform?: PlatformRouteDeps;
   /** /v1/platform/recon/* (P13-01, P13-02): platform staff auth, the app_platform pool and the bank
    *  feed. Without it the routes still exist (and are in the contract) but refuse every request with 401.
    *  Its own field (I-5): other platform route groups (compliance) get theirs, never this one. */
@@ -104,6 +110,7 @@ export function createApp(deps: AppDeps = {}) {
   registerHealthRoutes(app, deps.healthChecks ?? []);
   registerTenantCustomerRoutes(app, deps.tenant);
   registerTenantTransferRoutes(app, deps.tenant);
+  registerPlatformComplianceRoutes(app, deps.platform);
   registerCustomerRecipientRoutes(app, deps.customer);
   registerAddRecipientRoutes(app, deps.customer);
   registerCustomerWalletRoutes(app, deps.wallet);

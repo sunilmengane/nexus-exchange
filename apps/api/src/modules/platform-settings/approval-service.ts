@@ -30,6 +30,12 @@ export const APPROVAL_KINDS = {
     proposePermission: 'tenant.transfer.action',
     approvePermission: 'platform.transfer.action',
   },
+  // BR-TR-24 / 07 §1.2 (partnerSaysNotFound): a tenant's staff ask for a new payout attempt for a
+  // payout the partner says it never had; platform staff decide, never the same person.
+  PAYOUT_NOT_FOUND: {
+    proposePermission: 'tenant.transfer.action',
+    approvePermission: 'platform.transfer.action',
+  },
 } as const satisfies Record<string, { proposePermission: string; approvePermission: string }>;
 
 export type ApprovalKind = keyof typeof APPROVAL_KINDS;
@@ -121,7 +127,33 @@ export interface ApprovalService {
     meta: AuditRequestMeta,
     ref: ApprovalRef,
   ): Promise<ApprovalRequest>;
+  /**
+   * The owning module found that an approved request no longer applies (what it was for has moved
+   * on): APPROVED -> WITHDRAWN, by the module's own context, so a later request for the same target
+   * can be filed. The module records why in its own audit event, in the same trx.
+   */
+  lapse(
+    trx: Transaction<ApprovalDb>,
+    ctx: PlatformContext,
+    meta: AuditRequestMeta,
+    ref: ApprovalRef,
+  ): Promise<ApprovalRequest>;
   get(trx: Transaction<ApprovalDb>, id: string): Promise<ApprovalRequest | null>;
+}
+
+/** Whether a request of this kind for this target is open (pending, or approved and not applied). */
+export async function approvalOpen<DB>(
+  trx: Transaction<DB>,
+  tenantId: string | null,
+  kind: ApprovalKind,
+  target: { readonly type: string; readonly id: string },
+): Promise<boolean> {
+  const { rows } = await sql`
+    select 1 from platform.approval_request
+    where tenant_id is not distinct from ${tenantId}::uuid and kind = ${kind}
+      and target_type = ${target.type} and target_id = ${target.id}
+      and status in ('PENDING_APPROVAL', 'APPROVED')`.execute(trx);
+  return rows.length > 0;
 }
 
 const TEXT_MAX = 1000;
@@ -356,6 +388,12 @@ export function createApprovalService({
         if (row.scheduled_for && row.scheduled_for.getTime() > Date.now()) {
           throw new AppError('INVALID_STATE_TRANSITION', { detail: 'scheduled for later' });
         }
+      });
+    },
+
+    lapse(trx, ctx, meta, ref) {
+      return move(trx, ctx, meta, ref, 'WITHDRAWN', (row) => {
+        if (row.status !== 'APPROVED') throw new AppError('INVALID_STATE_TRANSITION');
       });
     },
 

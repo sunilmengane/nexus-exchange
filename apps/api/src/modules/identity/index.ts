@@ -1,6 +1,7 @@
 // story: T2-01 · The identity module (08 §4: identity.*): what other modules may use. Accounts,
 // roles and authentication live in http/auth.ts and the identity migrations.
 export {
+  accountContactForMessage,
   accountEmailForMessage,
   accountIdsWithEmail,
   maskedAccountContact,
@@ -23,3 +24,4 @@ export {
   type StepUpSummary,
   type VerifyOutcome,
 } from './step-up';
+export { platformStaffHolds } from './platform-staff';

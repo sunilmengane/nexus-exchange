@@ -17,11 +17,19 @@ export interface PayoutAttempt {
   readonly holdId: string;
   readonly feeHoldId: string | null;
   readonly pollCount: number;
+  /** When it became unknown (PENDING_CONFIRMATION): the clock of BR-TR-24 runs from here. */
+  readonly pendingSince: Date | null;
+  /** The status checks already made when it became unknown. */
+  readonly pollsAtPending: number;
+  /** Why it failed (FAILED only): PARTNER_REJECTED, or PARTNER_NOT_FOUND once replaced. */
+  readonly failureCode?: string | null;
+  /** When it ended (SUCCEEDED or FAILED). */
+  readonly endedAt?: Date | null;
   readonly createdAt: Date;
 }
 
-/** ACCEPTED: the partner has it and has not finished. */
-export type PayoutOutcome = 'ACCEPTED' | 'UNKNOWN' | 'SUCCEEDED' | 'FAILED';
+/** ACCEPTED: the partner has it and has not finished. RETURNED: it was paid, then sent back. */
+export type PayoutOutcome = 'ACCEPTED' | 'UNKNOWN' | 'SUCCEEDED' | 'FAILED' | 'RETURNED';
 
 export async function auditAttempt(
   trx: Transaction<unknown>,

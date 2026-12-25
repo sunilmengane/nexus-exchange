@@ -7,8 +7,9 @@
 //     decisionTimeout, autoRefund, cancelBySupport). ON_HOLD, FROZEN, REJECTED, in-flight payouts and
 //     everything else are refused with ONE fixed message (BR-RF-06, rule 12: no reason is given);
 //   - after the currency was bought (FX_BOOKED) only staff may refund, in full (BR-RF-02, BR-RF-05);
-//   - a transfer that has had any payout attempt is refused (rule 7, BR-TR-24; refunds after a failed
-//     payout come with the payout failure story);
+//   - a transfer whose payout is in flight, unknown or paid is refused (rule 7, BR-TR-24); one whose
+//     every attempt ENDED (failed, or returned after it was paid) may be refunded, by the system on the
+//     customer's choice (BR-TR-25, BR-TR-26) as well as by staff;
 //   - the amount cannot exceed what was paid less what earlier refunds took (BR-RF-07).
 import { randomUUID } from 'node:crypto';
 import { AppError, type CurrencyCode, type TransferStatus } from '@nexus/core';
@@ -26,7 +27,7 @@ import {
   type RefundMethod,
   type RefundRecord,
 } from '../payments';
-import { transferAttempts } from '../payouts';
+import { replacedWatchRunning, transferAttempts } from '../payouts';
 import type { ApprovalActor, ApprovalService } from '../platform-settings';
 
 /** The one message for every refusal of BR-RF-06: a customer or staff member sees no reason. */
@@ -85,10 +86,12 @@ export function needsApproval(
 
 /**
  * BR-RF-06 and rule 7 as one pure decision: true when no money may go back now. Only REFUND_PENDING
- * after the money arrived; after the currency was bought only staff decide (BR-RF-02); any payout
- * attempt at all (open, unknown, paid, returned, or failed) is refused here: whether the money is
- * out, and what the failed payout reserved and booked (P-05..P-07), is the payout failure story's
- * to settle first (BR-TR-24, rule 7); a card or bank refund needs the payment it goes back to.
+ * after the money arrived; after the currency was bought only staff decide (BR-RF-02), except when
+ * the payout failed for good or came back (BR-TR-25, BR-TR-26): then the customer's choice is enough.
+ * A payout that is open, unknown or paid is refused here (BR-TR-24, rule 7); a failed one released its
+ * reservation (P-07) and a returned one was reversed, so the money can go back. A card or bank refund
+ * needs the payment it goes back to. While a payout reference replaced after "not found" is still
+ * watched for a late payment (OQ-88 g), nothing goes back: it could be paid out twice (I-3).
  */
 export function isRefundBlocked(
   t: Pick<TransferFacts, 'status' | 'fx_booked_at' | 'pay_in_method' | 'payment_intent_id'>,
@@ -96,10 +99,15 @@ export function isRefundBlocked(
   initiator: RefundInitiator,
   /** What the ledger says can still go back (received less refunds): 0 = nothing was received or all is back. */
   refundableMinor: bigint,
+  /** A replaced payout reference is still watched (payout.late_watch_hours): fail closed. */
+  replacedStillWatched = false,
 ): boolean {
   if (t.status !== 'REFUND_PENDING' || refundableMinor <= 0n) return true;
-  if (t.fx_booked_at && initiator !== 'STAFF') return true;
-  if (attemptStatuses.length > 0) return true;
+  if (replacedStillWatched) return true;
+  const payoutEnded =
+    attemptStatuses.length > 0 && attemptStatuses.every((s) => s === 'FAILED' || s === 'RETURNED');
+  if (attemptStatuses.length > 0 && !payoutEnded) return true;
+  if (t.fx_booked_at && initiator !== 'STAFF' && !payoutEnded) return true;
   return refundMethodOf(t.pay_in_method) !== 'WALLET' && !t.payment_intent_id;
 }
 
@@ -137,6 +145,7 @@ export async function assertRefundable(
       attempts.map((x) => x.status),
       initiator,
       alreadyPosted ? 1n : refundable,
+      attempts.length > 0 && (await replacedWatchRunning(trx, tenantId, transferId)),
     )
   )
     throw refuse();
@@ -279,8 +288,10 @@ const START_REASONS: Readonly<Record<string, { initiator: RefundInitiator; reaso
     initiator: 'SYSTEM',
     reason: 'No answer to the top-up or new rate within the time allowed',
   },
-  'transfer.auto_refund': { initiator: 'SYSTEM', reason: 'Refund after a rejected transfer' },
-  'transfer.unfreeze': { initiator: 'SYSTEM', reason: 'Refund after the freeze was lifted' },
+  // Rule 12 (final review M-7): tenant staff read payment.refund.reason, so a compliance outcome
+  // (rejected, frozen) is never written there. The case history keeps the real reason.
+  'transfer.auto_refund': { initiator: 'SYSTEM', reason: 'Refund' },
+  'transfer.unfreeze': { initiator: 'SYSTEM', reason: 'Refund' },
   'transfer.refund': { initiator: 'SYSTEM', reason: 'Refund after a failed payout' },
 };
 

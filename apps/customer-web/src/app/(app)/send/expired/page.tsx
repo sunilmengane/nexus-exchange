@@ -23,8 +23,10 @@ export default async function RateExpiredPage({
   const { transfer: transferParam } = await searchParams;
   const id = transferParam && UUID.test(transferParam) ? transferParam : null;
   const transfer = id ? await getTransfer(id) : null;
+  // A failed payout's REFUND (next to CORRECT_RECIPIENT) is answered on M20, not here.
   const answerable =
-    transfer?.actions.includes('ACCEPT_REQUOTE') || transfer?.actions.includes('REFUND');
+    transfer?.actions.includes('ACCEPT_REQUOTE') ||
+    (transfer?.actions.includes('REFUND') && !transfer.actions.includes('CORRECT_RECIPIENT'));
   const offer = id && answerable ? await getRequoteOffer(id) : null;
 
   return (

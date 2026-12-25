@@ -263,16 +263,22 @@ export async function postRefundAfterFx(
   if (!REFUND_AFTER_FX_STATES.includes(t.status)) {
     throw new RefundRejection('REFUND_NOT_ALLOWED_STATE');
   }
-  const paidOut = await total(
+  // A payout that came back was undone by its reversal journal (event PAYOUT_RETURNED, BR-TR-26):
+  // what was paid out is the P-06 debits less those credits, and so are the amounts P-06 released.
+  const returnedReceive = await total(
     trx,
     tenantId,
     transferId,
     idemKey,
     'PAYOUT_PAYABLE',
-    'DEBIT',
+    'CREDIT',
     receive,
-    ['PAYOUT_COMPLETED'],
+    ['PAYOUT_RETURNED'],
   );
+  const paidOut =
+    (await total(trx, tenantId, transferId, idemKey, 'PAYOUT_PAYABLE', 'DEBIT', receive, [
+      'PAYOUT_COMPLETED',
+    ])) - returnedReceive;
   if (paidOut > 0n) throw new RefundRejection('PAYOUT_COMPLETED');
   const quote = await quoteRevenue(trx, tenantId, t.quoteId);
   if (!quote) throw new RefundRejection('BAD_PLAN');
@@ -292,25 +298,15 @@ export async function postRefundAfterFx(
     sendCurrency: send,
     receiveMinor: t.receiveMinor,
     receiveCurrency: receive,
-    releasedReceiveMinor: await total(
-      trx,
-      tenantId,
-      transferId,
-      idemKey,
-      'PAYOUT_PAYABLE',
-      'DEBIT',
-      receive,
-    ),
+    releasedReceiveMinor:
+      (await total(trx, tenantId, transferId, idemKey, 'PAYOUT_PAYABLE', 'DEBIT', receive)) -
+      returnedReceive,
     deferredRevenueMinor: quote.feeMinor + quote.tenantFxRevenueMinor + quote.clientFxRevenueMinor,
-    releasedDeferredMinor: await total(
-      trx,
-      tenantId,
-      transferId,
-      idemKey,
-      'DEFERRED_REVENUE',
-      'DEBIT',
-      send,
-    ),
+    releasedDeferredMinor:
+      (await total(trx, tenantId, transferId, idemKey, 'DEFERRED_REVENUE', 'DEBIT', send)) -
+      (await total(trx, tenantId, transferId, idemKey, 'DEFERRED_REVENUE', 'CREDIT', send, [
+        'PAYOUT_RETURNED',
+      ])),
     feeMinor: quote.feeMinor,
     rateAtRefund,
     ...(opts.fault === 'CUSTOMER'
