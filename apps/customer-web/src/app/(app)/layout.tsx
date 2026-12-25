@@ -1,10 +1,12 @@
 // story: P19-05, C11-01 · Signed-in area: shell around every customer page, with the customer's own
-// name (GET /v1/me/profile).
+// name (GET /v1/me/profile), and the idle sign-out of BR-SE-01 (C2-08) with the time the API gives.
 import { t } from '@nexus/i18n';
 import { unstable_rethrow } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { CustomerShell } from '../../components/customer-shell';
+import { IdleGuard } from '../../components/session/idle-guard';
 import { getProfile } from '../../lib/api/account-source';
+import { getIdleTimeoutMinutes } from '../../lib/api/sessions-source';
 
 /** null when the profile cannot be read: an error here would take down every signed-in page. */
 async function profileOrNull() {
@@ -17,7 +19,7 @@ async function profileOrNull() {
 }
 
 export default async function SignedInLayout({ children }: { children: ReactNode }) {
-  const profile = await profileOrNull();
+  const [profile, idleMinutes] = await Promise.all([profileOrNull(), getIdleTimeoutMinutes()]);
   const role = !profile
     ? ''
     : profile.customerType === 'BUSINESS'
@@ -33,6 +35,7 @@ export default async function SignedInLayout({ children }: { children: ReactNode
       sample={!process.env.NEXUS_API_URL}
     >
       {children}
+      <IdleGuard timeoutMinutes={idleMinutes} />
     </CustomerShell>
   );
 }

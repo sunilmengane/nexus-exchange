@@ -17,12 +17,24 @@ export default async function LoginPage({
   const raw = await searchParams;
   const next = safeNext(typeof raw.next === 'string' ? raw.next : undefined);
   const failed = raw.error === '1';
+  // C2-08, C2-06: why they were logged out (idle sign-out, or "Log out everywhere").
+  const notice =
+    raw.ended === 'idle'
+      ? t('customer.login.idle')
+      : raw.ended === 'everywhere'
+        ? t('customer.login.everywhere')
+        : null;
   return (
     <main className="grid min-h-screen place-items-center p-4">
       <Card className="w-full max-w-sm p-6">
         <p className="text-primary mb-4 text-sm font-semibold">{t('common.brand')}</p>
         <h1 className="text-xl font-bold">{t('customer.login.title')}</h1>
         <p className="text-muted-foreground mt-1 mb-5 text-sm">{t('customer.login.subtitle')}</p>
+        {notice ? (
+          <Alert tone="info" className="mb-4" role="status">
+            {notice}
+          </Alert>
+        ) : null}
         {failed ? (
           <Alert tone="danger" className="mb-4" role="alert">
             {t('customer.login.failed')}

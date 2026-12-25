@@ -6,6 +6,13 @@ import SignedInLayout from './layout';
 
 const source = vi.hoisted(() => ({ getProfile: vi.fn() }));
 vi.mock('../../lib/api/account-source', () => source);
+const sessions = vi.hoisted(() => ({ getIdleTimeoutMinutes: vi.fn(async () => 15) }));
+vi.mock('../../lib/api/sessions-source', () => sessions);
+vi.mock('../../components/session/idle-guard', () => ({
+  IdleGuard: ({ timeoutMinutes }: { timeoutMinutes: number }) => (
+    <p data-testid="idle-guard">{timeoutMinutes}</p>
+  ),
+}));
 vi.mock('next/navigation', async (original) => ({
   ...(await original<typeof import('next/navigation')>()),
   usePathname: () => '/home',
@@ -28,6 +35,13 @@ describe('signed-in layout', () => {
     expect(screen.getByText('My account')).toBeTruthy();
     expect(screen.getByText('MA')).toBeTruthy();
     expect(screen.getByText('page')).toBeTruthy();
+  });
+
+  it('C2-08 guards every signed-in page with the idle time the API gives', async () => {
+    source.getProfile.mockResolvedValue({ customerType: 'PERSONAL', displayName: 'Ada Person' });
+    sessions.getIdleTimeoutMinutes.mockResolvedValue(30);
+    await show();
+    expect(screen.getByTestId('idle-guard').textContent).toBe('30');
   });
 
   it('lets a redirect to sign-in through', async () => {

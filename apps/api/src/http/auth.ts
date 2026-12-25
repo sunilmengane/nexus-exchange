@@ -15,6 +15,8 @@ export type { Actor, ActorType } from './context';
 export interface VerifiedToken {
   readonly authUserId: string;
   readonly aal: 'aal1' | 'aal2';
+  /** C2-06: the Supabase session the token belongs to (session_id claim). */
+  readonly sessionId?: string;
 }
 
 export type TokenVerifier = (token: string) => Promise<VerifiedToken>;
@@ -29,12 +31,18 @@ export interface ResolvedAccount {
   readonly customerId: string | null;
 }
 
-export type ActorResolver = (authUserId: string) => Promise<ResolvedAccount | null>;
+/** With a session id, an account whose session has ended (signed out elsewhere, C2-06) is null. */
+export type ActorResolver = (
+  authUserId: string,
+  sessionId?: string,
+) => Promise<ResolvedAccount | null>;
 
 export interface SupabaseAuthConfig {
   /** e.g. https://<project>.supabase.co (local: http://127.0.0.1:56421). */
   readonly supabaseUrl: string;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Verifies Supabase access tokens against the project's published signing keys (JWKS, fetched and
@@ -54,7 +62,12 @@ export function supabaseTokenVerifier(
       algorithms: ['ES256', 'RS256'],
     });
     if (typeof payload.sub !== 'string') throw new Error('token has no subject');
-    return { authUserId: payload.sub, aal: payload.aal === 'aal2' ? 'aal2' : 'aal1' };
+    const sessionId = payload.session_id;
+    return {
+      authUserId: payload.sub,
+      aal: payload.aal === 'aal2' ? 'aal2' : 'aal1',
+      ...(typeof sessionId === 'string' && UUID.test(sessionId) ? { sessionId } : {}),
+    };
   };
 }
 
@@ -67,12 +80,19 @@ interface ResolveRow {
   customer_id: string | null;
 }
 
-/** Reads the account through identity.resolve_actor() on the app_user pool (no tenant needed). */
+/**
+ * Reads the account through identity.resolve_actor() on the app_user pool (no tenant needed). With a
+ * session id, the same query checks the session still exists (identity.session_live), so a device
+ * the customer signed out elsewhere is refused at once, not when its access token expires.
+ */
 export function databaseActorResolver(db: Kysely<unknown>): ActorResolver {
-  return async (authUserId) => {
+  return async (authUserId, sessionId) => {
+    const live = sessionId
+      ? sql`where identity.session_live(${authUserId}::uuid, ${sessionId}::uuid)`
+      : sql``;
     const { rows } = await sql<ResolveRow>`
       select account_id, actor_type, tenant_id, status, permissions, customer_id
-      from identity.resolve_actor(${authUserId}::uuid)`.execute(db);
+      from identity.resolve_actor(${authUserId}::uuid) ${live}`.execute(db);
     const row = rows[0];
     return row
       ? {
@@ -109,7 +129,9 @@ export function authenticate({ verifyToken, resolveActor }: AuthDeps): Middlewar
     } catch {
       throw new AppError('UNAUTHENTICATED');
     }
-    const account = await resolveActor(token.authUserId);
+    const account = await (token.sessionId
+      ? resolveActor(token.authUserId, token.sessionId)
+      : resolveActor(token.authUserId));
     if (!account || account.status !== 'ACTIVE') throw new AppError('UNAUTHENTICATED');
     // A customer acts for a customer record (P1-01; sign-up creates both together): without an
     // active link (link removed) there is nothing they may do, and they get the same 401.
@@ -126,6 +148,7 @@ export function authenticate({ verifyToken, resolveActor }: AuthDeps): Middlewar
       permissions: new Set(account.permissions),
       aal: token.aal,
       customerId: account.actorType === 'CUSTOMER' ? account.customerId : null,
+      sessionId: token.sessionId ?? null,
     });
     await next();
   };
