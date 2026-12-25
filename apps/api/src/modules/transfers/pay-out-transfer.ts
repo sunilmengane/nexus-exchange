@@ -14,21 +14,32 @@
 // to FX_BOOKED by the state machine: the customer corrected the recipient (BR-TR-25), two people
 // confirmed the partner has no such payout (partnerSaysNotFound), or liquidity came back. Before
 // every submission the customer and the recipient are checked again: a frozen or blocked one is not
-// paid (the transfer waits for a person). A paid payout the recipient's bank sends back is recorded
-// in recordReturn (BR-TR-26).
+// paid (the transfer waits for a person). A recipient the customer corrected is screened again
+// first, and paid only with a cleared check of that version; a match holds the payout for a person
+// (BR-TR-25, OQ-88 n). A paid payout the recipient's bank sends back is recorded in recordReturn
+// (BR-TR-26). A reference replaced after "not found" is watched for a late payment (LATE_WATCH,
+// OQ-88 g): any sign that it was paid after all is alerted, never posted.
 // The payouts module records and posts; this moves the transfer (08 §4).
 import type { TransferEvent, TransferStatus } from '@nexus/core';
 import type { TenantContext, Transaction } from '@nexus/db';
 import type { TenantKeys } from '../../security';
-import { screeningCleared } from '../compliance';
+import {
+  recipientCheck,
+  recordRecipientCheck,
+  screenSubjects,
+  screeningCleared,
+} from '../compliance';
 import { customerInTenant, sendingProfile } from '../customers';
-import type { PayoutPort, PayoutRequest } from '../integrations';
+import type { PayoutPort, PayoutRequest, ScreeningPort } from '../integrations';
 import {
   ESCALATE_AFTER_MS,
   STOP_AFTER_MS,
+  askRaw,
   askStatus,
+  attemptById,
   findAttempt,
   isOpenAttempt,
+  isReplacedAttempt,
   markPolled,
   moveAttempt,
   nextAttemptNo,
@@ -44,8 +55,9 @@ import {
 } from '../payouts';
 import { LedgerService } from '../ledger';
 import { quoteRevenue } from '../pricing';
-import { recipientPayable, recipientPayoutDetails } from '../recipients';
+import { recipientPayable, recipientPayoutDetails, recipientScreeningSubject } from '../recipients';
 import { advanceTransfer } from './advance';
+import { correctedRecipient, type CorrectedRecipient } from './corrected-recipient';
 import { transferForPayout, type TransferForPayout } from './for-payout';
 
 export interface PayoutPollRef {
@@ -54,8 +66,11 @@ export interface PayoutPollRef {
   readonly attemptId: string;
   /** How many checks came before this one. */
   readonly poll: number;
-  /** RETURN_WATCH: a paid payout looked at once more for a return (BR-TR-26). */
-  readonly kind?: 'RETURN_WATCH';
+  /**
+   * RETURN_WATCH: a paid payout looked at once more for a return (BR-TR-26). LATE_WATCH: a reference
+   * replaced after "not found", watched for a late payment (OQ-88 g).
+   */
+  readonly kind?: 'RETURN_WATCH' | 'LATE_WATCH';
 }
 
 export interface PayOutDeps {
@@ -71,6 +86,10 @@ export interface PayOutDeps {
   readonly transaction: <T>(fn: (trx: Transaction<unknown>) => Promise<T>) => Promise<T>;
   /** payout.call_timeout_seconds: a longer call is an answer we do not know (BR-TR-24). */
   readonly callTimeoutSeconds?: (trx: Transaction<unknown>) => Promise<number>;
+  /** Screens a corrected recipient again (BR-TR-25); without it such a payout waits (retried). */
+  readonly screening?: ScreeningPort;
+  /** payout.late_watch_hours: how long a replaced reference is watched (OQ-88 g). */
+  readonly lateWatchHours?: (trx: Transaction<unknown>) => Promise<number>;
   /** Test seam, epoch milliseconds. */
   readonly now?: () => number;
 }
@@ -209,7 +228,7 @@ export async function recordReturn(
   const { tenantId } = ctx;
   if (attempt.status !== 'SUCCEEDED' || t.status !== 'COMPLETED') return attempt;
   const returned = await moveAttempt(trx, ctx, attempt, 'RETURNED');
-  const reversed = await reversePayout(trx, returned, await revenueSplit(trx, tenantId, t));
+  const reversed = await reversePayout(trx, returned);
   // A return with nothing to undo would leave the ledger saying the recipient was paid.
   if (!reversed) throw new Error('payout: the returned payout has no journal to reverse');
   const moved = await advanceTransfer(
@@ -269,6 +288,13 @@ async function watchForReturn(
   );
 }
 
+/** A corrected recipient to screen before anything else happens (BR-TR-25). */
+interface Rescreen {
+  readonly rescreen: CorrectedRecipient & {
+    readonly subject: { readonly name: string; readonly country: string };
+  };
+}
+
 interface Step {
   readonly attempt: PayoutAttempt;
   /** null: found SUBMITTING, sent (or about to be) by a run that did not finish. Ask, never send. */
@@ -318,12 +344,15 @@ async function nairaHeld(
   return (await query('CREDIT')) - (await query('DEBIT')) >= t.receiveMinor;
 }
 
-/** Step 1. Returns what to take to the partner, or null when there is nothing to do. */
+/**
+ * Step 1. Returns what to take to the partner, a corrected recipient to screen first, or null when
+ * there is nothing to do.
+ */
 async function start(
   deps: PayOutDeps,
   ctx: TenantContext,
   transferId: string,
-): Promise<Step | null> {
+): Promise<Step | Rescreen | null> {
   return deps.transaction(async (trx) => {
     const { tenantId } = ctx;
     const t = await locked(trx, tenantId, transferId);
@@ -357,6 +386,26 @@ async function start(
       return null;
     }
     const keys = await deps.keys(trx, tenantId);
+    // BR-TR-25 "re-screen": a corrected recipient needs a check of its own since the correction,
+    // made here (the worker), never in the customer's request; cleared before it is paid.
+    const corrected = await correctedRecipient(trx, tenantId, transferId);
+    if (corrected && corrected.recipientVersionId === t.recipientVersionId) {
+      if (!(await recipientCheck(trx, tenantId, transferId, corrected))) {
+        const subject = await recipientScreeningSubject(
+          trx,
+          keys,
+          tenantId,
+          corrected.recipientVersionId,
+        );
+        if (!subject) throw new Error('payout: the corrected recipient cannot be screened');
+        return { rescreen: { ...corrected, subject } };
+      }
+      if (!(await screeningCleared(trx, tenantId, transferId, corrected))) {
+        // Held for a person (a match, or an incomplete screening): nothing is sent.
+        alert('payout.not_cleared', tenantId, transferId);
+        return null;
+      }
+    }
     const recipient = await recipientPayoutDetails(trx, keys, tenantId, t.recipientVersionId);
     if (!recipient) throw new Error('payout: the recipient cannot be paid');
     const attempt = await reserveAttempt(trx, ctx, deps.payouts, {
@@ -382,12 +431,66 @@ async function start(
   });
 }
 
+/**
+ * BR-TR-25: screens a corrected recipient (outside any transaction; a failure throws and the message
+ * is retried), then records the check for that version. True when it is clear and the payout may go
+ * on; on a match the payout is held for a person, like a screening hold (OQ-88 n).
+ */
+async function rescreen(
+  deps: PayOutDeps,
+  ctx: TenantContext,
+  transferId: string,
+  r: Rescreen['rescreen'],
+): Promise<boolean> {
+  const { tenantId } = ctx;
+  if (!deps.screening) throw new Error('payout: no screening to check the corrected recipient');
+  const result = await screenSubjects(deps.screening, [
+    { ref: `${transferId}:RECIPIENT:${r.recipientVersionId}`, ...r.subject },
+  ]);
+  return deps.transaction(async (trx) => {
+    const t = await locked(trx, tenantId, transferId);
+    const now = await correctedRecipient(trx, tenantId, transferId);
+    // The transfer moved on, or another run recorded it first: the next start() decides.
+    if (t.status !== 'FX_BOOKED' || now?.recipientVersionId !== r.recipientVersionId) return false;
+    if (await recipientCheck(trx, tenantId, transferId, now)) return true;
+    await recordRecipientCheck(trx, tenantId, transferId, r.recipientVersionId, result);
+    if (result.outcome === 'CLEAR') return true;
+    if (!result.complete) alert('screening.incomplete_hold', tenantId, transferId);
+    alert('screening.hit', tenantId, transferId);
+    return false;
+  });
+}
+
+/** The attempt a poll message names, or null (a message without a usable id names none). */
+const attemptOf = (
+  trx: Transaction<unknown>,
+  tenantId: string,
+  transferId: string,
+  event: PayoutPollEvent,
+) => {
+  const id = event.payload.attemptId;
+  return typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)
+    ? attemptById(trx, tenantId, transferId, id)
+    : Promise.resolve(null);
+};
+
+/** The alert for any sign that a reference replaced after "not found" was paid after all. */
+const lateAlert = (outcome: PayoutOutcome | 'PENDING') =>
+  outcome === 'ACCEPTED' || outcome === 'PENDING'
+    ? 'payout.pending_after_not_found'
+    : 'payout.paid_after_not_found';
+
 /** The event that took a transfer to FX_BOOKED (again, after a failure, a correction or liquidity). */
 export async function payOutTransfer(deps: PayOutDeps, event: PayoutEvent): Promise<void> {
   const ctx = contextOf(event);
   const transferId = event.aggregate_id;
-  const step = await start(deps, ctx, transferId);
-  if (!step) return;
+  let next = await start(deps, ctx, transferId);
+  if (next && 'rescreen' in next) {
+    if (!(await rescreen(deps, ctx, transferId, next.rescreen))) return;
+    next = await start(deps, ctx, transferId);
+  }
+  if (!next || 'rescreen' in next) return;
+  const step = next;
 
   if (step.attempt.partner !== deps.payouts.partner) {
     alert('payout.partner_mismatch', ctx.tenantId, transferId);
@@ -399,7 +502,13 @@ export async function payOutTransfer(deps: PayOutDeps, event: PayoutEvent): Prom
   await deps.transaction(async (trx) => {
     const t = await locked(trx, ctx.tenantId, transferId);
     const found = await findAttempt(trx, ctx.tenantId, transferId);
-    if (!found || found.id !== step.attempt.id || !isOpenAttempt(found)) return;
+    if (!found || found.id !== step.attempt.id || !isOpenAttempt(found)) {
+      const sent = await attemptById(trx, ctx.tenantId, transferId, step.attempt.id);
+      if (sent && isReplacedAttempt(sent) && answer.outcome !== 'UNKNOWN') {
+        alert(lateAlert(answer.outcome), ctx.tenantId, transferId);
+      }
+      return;
+    }
     const attempt = await settle(trx, ctx, t, found, answer.outcome, answer.partnerRef);
     // Only the move out of SUBMITTING starts the checks, so there is one chain of them.
     if (found.status === 'SUBMITTING' && isOpenAttempt(attempt)) {
@@ -428,12 +537,21 @@ async function dueAttempt(
 /** A queued status check (BR-TR-24), or the one look for a return (BR-TR-26). */
 export async function confirmPayout(deps: PayOutDeps, event: PayoutPollEvent): Promise<void> {
   if (event.payload.kind === 'RETURN_WATCH') return watchReturn(deps, event);
+  if (event.payload.kind === 'LATE_WATCH') return watchReplaced(deps, event, true);
   const ctx = contextOf(event);
   const transferId = event.aggregate_id;
-  const { wanted, timeoutMs } = await deps.transaction(async (trx) => {
+  const { wanted, replaced, timeoutMs } = await deps.transaction(async (trx) => {
     await locked(trx, ctx.tenantId, transferId);
-    return { wanted: await dueAttempt(trx, ctx, event), timeoutMs: await timeoutOf(deps, trx) };
+    const due = await dueAttempt(trx, ctx, event);
+    // A check queued for an attempt that was replaced after "not found": not dropped, asked once.
+    const old = due ? null : await attemptOf(trx, ctx.tenantId, transferId, event);
+    return {
+      wanted: due,
+      replaced: old !== null && isReplacedAttempt(old),
+      timeoutMs: await timeoutOf(deps, trx),
+    };
   });
+  if (replaced) return watchReplaced(deps, event, false);
   if (!wanted) return;
 
   if (wanted.partner !== deps.payouts.partner) {
@@ -483,4 +601,52 @@ async function watchReturn(deps: PayOutDeps, event: PayoutPollEvent): Promise<vo
     const found = await findAttempt(trx, ctx.tenantId, transferId);
     if (found && found.id === wanted.id) await recordReturn(trx, ctx, t, found);
   });
+}
+
+/**
+ * OQ-88 g: a reference replaced after "not found" (its attempt FAILED PARTNER_NOT_FOUND, the payout
+ * resent under a new one) is asked about again, for payout.late_watch_hours from when it was closed.
+ * Any sign it was paid after all (SUCCEEDED, RETURNED, or still PENDING) alerts Ops; nothing is
+ * posted, moved or sent: a double payment is reconciled by a person. `again` queues the next look.
+ */
+async function watchReplaced(
+  deps: PayOutDeps,
+  event: PayoutPollEvent,
+  again: boolean,
+): Promise<void> {
+  const ctx = contextOf(event);
+  const transferId = event.aggregate_id;
+  const poll = Number(event.payload.poll ?? 0);
+  const { attempt, timeoutMs, until } = await deps.transaction(async (trx) => {
+    const found = await attemptOf(trx, ctx.tenantId, transferId, event);
+    const hours = (await deps.lateWatchHours?.(trx)) ?? 72;
+    const closed = (found?.endedAt ?? found?.createdAt)?.getTime() ?? 0;
+    return {
+      attempt: found && isReplacedAttempt(found) ? found : null,
+      timeoutMs: await timeoutOf(deps, trx),
+      until: closed + hours * 3_600_000,
+    };
+  });
+  if (!attempt) return;
+  if ((deps.now ?? Date.now)() > until) return;
+  const status = await askRaw(deps.payouts, attempt, timeoutMs);
+  if (status === 'SUCCEEDED' || status === 'RETURNED') {
+    // Paid after all: one alert, and no more watching (Ops reconcile it).
+    return alert(lateAlert(status), ctx.tenantId, transferId);
+  }
+  if (status === 'PENDING') alert(lateAlert('PENDING'), ctx.tenantId, transferId);
+  if (!again) return;
+  await deps.transaction((trx) =>
+    deps.schedulePoll(
+      trx,
+      {
+        tenantId: ctx.tenantId,
+        transferId,
+        attemptId: attempt.id,
+        poll: poll + 1,
+        kind: 'LATE_WATCH',
+      },
+      nextCheckSeconds('PENDING_CONFIRMATION', poll + 1, 0),
+    ),
+  );
 }

@@ -1024,7 +1024,7 @@
                     "PAYOUT_NOT_FOUND"
                   ]
                 },
-                "description": "Staff actions accepted now (rule 14): RELEASE while a screening hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer; RETRY_PAYOUT after liquidity came back or a payout was held back; REBOOK_FX once after the provider refused to sell the currency; PAYOUT_NOT_FOUND after two hours of not knowing whether the partner has the payout (needs a second approver)."
+                "description": "Staff actions accepted now (rule 14): RELEASE while a screening hold, or a corrected recipient that screened as a match, may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer; RETRY_PAYOUT after liquidity came back or a payout was held back (not while a screening match holds it); REBOOK_FX once after the provider refused to sell the currency; PAYOUT_NOT_FOUND after two hours of not knowing whether the partner has the payout, while no such request is open (needs a second approver)."
               },
               "refund": {
                 "type": [
@@ -6793,7 +6793,7 @@
           "customer"
         ],
         "summary": "Choose what happens to a payout that failed or came back (C11-04, M20)",
-        "description": "REFUND gives the money back. CORRECT_RECIPIENT pays the same amount to another recipient of the customer’s own whose account name the bank confirmed; the recipient is screened again first and the payout goes under a new reference. A refusal says only that the transfer or recipient cannot be used: never why (rule 12).",
+        "description": "REFUND gives the money back. CORRECT_RECIPIENT pays the same amount to another recipient of the customer’s own on the same corridor (currency, payout method and country; the method switched on) whose account name the bank confirmed; the worker screens the recipient again before it pays, under a new reference. A refusal says only that the transfer or recipient cannot be used: never why (rule 12).",
         "security": [
           {
             "bearer": []
@@ -6909,6 +6909,103 @@
           },
           "503": {
             "description": "A partner service is unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/transfers/{id}/correction-recipients": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "The recipients a failed payout may be corrected to (C11-04, M20)",
+        "description": "The customer’s own recipients that CORRECT_RECIPIENT would accept now: the same currency, payout method and country as the recipient that failed (a switched-off payout method offers none), verified with the bank’s name check, and not the one that failed. Empty when the transfer has nothing to correct.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recipient ids, in no order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: unknown transfer, or another customer’s",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Switches not configured",
             "content": {
               "application/problem+json": {
                 "schema": {

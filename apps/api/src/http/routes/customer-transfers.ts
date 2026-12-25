@@ -8,9 +8,9 @@ import { withTenant, type Kysely, type TenantContext, type Transaction } from '@
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
 import type { IdempotencyStore } from '../../modules/jobs';
-import type { CardPort, FxRatePort, ScreeningPort } from '../../modules/integrations';
+import type { CardPort, FxRatePort } from '../../modules/integrations';
 import type { StepUpService } from '../../modules/identity';
-import type { SettingsService } from '../../modules/platform-settings';
+import type { SettingsService, SwitchResolver } from '../../modules/platform-settings';
 import {
   PAY_IN_METHODS,
   PURPOSES,
@@ -20,6 +20,7 @@ import {
   chooseRefundAfterFailure,
   chooseRequoteRefund,
   correctRecipient,
+  correctionCandidates,
   createTransfer,
   getCustomerTransfer,
   listCustomerTransfers,
@@ -49,8 +50,11 @@ export interface TransferRouteDeps {
   connectorMode?: string | undefined;
   /** Step-up (P1-03): paying needs a token; without the service paying answers 503. */
   stepUp?: StepUpService;
-  /** Screens a corrected recipient again (BR-TR-25); without it a correction answers 503. */
-  screening?: ScreeningPort;
+  /**
+   * Switches (rule 10): a correction keeps the payout method only while its switch (payout.bank,
+   * payout.mwallet) is on for the tenant; without the resolver a correction answers 503.
+   */
+  switches?: SwitchResolver;
 }
 
 const moneySchema = z.object({ amountMinor: z.string().regex(/^\d+$/), currency: z.string() });
@@ -545,7 +549,7 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
     tags: ['customer'],
     summary: 'Choose what happens to a payout that failed or came back (C11-04, M20)',
     description:
-      'REFUND gives the money back. CORRECT_RECIPIENT pays the same amount to another recipient of the customer’s own whose account name the bank confirmed; the recipient is screened again first and the payout goes under a new reference. A refusal says only that the transfer or recipient cannot be used: never why (rule 12).',
+      'REFUND gives the money back. CORRECT_RECIPIENT pays the same amount to another recipient of the customer’s own on the same corridor (currency, payout method and country; the method switched on) whose account name the bank confirmed; the worker screens the recipient again before it pays, under a new reference. A refusal says only that the transfer or recipient cannot be used: never why (rule 12).',
     security: [{ bearer: [] }],
     middleware: [requireCustomer(), idem] as const,
     request: {
@@ -580,18 +584,58 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
     if (body.choice === 'REFUND') {
       await chooseRefundAfterFailure(ctx, id, runIn);
     } else {
-      if (!deps.screening) throw new AppError('PROVIDER_UNAVAILABLE');
-      await correctRecipient(
-        {
-          screening: deps.screening,
-          keys: (trx) => deps.keyring.forTenant(trx, ctx.tenantId),
-        },
-        ctx,
-        id,
-        body.recipientId as string,
-        runIn,
-      );
+      await correctRecipient(methodSwitch(deps, ctx), ctx, id, body.recipientId as string, runIn);
     }
     return c.json(await getCustomerTransfer(reads(deps), ctx, id, run(deps, ctx)), 200);
   });
+
+  const candidatesRoute = createRoute({
+    method: 'get',
+    path: '/v1/customer/transfers/{id}/correction-recipients',
+    tags: ['customer'],
+    summary: 'The recipients a failed payout may be corrected to (C11-04, M20)',
+    description:
+      'The customer’s own recipients that CORRECT_RECIPIENT would accept now: the same currency, payout method and country as the recipient that failed (a switched-off payout method offers none), verified with the bank’s name check, and not the one that failed. Empty when the transfer has nothing to correct.',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer()] as const,
+    request: { params: z.object({ id: z.uuid() }) },
+    responses: {
+      200: {
+        description: 'Recipient ids, in no order',
+        content: {
+          'application/json': {
+            schema: z.object({ data: z.array(z.object({ id: z.uuid() })) }),
+          },
+        },
+      },
+      ...problems({
+        401: 'Not signed in',
+        403: 'Not a customer',
+        404: 'Not found: unknown transfer, or another customer’s',
+        503: 'Switches not configured',
+      }),
+    },
+  });
+
+  app.openapi(candidatesRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const { id } = c.req.valid('param');
+    const ids = await correctionCandidates(methodSwitch(deps, ctx), ctx, id, (fn) =>
+      run(deps, ctx)((trx) => fn(trx)),
+    );
+    return c.json({ data: ids.map((r) => ({ id: r })) }, 200);
+  });
+}
+
+/** BR-ST-08, rule 10: a payout method's switch for this customer's tenant (bank, or mobile wallet). */
+function methodSwitch(deps: TransferRouteDeps, ctx: TenantContext) {
+  return {
+    payoutMethodOn: async (method: string) => {
+      if (!deps.switches) throw new AppError('PROVIDER_UNAVAILABLE');
+      const key = method === 'BANK' ? 'payout.bank' : 'payout.mwallet';
+      return (await deps.switches.resolve(key, ctx.tenantId, 'ANY')).enabled;
+    },
+  };
 }

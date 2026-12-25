@@ -24,9 +24,11 @@ import { customerSummaries, type CustomerSummary } from '../customers';
 import { rebookPossible } from '../fx';
 import { openRefund, paymentCard } from '../payments';
 import { transferAttempts, type AttemptRecord } from '../payouts';
+import { approvalOpen } from '../platform-settings';
 import { quoteRevenue } from '../pricing';
 // 07 §1.2: not before two hours of not knowing (the same figure the request itself checks).
 import { NOT_FOUND_AFTER_MS } from './payout-failure';
+import { holdDecidable } from './corrected-recipient';
 import { pinnedRecipients, recipientNameChecked, type PinnedRecipient } from '../recipients';
 
 export const TENANT_TRANSFER_FILTERS = [
@@ -331,6 +333,8 @@ async function payoutActions(
   tenantId: string,
   t: Row,
   attempts: readonly AttemptRecord[],
+  /** A corrected recipient's screening holds the payout: a person releases it, a retry cannot. */
+  held: boolean,
 ): Promise<TenantAction[]> {
   const last = attempts.at(-1);
   const out: TenantAction[] = [];
@@ -338,6 +342,7 @@ async function payoutActions(
   // Held back before any attempt, or the last one ended and the transfer is waiting again.
   if (
     t.status === 'FX_BOOKED' &&
+    !held &&
     (!last || last.status === 'FAILED' || last.status === 'RETURNED')
   ) {
     out.push('RETRY_PAYOUT');
@@ -348,7 +353,9 @@ async function payoutActions(
     t.status === 'PAYOUT_PENDING_CONFIRMATION' &&
     last?.status === 'PENDING_CONFIRMATION' &&
     last.pendingSince &&
-    Date.now() - last.pendingSince.getTime() >= NOT_FOUND_AFTER_MS
+    Date.now() - last.pendingSince.getTime() >= NOT_FOUND_AFTER_MS &&
+    // One open request per transfer (I-1): not offered again while one waits or is being applied.
+    !(await approvalOpen(trx, tenantId, 'PAYOUT_NOT_FOUND', { type: 'transfer', id: t.id }))
   ) {
     out.push('PAYOUT_NOT_FOUND');
   }
@@ -387,6 +394,7 @@ export async function getTenantTransfer(
     : null;
   const refund = await openRefund(trx, ctx.tenantId, t.id);
   const nameChecked = await recipientNameChecked(trx, ctx.tenantId, t.recipient_version_id);
+  const held = await holdDecidable(trx, ctx.tenantId, t.id, t.status);
 
   const base = item(t, customer, recipient);
   const money = (minor: string | bigint): MoneyJson => ({
@@ -419,13 +427,15 @@ export async function getTenantTransfer(
     timeline: timelineOf(history.rows, customer.name, attempts.at(-1)?.partner ?? null),
     payoutAttempts: attempts.map(attemptView),
     compliance: { status: staffComplianceStatus(t.status), caseRef: null },
-    // Only a screening hold (ON_HOLD): a freeze reads as a hold to staff but is not released here.
+    // A hold a person can decide now: a screening hold (ON_HOLD), or a corrected recipient that
+    // screened as a match (FX_BOOKED, OQ-88 n). A freeze reads as a hold to staff but is not
+    // released here.
     actions: [
-      ...(canRelease && t.status === 'ON_HOLD' ? (['RELEASE'] as const) : []),
+      ...(canRelease && held ? (['RELEASE'] as const) : []),
       ...(canRefund && refundOffered(t.status, attempts.length, refund)
         ? (['REFUND'] as const)
         : []),
-      ...(canRefund ? await payoutActions(trx, ctx.tenantId, t, attempts) : []),
+      ...(canRefund ? await payoutActions(trx, ctx.tenantId, t, attempts, held) : []),
     ],
     refund: refund ? { status: refund.status, attempt: refund.attempt } : null,
   };

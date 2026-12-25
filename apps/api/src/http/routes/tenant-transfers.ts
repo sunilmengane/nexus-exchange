@@ -20,7 +20,6 @@ import {
   retryPayout,
   startRefund,
 } from '../../modules/transfers';
-import { screeningDecidable } from '../../modules/compliance';
 import { tenantComplianceMode } from '../../modules/tenancy';
 import { requirePermission, tenantContextOf } from '../auth';
 import type { AppEnv } from '../context';
@@ -99,7 +98,7 @@ const detailSchema = transferSchema
       .array(z.enum(['RELEASE', 'REFUND', 'RETRY_PAYOUT', 'REBOOK_FX', 'PAYOUT_NOT_FOUND']))
       .openapi({
         description:
-          'Staff actions accepted now (rule 14): RELEASE while a screening hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer; RETRY_PAYOUT after liquidity came back or a payout was held back; REBOOK_FX once after the provider refused to sell the currency; PAYOUT_NOT_FOUND after two hours of not knowing whether the partner has the payout (needs a second approver).',
+          'Staff actions accepted now (rule 14): RELEASE while a screening hold, or a corrected recipient that screened as a match, may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer; RETRY_PAYOUT after liquidity came back or a payout was held back (not while a screening match holds it); REBOOK_FX once after the provider refused to sell the currency; PAYOUT_NOT_FOUND after two hours of not knowing whether the partner has the payout, while no such request is open (needs a second approver).',
       }),
     refund: z
       .object({ status: z.string(), attempt: z.number().int().positive() })
@@ -436,13 +435,8 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
         canRelease,
         actor.permissions.has(REFUND_PERMISSION),
       );
-      // Offer RELEASE only for a hold a person can decide (complete, undecided match; BR-TR-20).
-      if (
-        found?.actions.includes('RELEASE') &&
-        !(await screeningDecidable(trx, ctx.tenantId, id))
-      ) {
-        found.actions = found.actions.filter((a) => a !== 'RELEASE');
-      }
+      // RELEASE is offered only for a hold a person can decide (complete, undecided match;
+      // BR-TR-20): getTenantTransfer checks it (holdDecidable).
       const viewKey = `view:${ctx.actorId}:${id}`;
       if (found && !backgroundRepeat(c.req.header(BACKGROUND_HEADER), viewKey)) {
         await recordAudit(trx as Transaction<AuditDb>, ctx, c.get('ctx'), {
@@ -487,10 +481,10 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
             }
             const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
             // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
-            if (!(await getTenantTransfer(trx, keys, ctx, id))) throw new AppError('NOT_FOUND');
-            if (!(await screeningDecidable(trx, ctx.tenantId, id))) {
-              throw new AppError('INVALID_STATE_TRANSITION');
-            }
+            const held = await getTenantTransfer(trx, keys, ctx, id, true);
+            if (!held) throw new AppError('NOT_FOUND');
+            // A screening hold or a corrected recipient's match that a person can decide now.
+            if (!held.actions.includes('RELEASE')) throw new AppError('INVALID_STATE_TRANSITION');
             // Everything is checked: spend the step-up token (rolled back with the rest on any failure).
             await check(trx);
             // Checks the staff actor and reason, decides the screening match, moves the transfer and

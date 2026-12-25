@@ -4,7 +4,7 @@
 // the offline payout mock (12 §6 magic amounts, on the kobo: 13 refused, 99 unknown then paid, 77
 // paid then returned a minute later). Journals are immutable, so every run uses a fresh tenant and
 // partner; only this file's own messages are removed.
-import { RefundRejection, type CurrencyCode } from '@nexus/core';
+import { RefundRejection, customerStatusView, type CurrencyCode } from '@nexus/core';
 import {
   createDatabase,
   sql,
@@ -20,14 +20,24 @@ import type { OutboxMessage } from '../../worker';
 import {
   PAYOUT_START_EVENTS,
   payoutConsumer,
+  refundStartConsumer,
   payoutNotFoundConsumer,
   payoutPollConsumer,
   schedulePayoutPoll,
 } from '../../worker/consumers';
 import { recordCheck } from '../compliance';
 import { allocateTrade, recordTradeResult, requestTrade } from '../fx';
-import { mockPayout, mockScreening, type PayoutPort, type PayoutRequest } from '../integrations';
+import {
+  mockFxRates,
+  mockPayout,
+  mockRefundToSource,
+  mockScreening,
+  type PayoutPort,
+  type PayoutRequest,
+  type ScreeningPort,
+} from '../integrations';
 import { LedgerService, referenceHasReversal } from '../ledger';
+import { getRefund, openRefund, setRefundRate } from '../payments';
 import { transferAttempts } from '../payouts';
 import {
   createApprovalService,
@@ -36,13 +46,17 @@ import {
 } from '../platform-settings';
 import {
   advanceTransfer,
+  cancelForRefund,
   chooseRefundAfterFailure,
   correctRecipient,
   payOutTransfer,
   postRefundAfterFx,
+  releaseHold,
   requestPayoutNotFound,
   retryPayout,
+  startRefund,
 } from './index';
+import { executeRefund } from './refund-job';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -62,6 +76,9 @@ const GOOD = { recipient: randomUUID(), version: randomUUID() };
 const SANCTIONED = { recipient: randomUUID(), version: randomUUID() };
 const MISMATCH = { recipient: randomUUID(), version: randomUUID() };
 const FOREIGN = { recipient: randomUUID(), version: randomUUID() };
+const MOBILE = { recipient: randomUUID(), version: randomUUID() };
+const GOOD2 = { recipient: randomUUID(), version: randomUUID() };
+const ABROAD = { recipient: randomUUID(), version: randomUUID() };
 const partnerCode = () => `IT_${randomBytes(5).toString('hex').toUpperCase()}`;
 const PARTNER = partnerCode();
 const keyProvider = envKeyProvider(randomBytes(32).toString('base64'));
@@ -105,7 +122,13 @@ const accepting = (): PayoutPort =>
 /** What was sent for one transfer (the mock partner is shared by the tests). */
 const sent = (id: string) => submitted.filter((s) => s.payoutRef.startsWith(`PO-${id}-`));
 
-const deps = (port: PayoutPort) => ({ payouts: () => port, keyring: () => keyring });
+/** The screening the worker uses for a corrected recipient (12 §6: last name "Sanction" matches). */
+let screening: ScreeningPort = mockScreening();
+const deps = (port: PayoutPort) => ({
+  payouts: () => port,
+  keyring: () => keyring,
+  screening: () => screening,
+});
 const messageFor = (
   id: string,
   type: string,
@@ -285,6 +308,29 @@ async function expectBalanced(id: string) {
     expect({ currency: r.currency, diff: r.diff }).toEqual({ currency: r.currency, diff: '0' });
 }
 
+const approvalStatus = async (approvalId: string) =>
+  (
+    await sql<{ status: string }>`
+      select status from platform.approval_request where id = ${approvalId}::uuid`.execute(admin)
+  ).rows[0]?.status;
+const auditReasons = async (transferId: string, action: string) =>
+  (
+    await sql<{ reason: string }>`
+      select reason from audit.audit_event
+      where tenant_id = ${T} and target_id = ${transferId} and action = ${action}
+      order by at`.execute(admin)
+  ).rows.map((r) => r.reason);
+
+/** compliance.transfer_check rows of a corrected recipient (I-3), oldest first. */
+const recipientChecks = async (transferId: string) =>
+  (
+    await sql<{ version: string; outcome: string; complete: boolean; decided: boolean }>`
+      select recipient_version_id as version, outcome, complete, decided_by is not null as decided
+      from compliance.transfer_check
+      where transfer_id = ${transferId}::uuid and recipient_version_id is not null
+      order by created_at`.execute(admin)
+  ).rows;
+
 const logged = vi.spyOn(console, 'error');
 const alerts = () => logged.mock.calls.map((c) => JSON.parse(String(c[0])) as unknown);
 const alertFor = (name: string, transferId: string) =>
@@ -306,7 +352,14 @@ const dropOwnMessages = async () => {
 async function addRecipient(
   r: { recipient: string; version: string },
   customer: string,
-  opts: { status?: string; enquiry?: string; first?: string; last?: string } = {},
+  opts: {
+    status?: string;
+    enquiry?: string;
+    first?: string;
+    last?: string;
+    method?: string;
+    country?: string;
+  } = {},
 ) {
   const keys = await platform.transaction().execute((trx) => keyring.forTenant(trx, T));
   await sql`insert into recipient.recipient (id, tenant_id, customer_id, status, relationship)
@@ -318,8 +371,8 @@ async function addRecipient(
       account_number, account_last4, name_enquiry_status)
     values (${r.version}, ${T}, ${r.recipient}, 1, 'INDIVIDUAL',
       ${encryptField(keys, 'recipient_first_name', opts.first ?? 'Ada')},
-      ${encryptField(keys, 'recipient_last_name', opts.last ?? 'Okafor')}, 'NG', 'NGN', 'BANK',
-      '044', 'Access Bank', ${encryptField(keys, 'recipient_account_number', '0000000001')}, '0001',
+      ${encryptField(keys, 'recipient_last_name', opts.last ?? 'Okafor')}, ${opts.country ?? 'NG'},
+      'NGN', ${opts.method ?? 'BANK'}, '044', 'Access Bank', ${encryptField(keys, 'recipient_account_number', '0000000001')}, '0001',
       ${opts.enquiry ?? 'VERIFIED'})`.execute(admin);
 }
 
@@ -351,6 +404,9 @@ beforeAll(async () => {
   await addRecipient(SANCTIONED, C, { last: 'Sanction' });
   await addRecipient(MISMATCH, C, { enquiry: 'MISMATCH' });
   await addRecipient(FOREIGN, OTHER_CUSTOMER);
+  await addRecipient(MOBILE, C, { method: 'MOBILE_MONEY' });
+  await addRecipient(GOOD2, C, { first: 'Bola' });
+  await addRecipient(ABROAD, C, { country: 'GH' });
   await sql`insert into pricing.corridor (id, code, source_country, source_currency, dest_country,
       dest_currency, payout_method, status, min_minor, max_minor)
     values (${CORRIDOR}, 'NO-NOK_NG-NGN_BANK', 'NO', 'NOK', 'NG', 'NGN', 'BANK', 'DISABLED', 100,
@@ -393,6 +449,9 @@ async function prefund(partner: string) {
 
 beforeEach(() => {
   clock = 0;
+  screening = mockScreening();
+  methodsOn.clear();
+  for (const m of ['BANK', 'MOBILE_MONEY', 'WALLET']) methodsOn.add(m);
   mock = mockPayout({ partner: PARTNER, delaySeconds: 10, now: () => clock });
   submitted.length = 0;
   asked.length = 0;
@@ -413,6 +472,7 @@ afterAll(async () => {
   await sql`delete from fx.fx_trade_allocation where tenant_id = ${T}`.execute(admin);
   await sql`delete from fx.fx_trade where id = any(${tradeIds}::uuid[])`.execute(admin);
   for (const table of [
+    'payment.refund',
     'jobs.outbox_event',
     'compliance.transfer_check',
     'transfer.transfer_status_history',
@@ -428,10 +488,9 @@ afterAll(async () => {
 
 const asCustomer = <R>(fn: (trx: Transaction<unknown>) => Promise<R>) =>
   withTenant(appUser, customerCtx, fn);
-const correctionDeps = {
-  screening: mockScreening(),
-  keys: (trx: Parameters<typeof keyring.forTenant>[0]) => keyring.forTenant(trx, T),
-};
+/** payout.bank and payout.mwallet as the switch resolver says (rule 10). */
+const methodsOn = new Set(['BANK', 'MOBILE_MONEY', 'WALLET']);
+const correctionDeps = { payoutMethodOn: async (method: string) => methodsOn.has(method) };
 const correct = (id: string, to = GOOD) =>
   correctRecipient(correctionDeps, customerCtx, id, to.recipient, (fn) => asCustomer(fn));
 const code = async (p: Promise<unknown>): Promise<string> =>
@@ -492,19 +551,106 @@ describe('BR-TR-25 a payout that failed at the bank', () => {
     await expectBalanced(id);
   });
 
-  it('BR-TR-25 a recipient that cannot be used, or screens as a match, leaves the choices open and says nothing about why', async () => {
+  it('BR-TR-25 a recipient that cannot be used leaves the choices open and says nothing about why', async () => {
     const id = await booked(98_800_013n);
     await submit(id);
-    for (const r of [SANCTIONED, MISMATCH, FOREIGN]) {
+    for (const r of [MISMATCH, FOREIGN]) {
       expect(await code(correct(id, r))).toBe('VALIDATION_FAILED');
     }
-
     expect(await status(id)).toBe('PAYOUT_FAILED');
-    // The screening hit is for Ops, in the alerts; the customer only learns it cannot be used.
-    alertFor('payout.correction_not_cleared', id);
     // A transfer that is not in a failed state has nothing to correct.
     const fresh = await booked();
     expect(await code(correct(fresh))).toBe('INVALID_STATE_TRANSITION');
+  });
+
+  it('EC-PO-01 a correction keeps the corridor: the same payout method and country, and only a method that is on (I-4)', async () => {
+    const id = await booked(98_800_013n);
+    await submit(id);
+    // Another payout method or another country is another corridor: refused like any unusable one.
+    for (const r of [MOBILE, ABROAD]) {
+      expect(await code(correct(id, r))).toBe('VALIDATION_FAILED');
+    }
+    // Rule 10: payout.bank Off (platform, plan or tenant) refuses even a bank recipient.
+    methodsOn.delete('BANK');
+    expect(await code(correct(id, GOOD))).toBe('VALIDATION_FAILED');
+    expect(await transfer(id)).toEqual({ status: 'PAYOUT_FAILED', version_id: VERSION });
+    methodsOn.add('BANK');
+    expect(await code(correct(id, GOOD))).toBe('OK');
+  });
+
+  it('I-3 the corrected recipient is screened again and the check is recorded for that version', async () => {
+    const id = await booked(98_800_013n);
+    await submit(id);
+    await correct(id);
+    // Nothing is recorded or screened by the customer's request: the worker does it, then pays.
+    expect(await recipientChecks(id)).toEqual([]);
+    await payoutConsumer(deps(accepting())).run(
+      await queued(id, 'transfer.recipient_corrected'),
+      platform,
+    );
+    expect(await recipientChecks(id)).toEqual([
+      { version: GOOD.version, outcome: 'CLEAR', complete: true, decided: false },
+    ]);
+    expect(sent(id).map((s) => s.payoutRef)).toEqual([`PO-${id}-1`, `PO-${id}-2`]);
+  });
+
+  it('I-3 a corrected recipient is never paid without a cleared check of its own version', async () => {
+    const id = await booked(98_800_013n);
+    await submit(id);
+    await correct(id);
+    // The screening provider is down: nothing is recorded and nothing is sent; the message retries.
+    screening = {
+      screenPerson: async () => {
+        throw new Error('screening down');
+      },
+    };
+    await expect(
+      payoutConsumer(deps(accepting())).run(
+        await queued(id, 'transfer.recipient_corrected'),
+        platform,
+      ),
+    ).rejects.toThrow(/screening down/);
+    expect(sent(id)).toHaveLength(1);
+    expect(await recipientChecks(id)).toEqual([]);
+    // The transfer's own first check (of the first recipient) is clear, but it does not count for
+    // the new version.
+    expect(await status(id)).toBe('FX_BOOKED');
+  });
+
+  it('I-3 a corrected recipient that screens as a match holds the payout for review, and the customer sees nothing of it', async () => {
+    const id = await booked(98_800_013n);
+    await submit(id);
+    // The customer's request is accepted like any other: nothing tells them about a match (rule 12).
+    expect(await code(correct(id, SANCTIONED))).toBe('OK');
+    await payoutConsumer(deps(accepting())).run(
+      await queued(id, 'transfer.recipient_corrected'),
+      platform,
+    );
+    expect(await recipientChecks(id)).toEqual([
+      { version: SANCTIONED.version, outcome: 'POTENTIAL_MATCH', complete: true, decided: false },
+    ]);
+    alertFor('screening.hit', id);
+    expect(sent(id)).toHaveLength(1);
+    expect(await status(id)).toBe('FX_BOOKED');
+    expect(customerStatusView('FX_BOOKED').label).not.toMatch(/fail|match|sanction/i);
+    // A retry, or the same event again, still sends nothing and screens nothing more.
+    await submit(id, accepting(), 'transfer.payout_retry_requested');
+    await submit(id, accepting(), 'transfer.recipient_corrected');
+    expect(sent(id)).toHaveLength(1);
+    expect(await recipientChecks(id)).toHaveLength(1);
+
+    // A person reviews the match and releases it: only then is the payout sent.
+    await withTenant(appUser, staffCtx, (trx) =>
+      releaseHold(trx, staffCtx, id, 'Not the listed person: different date of birth'),
+    );
+    expect(await recipientChecks(id)).toEqual([
+      { version: SANCTIONED.version, outcome: 'POTENTIAL_MATCH', complete: true, decided: true },
+    ]);
+    await payoutConsumer(deps(accepting())).run(
+      await queued(id, 'transfer.payout_retry_requested'),
+      platform,
+    );
+    expect(sent(id).map((s) => s.payoutRef)).toEqual([`PO-${id}-1`, `PO-${id}-2`]);
   });
 
   it('BR-TR-25 the recipient that just failed, unchanged, is not a correction (07 §1.2 new recipient snapshot)', async () => {
@@ -535,6 +681,231 @@ describe('BR-TR-25 a payout that failed at the bank', () => {
     expect(await net(id, 'REFUND_PAYABLE', 'GBP')).toBe(50_300n);
     expect(await net(id, 'PAYOUT_PAYABLE', 'NGN')).toBe(0n);
     await expectBalanced(id);
+  });
+});
+
+describe('I-5 the real refund path after a payout failed or came back', () => {
+  /** The refund the worker starts and pays, end to end: transfer.refund, refund.start, the job. */
+  async function refundThroughWorker(id: string) {
+    await chooseRefundAfterFailure(customerCtx, id, (fn) => asCustomer(fn));
+    const start = await queued(id, 'transfer.refund');
+    await platform.transaction().execute((trx) => refundStartConsumer().handle(start, trx));
+    const refund = await platform.transaction().execute((trx) => openRefund(trx, T, id));
+    if (!refund) throw new Error('the worker started no refund');
+    // The refund-day rate the job would fetch, fixed first (as the job does), so figures are exact.
+    await platform.transaction().execute((trx) => setRefundRate(trx, refund, '1976'));
+    await executeRefund(
+      {
+        ports: { card: {} as never, bank: mockRefundToSource() },
+        rates: mockFxRates(),
+        approvals: createApprovalService({
+          settings: { get: async () => 72 } as unknown as SettingsService,
+        }),
+        transaction: (fn) => platform.transaction().execute(fn),
+        schedulePoll: async () => {},
+        // The customer-fault choice would keep the fee; a failed payout is not the customer's doing.
+        refundFee: async () => false,
+      },
+      { tenant_id: T, aggregate_id: refund.id },
+    );
+    return platform.transaction().execute(async (trx) => getRefund(trx, T, refund.id));
+  }
+
+  it('I-5 after a failure: the customer’s choice starts a SYSTEM refund the guard allows, paid in full with the fee (provider fault)', async () => {
+    const id = await booked(98_800_013n);
+    await submit(id);
+    const refund = await refundThroughWorker(id);
+    expect(refund).toMatchObject({
+      initiatedByType: 'SYSTEM',
+      method: 'WALLET',
+      refundedMinor: 50_300n,
+    });
+    expect(await net(id, 'REFUND_PAYABLE', 'GBP')).toBe(0n);
+    expect(await net(id, 'PAYOUT_PAYABLE', 'NGN')).toBe(0n);
+    expect(await status(id)).toBe('REFUNDED');
+    await expectBalanced(id);
+  });
+
+  it('I-5 after a return: the same path refunds once the payout was reversed', async () => {
+    const id = await booked(98_800_077n);
+    await submit(id);
+    clock = 10_000;
+    await poll(id);
+    const watch = (await polls(id)).find((p) => p.message.payload['kind'] === 'RETURN_WATCH');
+    clock = 70_000;
+    await payoutPollConsumer(deps(recording())).run(watch?.message as OutboxMessage, platform);
+    expect(await status(id)).toBe('RETURNED');
+    const refund = await refundThroughWorker(id);
+    expect(refund).toMatchObject({ initiatedByType: 'SYSTEM', refundedMinor: 50_300n });
+    expect(await net(id, 'PAYOUT_PAYABLE', 'NGN')).toBe(0n);
+    expect(await net(id, 'DEFERRED_REVENUE', 'GBP')).toBe(0n);
+    expect(await status(id)).toBe('REFUNDED');
+    await expectBalanced(id);
+  });
+});
+
+describe('I-5 the partner prefund after each path (available + holds)', () => {
+  const START = 10_000_000_000n;
+  async function prefundOf(partner: string) {
+    const account = await platform
+      .transaction()
+      .execute((trx) =>
+        LedgerService.resolvePlatformAccount(trx, 'PAYOUT_PREFUND', { currency: 'NGN', partner }),
+      );
+    const { rows } = await sql<{ posted: string; held: string; available: string }>`
+      select posted_minor::text as posted, held_minor::text as held,
+             available_minor::text as available
+      from ledger.balance where account_id = ${account.id}::uuid`.execute(admin);
+    const b = rows[0];
+    if (!b) throw new Error('no prefund balance');
+    // The prefund is an asset: posted is what the partner holds for us; available leaves the holds out.
+    expect(BigInt(b.available)).toBe(BigInt(b.posted) - BigInt(b.held));
+    return { posted: BigInt(b.posted), held: BigInt(b.held) };
+  }
+  const feeOf = async (id: string) =>
+    BigInt(
+      (
+        await sql<{ fee: string }>`select fee_minor::text as fee from payout.payout_attempt
+          where transfer_id = ${id}::uuid order by attempt_no limit 1`.execute(admin)
+      ).rows[0]?.fee ?? '0',
+    );
+
+  it('I-5 after a failure all of it is free again; after the resend it is spent once', async () => {
+    const partner = partnerCode();
+    await prefund(partner);
+    const on = (over: Partial<PayoutPort> = {}) => recording({ partner, ...over });
+    const id = await booked(98_800_013n);
+    await submit(id, on());
+    expect(await status(id)).toBe('PAYOUT_FAILED');
+    expect(await prefundOf(partner)).toEqual({ posted: START, held: 0n });
+
+    await correct(id);
+    await payoutConsumer(
+      deps(on({ submit: async () => ({ status: 'ACCEPTED', partnerRef: 'P' }) })),
+    ).run(await queued(id, 'transfer.recipient_corrected'), platform);
+    const fee = await feeOf(id);
+    expect(await prefundOf(partner)).toEqual({ posted: START, held: 98_800_013n + fee });
+    await poll(id, on({ getStatus: async () => 'SUCCEEDED' }));
+    expect(await status(id)).toBe('COMPLETED');
+    expect(await prefundOf(partner)).toEqual({ posted: START - 98_800_013n - fee, held: 0n });
+  });
+
+  it('I-5 after a return the prefund has the money back and nothing is held', async () => {
+    const partner = partnerCode();
+    await prefund(partner);
+    const on = () => recording({ partner });
+    const id = await booked(98_800_077n);
+    await submit(id, on());
+    clock = 10_000;
+    await poll(id, on());
+    const fee = await feeOf(id);
+    expect(await prefundOf(partner)).toEqual({ posted: START - 98_800_077n - fee, held: 0n });
+    const watch = (await polls(id)).find((p) => p.message.payload['kind'] === 'RETURN_WATCH');
+    clock = 70_000;
+    await payoutPollConsumer(deps(on())).run(watch?.message as OutboxMessage, platform);
+    expect(await status(id)).toBe('RETURNED');
+    expect(await prefundOf(partner)).toEqual({ posted: START, held: 0n });
+  });
+});
+
+describe('races and repeats', () => {
+  it('two corrections at once: one wins, the other is refused, one new attempt', async () => {
+    const id = await booked(98_800_013n);
+    await submit(id);
+    const results = await Promise.all([code(correct(id, GOOD)), code(correct(id, GOOD2))]);
+    expect(results.filter((r) => r === 'OK')).toHaveLength(1);
+    expect(results.filter((r) => r !== 'OK')[0]).toMatch(
+      /INVALID_STATE_TRANSITION|CONFLICT_VERSION/,
+    );
+    const corrected = await sql<{ n: number }>`select count(*)::int as n from jobs.outbox_event
+      where aggregate_id = ${id} and event_type = 'transfer.recipient_corrected'`.execute(admin);
+    expect(corrected.rows[0]?.n).toBe(1);
+    expect(await status(id)).toBe('FX_BOOKED');
+  });
+
+  it('a correction racing a refund: only one of them happens', async () => {
+    const id = await booked(98_800_013n);
+    await submit(id);
+    const results = await Promise.all([
+      code(correct(id, GOOD)),
+      code(chooseRefundAfterFailure(customerCtx, id, (fn) => asCustomer(fn))),
+    ]);
+    expect(results.filter((r) => r === 'OK')).toHaveLength(1);
+    expect(['FX_BOOKED', 'REFUND_PENDING']).toContain(await status(id));
+  });
+
+  it('a second return, on attempt 2, is recorded and reversed under its own key', async () => {
+    const id = await booked(98_800_077n);
+    await submit(id);
+    clock = 10_000;
+    await poll(id);
+    const first = (await polls(id)).find((p) => p.message.payload['kind'] === 'RETURN_WATCH');
+    clock = 70_000;
+    await payoutPollConsumer(deps(recording())).run(first?.message as OutboxMessage, platform);
+    expect(await status(id)).toBe('RETURNED');
+    await correct(id);
+    clock = 100_000;
+    await payoutConsumer(deps(recording())).run(
+      await queued(id, 'transfer.recipient_corrected'),
+      platform,
+    );
+    clock = 110_000;
+    await poll(id);
+    expect(await status(id)).toBe('COMPLETED');
+    const watches = (await polls(id)).filter((p) => p.message.payload['kind'] === 'RETURN_WATCH');
+    clock = 200_000;
+    await payoutPollConsumer(deps(recording())).run(
+      watches.at(-1)?.message as OutboxMessage,
+      platform,
+    );
+    expect(await status(id)).toBe('RETURNED');
+    expect((await attempts(id)).map((a) => a.status)).toEqual(['RETURNED', 'RETURNED']);
+    const keys = await sql<{ key: string }>`select idempotency_key as key from ledger.journal
+      where reference_id = ${id} and event_type = 'PAYOUT_RETURNED' order by posted_at`.execute(
+      admin,
+    );
+    expect(keys.rows.map((k) => k.key)).toEqual([
+      `PAYOUT_RETURNED:${id}`,
+      `PAYOUT_RETURNED:${id}:2`,
+    ]);
+    expect(await net(id, 'PAYOUT_PAYABLE', 'NGN')).toBe(98_800_077n);
+    await expectBalanced(id);
+  });
+
+  it('cancelBySupport while attempt n+1 is SUBMITTING: the answer is alerted and no refund goes out', async () => {
+    const id = await booked(98_800_013n);
+    await submit(id);
+    await correct(id);
+    const racing = recording({
+      submit: async () => {
+        // Support cancels while the partner call is out (the attempt is SUBMITTING, committed).
+        await platform.transaction().execute((trx) => cancelForRefund(trx, system, id));
+        return { status: 'ACCEPTED', partnerRef: 'P-LATE' };
+      },
+    });
+    await payoutConsumer(deps(racing)).run(
+      await queued(id, 'transfer.recipient_corrected'),
+      platform,
+    );
+    expect(await status(id)).toBe('REFUND_PENDING');
+    alertFor('payout.sent_after_cancel', id);
+    expect((await attempts(id)).map((a) => a.status)).toEqual(['FAILED', 'SUBMITTED']);
+    // Rule 7: the payout is in flight, so no money goes back.
+    expect(
+      await code(
+        platform
+          .transaction()
+          .execute((trx) =>
+            startRefund(
+              trx,
+              system,
+              id,
+              { kind: 'FULL', reason: 'test', initiator: 'SYSTEM' },
+              { policy: { thresholdGbpMinor: 100_000n } },
+            ),
+          ),
+      ),
+    ).toBe('INVALID_STATE_TRANSITION');
   });
 });
 
@@ -717,12 +1088,8 @@ describe('BR-TR-24 a payout nobody can say anything about', () => {
       const id = await unknownFor(3);
       const { approvalId } = await ask(id);
       await decide(approvalId, checker);
-      const knows = { ...accepting(), getStatus: async () => 'PENDING' as const };
-      await drainApproval(id, knows);
-      expect(await status(id)).toBe('PAYOUT_PENDING_CONFIRMATION');
-      expect(sent(id)).toHaveLength(1);
-      alertFor('payout.not_found_but_known', id);
-      // And when the partner cannot say, the message is retried: never a new attempt.
+      // When the partner cannot say, the message is retried: never a new attempt, and the
+      // approval stays open for the retry.
       const silent = {
         ...accepting(),
         getStatus: async (): Promise<never> => {
@@ -731,6 +1098,131 @@ describe('BR-TR-24 a payout nobody can say anything about', () => {
       };
       await expect(drainApproval(id, silent)).rejects.toThrow(/could not say/);
       expect(sent(id)).toHaveLength(1);
+      expect(await approvalStatus(approvalId)).toBe('APPROVED');
+
+      const knows = { ...accepting(), getStatus: async () => 'PENDING' as const };
+      await drainApproval(id, knows);
+      expect(await status(id)).toBe('PAYOUT_PENDING_CONFIRMATION');
+      expect(sent(id)).toHaveLength(1);
+      alertFor('payout.not_found_but_known', id);
+      // I-1: the request no longer applies, so it is closed (not left APPROVED for ever), with an
+      // audit event naming why, and a later request for the same transfer can be filed.
+      expect(await approvalStatus(approvalId)).toBe('WITHDRAWN');
+      expect(await auditReasons(id, 'transfer.payout_not_found_lapsed')).toEqual([
+        'The partner knows the payout (PENDING)',
+      ]);
+      const again = await ask(id);
+      expect(again.approvalId).not.toBe(approvalId);
+    });
+
+    it('I-1 an approved request that no longer fits the transfer is closed too', async () => {
+      const id = await unknownFor(3);
+      const { approvalId } = await ask(id);
+      await decide(approvalId, checker);
+      // The payout was settled by the status checks in the meantime.
+      await poll(id, recording({ getStatus: async () => 'SUCCEEDED' }));
+      expect(await status(id)).toBe('COMPLETED');
+      await drainApproval(id, accepting());
+      expect(await approvalStatus(approvalId)).toBe('WITHDRAWN');
+      expect(await auditReasons(id, 'transfer.payout_not_found_lapsed')).toEqual([
+        'The payout is no longer unknown',
+      ]);
+      // A replay of the approval event changes nothing more.
+      await drainApproval(id, accepting());
+      expect(await auditReasons(id, 'transfer.payout_not_found_lapsed')).toHaveLength(1);
+    });
+
+    it('I-2 after "not found", a late payment of the replaced attempt raises the alert', async () => {
+      const id = await unknownFor(3);
+      const { approvalId } = await ask(id);
+      await decide(approvalId, checker);
+      await drainApproval(id, { ...accepting(), getStatus: async () => 'NOT_FOUND' as const });
+      expect(await approvalStatus(approvalId)).toBe('APPLIED');
+      // A watch on the old reference is queued.
+      const watch = (await polls(id)).filter((p) => p.message.payload['kind'] === 'LATE_WATCH');
+      expect(watch).toHaveLength(1);
+      const first = await sql<{ id: string }>`select id from payout.payout_attempt
+        where transfer_id = ${id}::uuid and attempt_no = 1`.execute(admin);
+      expect(watch[0]?.message.payload['attemptId']).toBe(first.rows[0]?.id);
+      await payoutConsumer(deps(accepting())).run(
+        await queued(id, 'transfer.partner_says_not_found'),
+        platform,
+      );
+      expect(sent(id).map((s) => s.payoutRef)).toEqual([`PO-${id}-1`, `PO-${id}-2`]);
+
+      // Still not found: watched again later, no alert.
+      const lookups: string[] = [];
+      const lookup = (answer: 'NOT_FOUND' | 'SUCCEEDED') =>
+        recording({ getStatus: async (ref) => (lookups.push(ref), answer) });
+      await payoutPollConsumer(deps(lookup('NOT_FOUND'))).run(
+        watch[0]?.message as OutboxMessage,
+        platform,
+      );
+      expect(lookups).toEqual([`PO-${id}-1`]);
+      const next = (await polls(id)).filter((p) => p.message.payload['kind'] === 'LATE_WATCH');
+      expect(next).toHaveLength(2);
+      expect(alerts()).not.toContainEqual(
+        expect.objectContaining({ alert: 'payout.paid_after_not_found' }),
+      );
+
+      // The partner pays PO-{id}-1 after all: Ops are alerted, nothing is posted or moved.
+      const before = await journalEvents(id);
+      await payoutPollConsumer(deps(lookup('SUCCEEDED'))).run(
+        next[1]?.message as OutboxMessage,
+        platform,
+      );
+      alertFor('payout.paid_after_not_found', id);
+      expect(await journalEvents(id)).toEqual(before);
+      expect(await status(id)).toBe('PAYOUT_SUBMITTED');
+      // Paid: no more watching.
+      expect(
+        (await polls(id)).filter((p) => p.message.payload['kind'] === 'LATE_WATCH'),
+      ).toHaveLength(2);
+    });
+
+    it('I-2 a status check for the replaced attempt that finds it paid is not dropped', async () => {
+      const id = await unknownFor(3);
+      const stale = (await polls(id)).at(-1);
+      const { approvalId } = await ask(id);
+      await decide(approvalId, checker);
+      await drainApproval(id, { ...accepting(), getStatus: async () => 'NOT_FOUND' as const });
+      if (!stale) throw new Error('no check queued');
+      await payoutPollConsumer(
+        deps(recording({ getStatus: async () => 'SUCCEEDED' as const })),
+      ).run(stale.message, platform);
+      alertFor('payout.paid_after_not_found', id);
+      expect(await status(id)).toBe('FX_BOOKED');
+    });
+
+    it('I-2 the watch stops after payout.late_watch_hours', async () => {
+      const id = await unknownFor(3);
+      const { approvalId } = await ask(id);
+      await decide(approvalId, checker);
+      await drainApproval(id, { ...accepting(), getStatus: async () => 'NOT_FOUND' as const });
+      const watch = (await polls(id)).find((p) => p.message.payload['kind'] === 'LATE_WATCH');
+      const later = Date.now() + 73 * 3_600_000;
+      await payoutPollConsumer({
+        ...deps(recording({ getStatus: async () => 'NOT_FOUND' as const })),
+        now: () => later,
+      }).run(watch?.message as OutboxMessage, platform);
+      expect(
+        (await polls(id)).filter((p) => p.message.payload['kind'] === 'LATE_WATCH'),
+      ).toHaveLength(1);
+    });
+
+    it('replayed applyPayoutNotFound does nothing twice', async () => {
+      const id = await unknownFor(3);
+      const { approvalId } = await ask(id);
+      await decide(approvalId, checker);
+      const nf = { ...accepting(), getStatus: async () => 'NOT_FOUND' as const };
+      await drainApproval(id, nf);
+      await drainApproval(id, nf);
+      expect(await attempts(id)).toHaveLength(1);
+      expect(await status(id)).toBe('FX_BOOKED');
+      expect(
+        (await polls(id)).filter((p) => p.message.payload['kind'] === 'LATE_WATCH'),
+      ).toHaveLength(1);
+      await expectBalanced(id);
     });
   });
 });

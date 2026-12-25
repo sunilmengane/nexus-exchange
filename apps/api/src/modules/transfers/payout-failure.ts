@@ -2,35 +2,46 @@
 // rules 3, 5, 7, 11, 12 · What happens after a payout failed or came back, and what a person may do
 // about a payout nobody can say anything about. Nothing here sends money: every move goes through
 // the state machine and the worker's payout consumer starts the new attempt (PO-{transferId}-{n+1}).
-//   customer   correctRecipient: a verified recipient of their own, screened again, becomes the
-//              pinned recipient (recipientCorrected -> FX_BOOKED). The naira stays held, so the same
-//              quote is paid; the worker checks that before it sends anything.
+//   customer   correctRecipient: a verified recipient of their own, on the same corridor (currency,
+//              payout method, country) with that method switched on, becomes the pinned recipient
+//              (recipientCorrected -> FX_BOOKED). The worker screens it again before it pays (and
+//              holds the payout on a match); the naira stays held, so the same quote is paid.
+//              correctionCandidates: the recipients M20 may offer, by the same checks.
 //              chooseRefundAfterFailure: `refund` -> REFUND_PENDING, refunded by the refund job (P-09).
 //   staff      requestPayoutNotFound: the partner says it has no such payout. Only after 2 hours of
 //              not knowing, and only a SECOND person may let a new attempt go (approval service,
 //              kind PAYOUT_NOT_FOUND); applyPayoutNotFound asks the partner by OUR reference once
-//              more first. retryPayout: liquidity came back, or a payout held back is tried again.
+//              more first; a request that no longer applies is closed (lapsed), and a replaced
+//              reference is watched for a late payment (LATE_WATCH). retryPayout: liquidity came
+//              back, or a payout held back is tried again.
 //              requestFxRebook: buy the currency again after the provider refused (OQ-77a).
 // A customer never sees why: a screening hit or an unusable recipient reads as one fixed message.
 import { AppError, type TransferStatus } from '@nexus/core';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import type { AuditRequestMeta } from '../audit';
 import { recordAudit, type AuditDb } from '../audit';
-import { screenSubjects } from '../compliance';
 import { rebookPossible } from '../fx';
-import type { PayoutPort, ScreeningPort } from '../integrations';
+import type { PayoutPort } from '../integrations';
 import {
+  PARTNER_NOT_FOUND,
   askRaw,
   findAttempt,
   moveAttempt,
+  nextCheckSeconds,
   releaseReservation,
   transferAttempts,
   type PayoutAttempt,
 } from '../payouts';
 import type { ApprovalActor, ApprovalService } from '../platform-settings';
-import { recipientForCorrection, recipientScreeningSubject } from '../recipients';
-import type { TenantKeys } from '../../security';
+import {
+  recipientForCorrection,
+  recipientRoute,
+  recipientsForCorrection,
+  type RecipientForCorrection,
+  type RecipientRoute,
+} from '../recipients';
 import { advanceTransfer } from './advance';
+import type { PayoutPollRef } from './pay-out-transfer';
 
 /** The one message for every refusal of a customer's choice here (rule 12). */
 export const PAYOUT_CHOICE_NOT_AVAILABLE = 'This transfer cannot be changed right now.';
@@ -87,16 +98,43 @@ async function ownChoiceRow(
 }
 
 export interface CorrectRecipientDeps {
-  readonly screening: ScreeningPort;
-  readonly keys: (trx: Transaction<unknown>) => Promise<TenantKeys>;
+  /**
+   * Whether the tenant may pay out by this method now (payout.bank, payout.mwallet: platform, plan
+   * and tenant, rule 10). A method that is off is not offered and not accepted.
+   */
+  readonly payoutMethodOn: (payoutMethod: string) => Promise<boolean>;
 }
 
 /**
- * BR-TR-25 (a): the customer picks a recipient of their own that the bank's name check confirmed.
- * It is screened again before anything moves (the provider is called outside the transaction); a
- * hit, a failed screening or an unusable recipient leaves the choices open and says nothing about
- * why. The transfer then pins the new recipient version and returns to FX_BOOKED, and the worker
- * pays it with a NEW reference.
+ * Whether a recipient can take this transfer's payout: the customer's own, bankable, name confirmed
+ * by the bank, a new snapshot (07 §1.2: the version that just failed, unchanged, corrects nothing),
+ * and the same corridor as the pinned version: currency, payout method and country (the quote and
+ * the partner were chosen for it).
+ */
+function usableFor(
+  t: OwnTransfer,
+  pinned: RecipientRoute,
+  customerId: string,
+  r: RecipientForCorrection,
+): boolean {
+  return (
+    r.versionId !== t.recipient_version_id &&
+    r.customerId === customerId &&
+    r.payable &&
+    r.nameVerified &&
+    r.currency === t.receive_currency &&
+    r.currency === pinned.currency &&
+    r.payoutMethod === pinned.payoutMethod &&
+    r.country === pinned.country
+  );
+}
+
+/**
+ * BR-TR-25 (a): the customer picks a recipient of their own that the bank's name check confirmed,
+ * on the same corridor. The transfer pins the new recipient version and returns to FX_BOOKED; the
+ * worker screens that recipient again before anything is sent (never here: a match must not be
+ * hinted to the customer, rule 12) and pays it with a NEW reference. An unusable recipient leaves
+ * the choices open and says nothing about why.
  */
 export async function correctRecipient(
   deps: CorrectRecipientDeps,
@@ -105,48 +143,20 @@ export async function correctRecipient(
   recipientId: string,
   run: Run,
 ): Promise<void> {
-  const prepared = await run(async (trx) => {
-    const t = await ownChoiceRow(trx, ctx, transferId, false);
+  await run(async (trx) => {
+    if (!ctx.customerId) throw new AppError('FORBIDDEN');
+    // Locked: a second correction, or a refund, waits and then finds the choice gone.
+    const t = await ownChoiceRow(trx, ctx, transferId, true);
     const r = await recipientForCorrection(trx, ctx.tenantId, recipientId);
-    // The same customer's, bankable, name confirmed, paid in the same currency as the transfer, and
-    // a new recipient snapshot (07 §1.2): the version that just failed, unchanged, corrects nothing.
+    const pinned = await recipientRoute(trx, ctx.tenantId, t.recipient_version_id);
     if (
       !r ||
-      r.versionId === t.recipient_version_id ||
-      r.customerId !== ctx.customerId ||
-      !r.payable ||
-      !r.nameVerified ||
-      r.currency !== t.receive_currency
+      !pinned ||
+      !usableFor(t, pinned, ctx.customerId, r) ||
+      !(await deps.payoutMethodOn(r.payoutMethod))
     ) {
       throw unusable();
     }
-    const subject = await recipientScreeningSubject(
-      trx,
-      await deps.keys(trx),
-      ctx.tenantId,
-      r.versionId,
-    );
-    if (!subject) throw unusable();
-    return { versionId: r.versionId, subject };
-  });
-
-  let cleared: boolean;
-  try {
-    const result = await screenSubjects(deps.screening, [
-      { ref: `${transferId}:RECIPIENT:${prepared.versionId}`, ...prepared.subject },
-    ]);
-    cleared = result.outcome === 'CLEAR' && result.complete;
-  } catch {
-    throw new AppError('PROVIDER_UNAVAILABLE');
-  }
-  if (!cleared) {
-    // Ops sees it; the customer sees only that this recipient cannot be used (rule 12).
-    alert('payout.correction_not_cleared', ctx.tenantId, transferId);
-    throw unusable();
-  }
-
-  await run(async (trx) => {
-    await ownChoiceRow(trx, ctx, transferId, true);
     const moved = await advanceTransfer(
       trx,
       ctx,
@@ -154,9 +164,36 @@ export async function correctRecipient(
       'recipientCorrected',
       'FX_BOOKED',
       'The customer corrected the recipient',
-      { recipientVersionId: prepared.versionId },
+      { recipientVersionId: r.versionId },
     );
     if (!moved) throw unavailable();
+  });
+}
+
+/**
+ * M20 (C11-04): the customer's recipients that correctRecipient would accept for this transfer, by
+ * the same checks. Empty when the transfer has no such choice.
+ */
+export async function correctionCandidates(
+  deps: CorrectRecipientDeps,
+  ctx: TenantContext,
+  transferId: string,
+  run: Run,
+): Promise<string[]> {
+  return run(async (trx) => {
+    if (!ctx.customerId) throw new AppError('FORBIDDEN');
+    const customerId = ctx.customerId;
+    let t: OwnTransfer;
+    try {
+      t = await ownChoiceRow(trx, ctx, transferId, false);
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'INVALID_STATE_TRANSITION') return [];
+      throw error;
+    }
+    const pinned = await recipientRoute(trx, ctx.tenantId, t.recipient_version_id);
+    if (!pinned || !(await deps.payoutMethodOn(pinned.payoutMethod))) return [];
+    const all = await recipientsForCorrection(trx, ctx.tenantId, customerId);
+    return all.filter((r) => usableFor(t, pinned, customerId, r)).map((r) => r.recipientId);
   });
 }
 
@@ -254,7 +291,13 @@ export async function requestPayoutNotFound(
 
 export interface NotFoundDeps {
   readonly payouts: PayoutPort;
-  readonly approvals: Pick<ApprovalService, 'get' | 'markApplied'>;
+  readonly approvals: Pick<ApprovalService, 'get' | 'markApplied' | 'lapse'>;
+  /** Queues a look at the replaced reference for later (LATE_WATCH, OQ-88 g), in the given trx. */
+  readonly schedulePoll: (
+    trx: Transaction<unknown>,
+    ref: PayoutPollRef,
+    delaySeconds: number,
+  ) => Promise<void>;
   /** The worker's app_platform transactions. */
   readonly transaction: <T>(fn: (trx: Transaction<unknown>) => Promise<T>) => Promise<T>;
   readonly callTimeoutSeconds?: (trx: Transaction<unknown>) => Promise<number>;
@@ -307,12 +350,33 @@ export async function applyPayoutNotFound(deps: NotFoundDeps, event: ApprovalEve
     return attempt;
   };
 
+  const SYSTEM_META = { requestId: 'payout.not_found', ip: null, userAgent: null };
+  /**
+   * I-1: the approved request no longer applies, so it is closed (APPROVED -> WITHDRAWN) with an
+   * audit event naming why; otherwise it would stay open for ever and block every later request
+   * (one open request per transfer). A request that is not APPROVED (already applied, a replay) is
+   * left alone.
+   */
+  const lapse = (why: string) =>
+    deps.transaction(async (trx) => {
+      const approval = await deps.approvals.get(trx as never, event.aggregate_id);
+      if (approval?.status !== 'APPROVED') return;
+      await deps.approvals.lapse(
+        trx as never,
+        { actorType: 'SYSTEM', actorId: null },
+        SYSTEM_META,
+        { id: approval.id, version: approval.version },
+      );
+      await audit(trx, ctx, SYSTEM_META, 'transfer.payout_not_found_lapsed', transferId, why);
+    });
+
   const first = await deps.transaction(async (trx) => ({
     attempt: await stillUnknown(trx),
     timeoutMs: ((await deps.callTimeoutSeconds?.(trx)) ?? 30) * 1000,
   }));
   if (!first.attempt) {
     alert('payout.not_found_not_applicable', tenantId, transferId);
+    await lapse('The payout is no longer unknown');
     return;
   }
 
@@ -322,13 +386,14 @@ export async function applyPayoutNotFound(deps: NotFoundDeps, event: ApprovalEve
   if (answer !== 'NOT_FOUND') {
     // It knows the payout: the status checks settle it. A new attempt would pay twice.
     alert('payout.not_found_but_known', tenantId, transferId);
+    await lapse(`The partner knows the payout (${answer})`);
     return;
   }
 
   await deps.transaction(async (trx) => {
     const attempt = await stillUnknown(trx);
     if (!attempt || attempt.id !== first.attempt?.id) return;
-    const closed = await moveAttempt(trx, ctx, attempt, 'FAILED', undefined, 'PARTNER_NOT_FOUND');
+    const closed = await moveAttempt(trx, ctx, attempt, 'FAILED', undefined, PARTNER_NOT_FOUND);
     await releaseReservation(trx, closed);
     const moved = await advanceTransfer(
       trx,
@@ -339,12 +404,18 @@ export async function applyPayoutNotFound(deps: NotFoundDeps, event: ApprovalEve
       'The partner has no payout under our reference; a second person confirmed it',
     );
     if (!moved) throw new Error('payout: the transfer could not be moved');
+    // OQ-88 g: the old reference is still watched; a late payment of it is alerted (never posted).
+    await deps.schedulePoll(
+      trx,
+      { tenantId, transferId, attemptId: closed.id, poll: 0, kind: 'LATE_WATCH' },
+      nextCheckSeconds('PENDING_CONFIRMATION', 0, 0),
+    );
     const approval = await deps.approvals.get(trx as never, event.aggregate_id);
     if (approval?.status === 'APPROVED') {
       await deps.approvals.markApplied(
         trx as never,
         { actorType: 'SYSTEM', actorId: null },
-        { requestId: 'payout.not_found', ip: null, userAgent: null },
+        SYSTEM_META,
         { id: approval.id, version: approval.version },
       );
     }

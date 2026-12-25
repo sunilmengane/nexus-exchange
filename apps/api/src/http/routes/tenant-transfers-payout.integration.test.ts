@@ -422,6 +422,8 @@ describe('POST /v1/tenant/transfers/{id}/actions/{action} (P4-04)', () => {
     expect(approval.rows).toEqual([
       { kind: 'PAYOUT_NOT_FOUND', requested_by: ADMIN_A.account, status: 'PENDING_APPROVAL' },
     ]);
+    // I-1: while that request is open it is not offered again (only one per transfer).
+    expect(await actionsOf(ADMIN_A, id)).toEqual([]);
     // Nothing moves and nothing is sent until the second person approves (rule 7).
     expect(await statusOf(id)).toBe('PAYOUT_PENDING_CONFIRMATION');
     expect(await events(id)).not.toContain('transfer.partner_says_not_found');

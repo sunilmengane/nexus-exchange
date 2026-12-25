@@ -33,6 +33,7 @@ export {
 } from './on-payment';
 export { screenTransfer, type ScreenTransferDeps, type ScreeningEvent } from './screen-transfer';
 export { releaseHold } from './release-hold';
+export { correctedRecipient, holdDecidable, type CorrectedRecipient } from './corrected-recipient';
 export {
   FX_REBOOK_EVENT,
   bookTransferFx,
@@ -113,6 +114,7 @@ export {
   applyPayoutNotFound,
   chooseRefundAfterFailure,
   correctRecipient,
+  correctionCandidates,
   requestFxRebook,
   requestPayoutNotFound,
   retryPayout,

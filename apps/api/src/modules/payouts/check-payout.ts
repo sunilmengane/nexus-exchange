@@ -156,7 +156,7 @@ export interface RevenueSplit {
 const keyOf = (event: string, a: PayoutAttempt) =>
   a.attemptNo === 1 ? `${event}:${a.transferId}` : `${event}:${a.transferId}:${a.attemptNo}`;
 
-/** The lines of P-06: the same ones are mirrored when the payout comes back. */
+/** The lines of P-06 (a return mirrors the posted journal's own entries, see reversePayout). */
 async function payoutLines(
   trx: Transaction<unknown>,
   attempt: PayoutAttempt,
@@ -216,15 +216,16 @@ export async function postPayout(
 
 /**
  * BR-TR-26: the recipient's bank sent a paid payout back, so P-06 is undone by the ledger's own
- * correction (10 §1.2): a reversal journal of the P-06 journal, the same lines with the sides
- * swapped. The recipient is owed again (PAYOUT_PAYABLE), the revenue is deferred again, and the
- * prefund has the money back. It assumes the partner returns the amount and the fee (OQ-88).
- * Returns false when there was no P-06 journal to undo.
+ * correction (10 §1.2): a reversal journal of the P-06 journal that mirrors its entries, read by the
+ * journal's id, with the sides swapped (nothing is recomputed, so a quote or split read later cannot
+ * make the two differ). The recipient is owed again (PAYOUT_PAYABLE), the revenue is deferred again,
+ * and the prefund has the money back. It assumes the partner returns the amount and the fee; the
+ * posting stays a reversal until Finance signs off a template (OQ-88 b). Returns false when there
+ * was no P-06 journal to undo.
  */
 export async function reversePayout(
   trx: Transaction<unknown>,
   attempt: PayoutAttempt,
-  revenue: RevenueSplit,
 ): Promise<boolean> {
   const { tenantId, transferId } = attempt;
   const original = await LedgerService.journalByKey(
@@ -233,17 +234,15 @@ export async function reversePayout(
     keyOf('PAYOUT_COMPLETED', attempt),
   );
   if (!original) return false;
-  const lines = (await payoutLines(trx, attempt, revenue)).map((l) => ({
-    ...l,
-    side: l.side === 'DEBIT' ? ('CREDIT' as const) : ('DEBIT' as const),
-  }));
+  const entries = await LedgerService.journalEntries(trx, tenantId, original.id);
+  if (entries.length === 0) return false;
   await LedgerService.postPlatform(trx, {
     idempotencyKey: keyOf('PAYOUT_RETURNED', attempt),
     eventType: 'PAYOUT_RETURNED',
     tenantId,
     reference: { type: 'transfer', id: transferId },
     reversalOf: original.id,
-    lines,
+    lines: entries.map((l) => ({ ...l, side: l.side === 'DEBIT' ? 'CREDIT' : 'DEBIT' })),
   });
   return true;
 }

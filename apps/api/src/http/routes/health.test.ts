@@ -120,6 +120,7 @@ describe('OpenAPI contract (P19-02)', () => {
       '/v1/customer/transfers/{id}/requote/accept',
       '/v1/customer/transfers/{id}/requote/refund',
       '/v1/customer/transfers/{id}/refund-choice',
+      '/v1/customer/transfers/{id}/correction-recipients',
       '/v1/customer/cards/config',
       '/v1/customer/cards',
       '/v1/customer/cards/{id}',

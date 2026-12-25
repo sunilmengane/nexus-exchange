@@ -233,6 +233,8 @@ export async function schedulePayoutPoll(
 interface PayoutConsumerDeps {
   payouts: () => PayoutPort;
   keyring: () => TenantKeyring;
+  /** Screens a recipient the customer corrected a failed payout to (BR-TR-25). */
+  screening?: () => ScreeningPort;
   /** Test seam. */
   now?: () => number;
 }
@@ -242,7 +244,9 @@ const payOutDeps = (deps: PayoutConsumerDeps, db: Kysely<unknown>): PayOutDeps =
   keys: (trx, tenantId) => deps.keyring().forTenant(trx, tenantId),
   schedulePoll: schedulePayoutPoll,
   callTimeoutSeconds: (trx) => readSetting(trx, 'payout.call_timeout_seconds'),
+  lateWatchHours: (trx) => readSetting(trx, 'payout.late_watch_hours'),
   transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
+  ...(deps.screening ? { screening: deps.screening() } : {}),
   ...(deps.now ? { now: deps.now } : {}),
 });
 
@@ -281,13 +285,14 @@ export function payoutNotFoundConsumer(deps: PayoutConsumerDeps): RunConsumer {
       applyPayoutNotFound(
         {
           payouts: deps.payouts(),
-          // Only get and markApplied are used here; a request is never made by the job.
+          // Only get, markApplied and lapse are used here; a request is never made by the job.
           approvals: createApprovalService({
             settings: {
               get: () => Promise.reject(new Error('not used by the payout job')),
             } as unknown as SettingsService,
           }),
           transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
+          schedulePoll: schedulePayoutPoll,
           callTimeoutSeconds: (trx) => readSetting(trx, 'payout.call_timeout_seconds'),
           ...(deps.now ? { now: () => new Date(deps.now?.() ?? Date.now()) } : {}),
         },
@@ -477,7 +482,11 @@ export const consumers: readonly Consumer[] = [
   fxBookingConsumer({
     trades: () => (workerTrades ??= fxTradePort(process.env.CONNECTOR_MODE)),
   }),
-  payoutConsumer({ payouts: payoutsFromEnv, keyring: keyringFromEnv }),
+  payoutConsumer({
+    payouts: payoutsFromEnv,
+    keyring: keyringFromEnv,
+    screening: () => screeningPort(process.env.CONNECTOR_MODE),
+  }),
   payoutPollConsumer({ payouts: payoutsFromEnv, keyring: keyringFromEnv }),
   payoutNotFoundConsumer({ payouts: payoutsFromEnv, keyring: keyringFromEnv }),
   refundStartConsumer(),

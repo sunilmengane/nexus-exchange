@@ -17,55 +17,83 @@ import { auditAttempt, type PayoutAttempt, type PayoutOutcome } from './attempt'
 
 export const payoutRef = (transferId: string, attemptNo: number) => `PO-${transferId}-${attemptNo}`;
 
+interface AttemptRow {
+  id: string;
+  transfer_id: string;
+  attempt_no: number;
+  partner: string;
+  payout_ref: string;
+  status: PayoutAttemptStatus;
+  amount: string;
+  currency: CurrencyCode;
+  fee: string;
+  hold_id: string;
+  fee_hold_id: string | null;
+  poll_count: number;
+  pending_since: Date | null;
+  polls_at_pending: number;
+  failure_code: string | null;
+  confirmed_at: Date | null;
+  created_at: Date;
+}
+
+const ATTEMPT_COLUMNS = sql`id, transfer_id, attempt_no, partner, payout_ref, status,
+  amount_minor::text as amount, currency, fee_minor::text as fee, hold_id, fee_hold_id, poll_count,
+  pending_since, polls_at_pending, failure_code, confirmed_at, created_at`;
+
+const toAttempt = (tenantId: string, a: AttemptRow): PayoutAttempt => ({
+  id: a.id,
+  tenantId,
+  transferId: a.transfer_id,
+  attemptNo: a.attempt_no,
+  partner: a.partner,
+  payoutRef: a.payout_ref,
+  status: a.status,
+  amount: { minor: BigInt(a.amount), currency: a.currency },
+  feeMinor: BigInt(a.fee),
+  holdId: a.hold_id,
+  feeHoldId: a.fee_hold_id,
+  pollCount: a.poll_count,
+  pendingSince: a.pending_since,
+  pollsAtPending: a.polls_at_pending,
+  failureCode: a.failure_code,
+  endedAt: a.confirmed_at,
+  createdAt: a.created_at,
+});
+
 /** The latest attempt of a transfer, row locked, or null. */
 export async function findAttempt(
   trx: Transaction<unknown>,
   tenantId: string,
   transferId: string,
 ): Promise<PayoutAttempt | null> {
-  const { rows } = await sql<{
-    id: string;
-    attempt_no: number;
-    partner: string;
-    payout_ref: string;
-    status: PayoutAttemptStatus;
-    amount: string;
-    currency: CurrencyCode;
-    fee: string;
-    hold_id: string;
-    fee_hold_id: string | null;
-    poll_count: number;
-    pending_since: Date | null;
-    polls_at_pending: number;
-    created_at: Date;
-  }>`
-    select id, attempt_no, partner, payout_ref, status, amount_minor::text as amount, currency,
-      fee_minor::text as fee, hold_id, fee_hold_id, poll_count, pending_since, polls_at_pending,
-      created_at
-    from payout.payout_attempt
+  const { rows } = await sql<AttemptRow>`
+    select ${ATTEMPT_COLUMNS} from payout.payout_attempt
     where transfer_id = ${transferId}::uuid and tenant_id = ${tenantId}::uuid
     order by attempt_no desc limit 1 for update`.execute(trx);
   const a = rows[0];
-  return a
-    ? {
-        id: a.id,
-        tenantId,
-        transferId,
-        attemptNo: a.attempt_no,
-        partner: a.partner,
-        payoutRef: a.payout_ref,
-        status: a.status,
-        amount: { minor: BigInt(a.amount), currency: a.currency },
-        feeMinor: BigInt(a.fee),
-        holdId: a.hold_id,
-        feeHoldId: a.fee_hold_id,
-        pollCount: a.poll_count,
-        pendingSince: a.pending_since,
-        pollsAtPending: a.polls_at_pending,
-        createdAt: a.created_at,
-      }
-    : null;
+  return a ? toAttempt(tenantId, a) : null;
 }
+
+/** One attempt of a transfer by its id, whether or not it is the latest, or null. Not locked. */
+export async function attemptById(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  transferId: string,
+  attemptId: string,
+): Promise<PayoutAttempt | null> {
+  const { rows } = await sql<AttemptRow>`
+    select ${ATTEMPT_COLUMNS} from payout.payout_attempt
+    where id = ${attemptId}::uuid and transfer_id = ${transferId}::uuid
+      and tenant_id = ${tenantId}::uuid`.execute(trx);
+  const a = rows[0];
+  return a ? toAttempt(tenantId, a) : null;
+}
+
+/** Closed after two people confirmed the partner has no payout under its reference (Review-4). */
+export const PARTNER_NOT_FOUND = 'PARTNER_NOT_FOUND';
+export const isReplacedAttempt = (a: PayoutAttempt) =>
+  a.status === 'FAILED' && a.failureCode === PARTNER_NOT_FOUND;
 
 /** The number the next attempt of a transfer takes. */
 export const nextAttemptNo = (latest: PayoutAttempt | null) => (latest?.attemptNo ?? 0) + 1;

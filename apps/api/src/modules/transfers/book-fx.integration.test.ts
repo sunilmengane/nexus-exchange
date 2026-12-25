@@ -2,7 +2,7 @@
 // FX booking: the consumer fx.book on the real queue against the local database with a recording
 // wrapper round the offline FX mock. The figures are the worked example of 10 §3: £500 send, £3
 // fee, Rp 1994, Rx 1995, ₦988,000. Journals are immutable, so every run uses a fresh tenant.
-import { createDatabase, sql, type Kysely, type TenantContext } from '@nexus/db';
+import { createDatabase, sql, withTenant, type Kysely, type TenantContext } from '@nexus/db';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encryptField, ensureTenantDataKey, envKeyProvider, tenantKeyring } from '../../security';
@@ -459,11 +459,10 @@ describe('fx.book (P4-01)', () => {
     const staff: TenantContext = { tenantId: T, actorType: 'TENANT_STAFF', actorId: randomUUID() };
     const meta = { requestId: 'it', ip: null, userAgent: null };
     const rebook = async () => {
-      await platform
-        .transaction()
-        .execute((trx) =>
-          requestFxRebook(trx, staff, id, { reason: 'The provider is back' }, meta),
-        );
+      // As the route runs it: inside the staff member's tenant (fx.rebook_possible checks it).
+      await withTenant(platform, staff, (trx) =>
+        requestFxRebook(trx, staff, id, { reason: 'The provider is back' }, meta),
+      );
       const { rows } = await sql<{ message: OutboxMessage }>`
         select message from pgmq.q_q_transfer_steps
         where message->>'aggregate_id' = ${id}
@@ -502,17 +501,15 @@ describe('fx.book (P4-01)', () => {
       recording({ book: async () => ({ status: 'FAILED', rate: '0', providerRef: 'T-NO' }) }),
     ).run(await queued(id), platform);
     const staff: TenantContext = { tenantId: T, actorType: 'TENANT_STAFF', actorId: randomUUID() };
-    await platform
-      .transaction()
-      .execute((trx) =>
-        requestFxRebook(
-          trx,
-          staff,
-          id,
-          { reason: 'The provider is back' },
-          { requestId: 'it', ip: null, userAgent: null },
-        ),
-      );
+    await withTenant(platform, staff, (trx) =>
+      requestFxRebook(
+        trx,
+        staff,
+        id,
+        { reason: 'The provider is back' },
+        { requestId: 'it', ip: null, userAgent: null },
+      ),
+    );
     const { rows } = await sql<{ message: OutboxMessage }>`
       select message from pgmq.q_q_transfer_steps
       where message->>'aggregate_id' = ${id} and message->>'event_type' = 'transfer.fx_rebook_requested'

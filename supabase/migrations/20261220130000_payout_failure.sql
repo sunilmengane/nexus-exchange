@@ -13,6 +13,9 @@
 --      payout: only a second person may let a new attempt go, BR-TR-24); platform staff decide it.
 --  (5) the refund job refused any transfer whose journals include a reversal. The reversal of a
 --      payout that came back (event PAYOUT_RETURNED) is expected, so it no longer counts.
+--  (6) a transfer re-pins its recipient only on recipientCorrected; (7) fx.rebook_possible (OQ-77a);
+--  (8) ledger.journal_entries for the reversal of a returned payout; (9) a corrected recipient's
+--      screening, per recipient version; (10) setting payout.late_watch_hours (OQ-88 g).
 
 -- (1)
 alter table payout.payout_attempt
@@ -136,7 +139,11 @@ $$;
 
 -- (7) OQ-77a: may the currency of this transfer be bought again? Its first booking (FX-{id}) was
 -- refused and no re-book (FX-{id}-2) exists. fx.fx_trade is a platform table: the console asks
--- through this read-only function, which answers a tenant session only for its own tenant.
+-- through this read-only function, which answers a tenant session only for its own tenant, and a
+-- session without a tenant only when it is the worker (app_platform). It looks at fx.fx_trade only
+-- (rule 13): the transfers module checks, under the tenant's own RLS, that the transfer is the
+-- tenant's and READY_FOR_FX before it asks. A session without a tenant is answered only for platform
+-- work: a platform actor (the worker's SYSTEM, platform staff) on a login that is app_platform.
 create function fx.rebook_possible(p_tenant uuid, p_transfer_id text)
   returns boolean
   language plpgsql stable security definer set search_path = ''
@@ -144,21 +151,64 @@ create function fx.rebook_possible(p_tenant uuid, p_transfer_id text)
 declare
   v_session uuid := app.tenant_id();
 begin
-  if p_tenant is null or not (
+  -- coalesce: with no tenant, v_session = p_tenant is NULL, and NOT (NULL) would never refuse.
+  if p_tenant is null or not coalesce(
     v_session = p_tenant
-    or (v_session is null and pg_has_role(session_user, 'app_platform', 'member'))
+    or (v_session is null and app.actor_type() in ('SYSTEM', 'PLATFORM_STAFF')
+        and pg_has_role(session_user, 'app_platform', 'member')),
+    false
   ) then
     raise exception 'not allowed to read this tenant''s trades' using errcode = '42501';
   end if;
-  return exists (select from transfer.transfer x
-                 where x.id = p_transfer_id::uuid and x.tenant_id = p_tenant
-                   and x.status = 'READY_FOR_FX')
-    and exists (select from fx.fx_trade t
-                where t.client_ref = 'FX-' || p_transfer_id and t.status = 'FAILED')
+  return exists (select from fx.fx_trade t
+                 where t.client_ref = 'FX-' || p_transfer_id and t.status = 'FAILED')
     and not exists (select from fx.fx_trade t where t.client_ref = 'FX-' || p_transfer_id || '-2');
 end
 $$;
 comment on function fx.rebook_possible(uuid, text) is
-  'Whether a refused currency purchase of a READY_FOR_FX transfer may be re-booked once (OQ-77a). Own tenant only.';
+  'Whether a refused currency purchase may be re-booked once (OQ-77a). Own tenant only; the caller checks the transfer.';
 revoke execute on function fx.rebook_possible(uuid, text) from public, anon, authenticated;
 grant execute on function fx.rebook_possible(uuid, text) to app_user, app_platform;
+
+-- (8) 10 §1.2: a returned payout is undone by a reversal that mirrors the original P-06 journal's
+-- entries (sides swapped), read by the journal's id. app_platform has no direct ledger read: this
+-- read-only door gives the worker one journal's entries of one tenant.
+create function ledger.journal_entries(p_tenant uuid, p_journal uuid)
+  returns table (account_id uuid, code text, scope text, account_tenant_id uuid, status text,
+                 side text, amount_minor bigint, currency char(3))
+  language sql stable security definer set search_path = ''
+  as $$
+  select e.account_id, a.code, a.scope, a.tenant_id, a.status, e.side, e.amount_minor, e.currency
+  from ledger.journal j
+  join ledger.entry e on e.journal_id = j.id
+  join ledger.account a on a.id = e.account_id
+  where p_tenant is not null and j.tenant_id = p_tenant and j.id = p_journal
+  order by e.id
+$$;
+revoke execute on function ledger.journal_entries(uuid, uuid) from public, anon, authenticated;
+grant execute on function ledger.journal_entries(uuid, uuid) to app_platform;
+
+-- (9) BR-TR-25 / 07 §1.2 "re-screen": a corrected recipient is screened again, and the result is
+-- recorded per recipient version beside the transfer's own check (which stays one per transfer,
+-- recipient_version_id NULL). A version may be screened again by a later correction, so several
+-- rows per version are allowed; the newest counts. Grants and RLS are the table's own (unchanged).
+alter table compliance.transfer_check add column recipient_version_id uuid;
+alter table compliance.transfer_check drop constraint transfer_check_transfer_id_key;
+create unique index transfer_check_one_per_transfer on compliance.transfer_check (transfer_id)
+  where recipient_version_id is null;
+create index transfer_check_recipient_version
+  on compliance.transfer_check (tenant_id, transfer_id, recipient_version_id, created_at desc)
+  where recipient_version_id is not null;
+comment on column compliance.transfer_check.recipient_version_id is
+  'NULL: the transfer''s own screening. Set: the screening of a recipient version the customer corrected the payout to (BR-TR-25).';
+
+-- (10) OQ-88 g: after "not found" the replaced attempt's reference is still watched for a late
+-- payment, this many hours. Invented, a Placeholder.
+insert into platform.setting
+  (key, category, label, description, type, value, default_value, risk, scope_text, min_value,
+   max_value, options, locked_reason, overrides_tenant, placeholder, owner)
+values
+  ('payout.late_watch_hours', 'payout', 'Watch a replaced payout reference (hours)',
+   '**Added** with the P4-04 review: BR-TR-24. After two people confirmed the partner has no payout under a reference, that reference is still asked about this long; a late payment or a pending answer alerts Ops. Invented default, a Placeholder (OQ-88)',
+   'int', '72'::jsonb, '72'::jsonb, 'CONFIRM', 'All tenants', 1, 720, null, null, false, true,
+   'CLIENT_PRODUCT_FINANCE');

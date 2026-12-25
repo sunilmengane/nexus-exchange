@@ -14,7 +14,6 @@ import {
   MockInProductionError,
   cardPort,
   fxRatePort,
-  screeningPort,
   companyRegistryPort,
   documentPorts,
   messagingPorts,
@@ -99,17 +98,6 @@ function authHooksOrNothing(database: NonNullable<typeof db>) {
   }
 }
 
-/** C11-04: a corrected recipient is screened again; only the mock exists yet (rule 9, EC-ST-14). */
-function screeningOrNothing() {
-  try {
-    return { screening: screeningPort(env.CONNECTOR_MODE) };
-  } catch (error) {
-    if (error instanceof MockInProductionError) throw error;
-    console.error(JSON.stringify({ level: 'error', msg: 'screening not configured' }));
-    return {};
-  }
-}
-
 /** P5-02, C7-07: live prices and transfers need the FX rate port; only the mock exists yet (rule 9, EC-ST-14). */
 function quotesOrNothing(
   database: NonNullable<typeof db>,
@@ -143,7 +131,8 @@ function quotesOrNothing(
             connectorMode: env.CONNECTOR_MODE,
             idempotency: createIdempotencyStore(database as unknown as Kysely<IdempotencyDb>),
             ...(stepUp ? { stepUp } : {}),
-            ...screeningOrNothing(),
+            // C11-04: a correction keeps a payout method only while its switch is on (rule 10).
+            ...(switches ? { switches } : {}),
           },
         }
       : {}),

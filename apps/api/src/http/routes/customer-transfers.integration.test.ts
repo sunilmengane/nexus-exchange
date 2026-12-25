@@ -7,13 +7,9 @@ import type { Money } from '@nexus/core';
 import { randomBytes } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
-import {
-  mockCard,
-  mockCardTokenise,
-  mockScreening,
-  type CardPort,
-} from '../../modules/integrations';
+import { mockCard, mockCardTokenise, type CardPort } from '../../modules/integrations';
 import { createIdempotencyStore, type IdempotencyDb } from '../../modules/jobs';
+import type { SwitchResolver } from '../../modules/platform-settings';
 import {
   encryptField,
   ensureTenantDataKey,
@@ -74,6 +70,8 @@ const AUNTY = 'd9000000-0000-4000-8000-000000000003';
 const provider = envKeyProvider(randomBytes(32).toString('base64'));
 let admin: Kysely<unknown>;
 let db: Kysely<unknown>;
+/** Switches a test turns off (rule 10); every other one is on. */
+const switchesOff = new Set<string>();
 let app: ReturnType<typeof createApp>;
 let stepUpSent: ReturnType<typeof recordedStepUp>['sent'];
 /** False in the tests that look at the raw 🔐 refusal; otherwise a refusal is answered like the website does. */
@@ -208,7 +206,11 @@ beforeAll(async () => {
       settings,
       stepUp: recorded.stepUp,
       card,
-      screening: mockScreening(),
+      switches: {
+        resolve: async (key: string) =>
+          switchesOff.has(key) ? { enabled: false, disabledBy: 'TENANT' } : { enabled: true },
+        isEnabled: async (key: string) => !switchesOff.has(key),
+      } as unknown as SwitchResolver,
       connectorMode: 'mock',
       keyring: tenantKeyring(provider),
       idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
@@ -1404,14 +1406,55 @@ describe('POST /v1/customer/transfers/{id}/refund-choice (C11-04, M20)', () => {
 
   it('rule 12 a recipient that cannot be used is a 400 that never says why; nothing moves', async () => {
     const id = await failed();
-    // Not name-checked (Mama), another customer's (Aunty), a screening match (Sanction).
-    for (const recipientId of [MAMA, AUNTY, SANCTION]) {
+    // Not name-checked (Mama), another customer's (Aunty).
+    for (const recipientId of [MAMA, AUNTY]) {
       const res = await choose(tunde, id, { choice: 'CORRECT_RECIPIENT', recipientId });
       const body = await res.text();
       expect([res.status, body]).toEqual([400, expect.stringContaining('RECIPIENT_NOT_USABLE')]);
       expect(body).not.toMatch(/sanction|screen|match|compliance|name check/i);
     }
     expect((await row(id))?.status).toBe('PAYOUT_FAILED');
+  });
+
+  it('rule 12 a recipient that will screen as a match is accepted like any other: the worker screens it, the customer learns nothing', async () => {
+    const id = await failed();
+    const res = await choose(tunde, id, { choice: 'CORRECT_RECIPIENT', recipientId: SANCTION });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { customerStatus: { label: string } };
+    // The recipient's own name is in the body; nothing else says anything about a check.
+    expect(JSON.stringify({ ...body, recipient: null })).not.toMatch(
+      /sanction|screen|match|compliance|review/i,
+    );
+    expect(body.customerStatus.label).toBe('processing');
+    expect((await row(id))?.status).toBe('FX_BOOKED');
+  });
+
+  it('EC-PO-01 rule 10 a correction needs the payout method switched on; the list M20 offers follows the same checks', async () => {
+    const id = await failed();
+    const list = async () => {
+      const res = await app.request(`/v1/customer/transfers/${id}/correction-recipients`, {
+        headers: { authorization: `Bearer x.${tunde}.y` },
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { data: { id: string }[] }).data.map((r) => r.id).sort();
+    };
+    // Name-checked, Tunde's own, same corridor: not Mama (the one that failed, not name-checked),
+    // not Aunty (another customer's).
+    expect(await list()).toEqual([CHECKED, SANCTION].sort());
+    switchesOff.add('payout.bank');
+    try {
+      expect(await list()).toEqual([]);
+      const res = await choose(tunde, id, { choice: 'CORRECT_RECIPIENT', recipientId: CHECKED });
+      expect(res.status).toBe(400);
+      expect((await row(id))?.status).toBe('PAYOUT_FAILED');
+    } finally {
+      switchesOff.delete('payout.bank');
+    }
+    // Another customer's transfer is a 404; one with nothing to correct lists nobody.
+    const other = await app.request(`/v1/customer/transfers/${id}/correction-recipients`, {
+      headers: { authorization: `Bearer x.${zed}.y` },
+    });
+    expect(other.status).toBe(404);
   });
 
   it('the body, the key, the owner and the state are checked', async () => {

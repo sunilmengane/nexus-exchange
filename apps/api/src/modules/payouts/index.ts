@@ -1,8 +1,11 @@
 // story: P4-01 · The payouts module (08 §4: payout.*): what other modules may use. It depends only
 // on integrations and ledger (and records audit events); the transfers module drives the transfer.
 export {
+  PARTNER_NOT_FOUND,
+  attemptById,
   findAttempt,
   isOpenAttempt,
+  isReplacedAttempt,
   nextAttemptNo,
   payoutRef,
   reserveAttempt,

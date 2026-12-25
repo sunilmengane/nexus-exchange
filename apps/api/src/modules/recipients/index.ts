@@ -24,4 +24,10 @@ export { recipientScreeningSubject } from './screening-subject';
 export { recipientPayoutDetails } from './payout-details';
 export { recipientNameChecked } from './name-check';
 export { recipientPayable } from './payable';
-export { recipientForCorrection, type RecipientForCorrection } from './correction';
+export {
+  recipientForCorrection,
+  recipientRoute,
+  recipientsForCorrection,
+  type RecipientForCorrection,
+  type RecipientRoute,
+} from './correction';

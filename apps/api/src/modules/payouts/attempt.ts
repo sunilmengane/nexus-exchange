@@ -21,6 +21,10 @@ export interface PayoutAttempt {
   readonly pendingSince: Date | null;
   /** The status checks already made when it became unknown. */
   readonly pollsAtPending: number;
+  /** Why it failed (FAILED only): PARTNER_REJECTED, or PARTNER_NOT_FOUND once replaced. */
+  readonly failureCode?: string | null;
+  /** When it ended (SUCCEEDED or FAILED). */
+  readonly endedAt?: Date | null;
   readonly createdAt: Date;
 }
 
