@@ -57,6 +57,20 @@ describe('mock KYC provider (12 §6)', () => {
     expect(retry?.eventId).not.toBe(first?.eventId);
   });
 
+  it('review fix: an event carries its provider review and time; a resend keeps the review', async () => {
+    const port = kyc();
+    const { providerApplicantId } = await create(port, 'Red');
+    const first = port.parseWebhook(...pair(port.complete(providerApplicantId, 'cust-1', '1')));
+    const resent = port.parseWebhook(
+      ...pair(port.complete(providerApplicantId, 'cust-1', '1', '2')),
+    );
+    const retry = port.parseWebhook(...pair(port.complete(providerApplicantId, 'cust-1', '2')));
+    expect(first?.occurredAt).toBe(new Date(NOW).toISOString());
+    expect(resent?.eventId).not.toBe(first?.eventId);
+    expect(resent?.reviewId).toBe(first?.reviewId);
+    expect(retry?.reviewId).not.toBe(first?.reviewId);
+  });
+
   it('refuses a bad signature, a replay outside 5 minutes and a missing header', async () => {
     const port = kyc();
     const { providerApplicantId } = await create(port, 'Green');
@@ -81,6 +95,8 @@ describe('mock KYC provider (12 §6)', () => {
         eventId: 'e-1',
         applicantId: 'x',
         externalUserId: 'y',
+        reviewId: 'r-1',
+        createdAtMs: NOW,
       },
       NOW / 1000,
     );

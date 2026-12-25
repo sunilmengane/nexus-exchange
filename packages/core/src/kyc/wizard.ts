@@ -82,6 +82,11 @@ export interface KycDecisionFacts {
   readonly maxAttempts: number;
   /** BR-KYC-09: the same person is a blocked or exited customer somewhere: the MLRO decides. */
   readonly duplicateForMlro: boolean;
+  /**
+   * BR-KYC-08 checked again at decision: 18 or over, and living in a country this tenant sends
+   * from. Checked at each step too, but a corridor or the customer's details may change since.
+   */
+  readonly eligible: boolean;
 }
 
 export interface KycDecision {
@@ -97,6 +102,8 @@ const REVIEW: KycDecision = { applicant: 'PENDING_REVIEW', customer: 'KYC_PENDIN
 /** Where a provider result takes a submitted applicant and its customer. */
 export function decideKyc(f: KycDecisionFacts): KycDecision {
   if (f.duplicateForMlro) return REVIEW;
+  // Never decided automatically, nor retried: a person looks at it.
+  if (!f.eligible) return REVIEW;
   if (f.answer === 'RED') {
     return f.failedAttempts >= f.maxAttempts
       ? { applicant: 'REJECTED', customer: 'REJECTED' }

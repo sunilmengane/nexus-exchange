@@ -40,7 +40,24 @@ create policy platform_all on customer.person_identity for all to app_platform
   using (true) with check (true);
 create policy readonly_read on customer.person_identity for select to app_readonly using (true);
 grant select, insert on customer.person_identity to app_platform;
-grant update (status) on customer.person_identity to app_platform;
+-- The document number is added once to a person known by name and DOB only (OQ-107); the hashes
+-- never change after that.
+grant update (status, doc_number_hash) on customer.person_identity to app_platform;
+create function customer.person_identity_guard() returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.name_dob_hash is distinct from old.name_dob_hash
+     or (old.doc_number_hash is not null and new.doc_number_hash is distinct from old.doc_number_hash) then
+    raise exception 'a person''s hashes are recorded once' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+create trigger person_identity_guard before update on customer.person_identity
+  for each row execute function customer.person_identity_guard();
+revoke all on function customer.person_identity_guard() from public, anon, authenticated;
 grant select on customer.person_identity to app_readonly;
 
 alter table customer.customer add constraint customer_person_identity_fkey

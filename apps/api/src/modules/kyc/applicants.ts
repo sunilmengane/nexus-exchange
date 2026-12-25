@@ -20,7 +20,10 @@ export interface Applicant {
   readonly providerApplicantId: string | null;
   readonly level: string;
   readonly status: KycApplicantStatus;
-  /** Staff only (rule 12): never shown to a customer. */
+  /**
+   * Staff only (rule 12): never shown to a customer. Read through kyc.applicant_for_staff, so a
+   * customer's session always reads null here (the column is not granted to them).
+   */
   readonly result: 'GREEN' | 'RED' | 'AMBER' | null;
   readonly rejectLabels: readonly string[];
   readonly reviewedBy: string | null;
@@ -59,8 +62,13 @@ const toApplicant = (r: ApplicantRow): Applicant => ({
   version: r.version,
 });
 
+// The provider's result and labels come through kyc.applicant_for_staff (rule 12): empty for a
+// customer's session, which cannot read those columns at all.
 const COLUMNS = sql.raw(`id, tenant_id, subject_type, subject_id, external_ref, provider,
-  provider_applicant_id, level, status, result, reject_labels, reviewed_by, version`);
+  provider_applicant_id, level, status,
+  (select s.result from kyc.applicant_for_staff(id) s) as result,
+  coalesce((select s.reject_labels from kyc.applicant_for_staff(id) s), '{}') as reject_labels,
+  reviewed_by, version`);
 
 /** The customer's latest applicant (RLS: their own, or staff of the tenant), or null. */
 export async function applicantFor(
@@ -101,12 +109,14 @@ export async function moveApplicant(
 ): Promise<Applicant> {
   const t = kycApplicantTransition(applicant.status, to);
   const reviewedBy = opts.review ? ctx.actorId : null;
-  const { rows } = await sql<ApplicantRow>`
+  const { rows } = await sql<{ id: string }>`
     update kyc.applicant set status = ${to}, version = version + 1
       ${opts.review ? sql`, reviewed_by = ${reviewedBy}, reviewed_at = now()` : sql``}
     where id = ${applicant.id} and version = ${applicant.version}
-    returning ${COLUMNS}`.execute(trx);
-  const row = rows[0];
+    returning id`.execute(trx);
+  if (!rows[0]) throw new AppError('CONFLICT_VERSION');
+  // Read back after the move: the guard may have cleared a stale result (a retry, more information).
+  const row = await lockApplicant(trx, applicant.id);
   if (!row) throw new AppError('CONFLICT_VERSION');
   await sql`
     insert into jobs.outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload)
@@ -114,7 +124,7 @@ export async function moveApplicant(
             ${JSON.stringify({ applicantId: applicant.id, customerId: applicant.subjectId, from: t.from, to })}::jsonb)`.execute(
     trx,
   );
-  return toApplicant(row);
+  return row;
 }
 
 /**
@@ -136,7 +146,10 @@ export async function startApplicant(
     values (${ctx.tenantId}, 'CUSTOMER', ${customerId}, ${customerId}, ${opts.provider},
             ${opts.level ?? KYC_LEVEL_BASIC}, ${ctx.actorId})
     on conflict do nothing
-    returning ${COLUMNS}`.execute(trx);
+    returning id, tenant_id, subject_type, subject_id, external_ref, provider, provider_applicant_id,
+      level, status, null::text as result, '{}'::text[] as reject_labels, reviewed_by, version`.execute(
+    trx,
+  );
   const created = rows[0];
   // Another request started it in the meantime (one open applicant per customer).
   if (!created) {

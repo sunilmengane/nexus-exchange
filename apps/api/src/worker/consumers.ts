@@ -3,6 +3,7 @@
 // (migration).
 import {
   TRANSFER_NOTICE_EVENTS,
+  londonDate,
   transferNotice,
   type CurrencyCode,
   type NoticeChannel,
@@ -57,7 +58,8 @@ import {
   transferNoticeFacts,
 } from '../modules/transfers';
 import { accountContactForMessage } from '../modules/identity';
-import { tenantBrandName } from '../modules/tenancy';
+import { enabledCorridorIds, tenantBrandName } from '../modules/tenancy';
+import { corridorSourceCountries } from '../modules/pricing';
 import {
   failUnsentNotices,
   markNoticeFailed,
@@ -258,6 +260,12 @@ export function kycDecisionConsumer(deps: {
             idDocument,
             keys: await deps.keyring().forTenant(trx, tenantId),
             hasher: deps.hasher(),
+            // BR-KYC-08 again at decision: the countries this tenant sends from today.
+            sendingCountries: await corridorSourceCountries(
+              trx,
+              await enabledCorridorIds(trx, tenantId),
+            ),
+            today: londonDate(new Date()),
           },
         ),
       );

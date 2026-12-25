@@ -241,26 +241,45 @@ export type DuplicateReferral = 'DUPLICATE_OF_BLOCKED' | 'DUPLICATE_OF_EXITED';
 
 /**
  * BR-KYC-09 (minimal, OQ-107): links the customer to the one person_identity of their hashes,
- * across tenants, creating it the first time. A match on the document number wins over name + DOB.
- * The MLRO decides when that person is BLOCKED or any customer of theirs was exited or frozen. Runs
- * on the app_platform pool (person_identity is platform scope).
+ * across tenants, creating it the first time. A match on the document number wins. Name + DOB
+ * links only where it cannot be two people: when either side has no document number (which is
+ * then recorded on the person, once); two different document numbers are two people, however alike
+ * their names and birthdays. The MLRO decides when that person is BLOCKED or any customer of theirs
+ * was exited or frozen. Runs on the app_platform pool (person_identity is platform scope).
  */
 export async function linkPersonIdentity(
   trx: Transaction<unknown>,
   customerId: string,
   hashes: { nameDob: string; docNumber: string | null },
 ): Promise<{ personIdentityId: string; referral: DuplicateReferral | null }> {
-  // One person at a time: two customers of the same person linking at once find each other.
-  await sql`select pg_advisory_xact_lock(hashtext(${`person_identity:${hashes.nameDob}`}))`.execute(
-    trx,
-  );
-  const { rows } = await sql<{ id: string; status: string }>`
-    select id, status from customer.person_identity
-    where (${hashes.docNumber}::text is not null and doc_number_hash = ${hashes.docNumber})
-       or name_dob_hash = ${hashes.nameDob}
-    order by (doc_number_hash is not distinct from ${hashes.docNumber}) desc, created_at
-    limit 1`.execute(trx);
-  let identity = rows[0];
+  // One person at a time, on every key they can be found by (taken in one order, so two linkings
+  // never wait on each other crosswise): two customers of the same person find each other.
+  const keys = [`person_identity:name:${hashes.nameDob}`];
+  if (hashes.docNumber) keys.push(`person_identity:doc:${hashes.docNumber}`);
+  for (const key of keys.sort()) {
+    await sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`.execute(trx);
+  }
+  const byDoc = hashes.docNumber
+    ? await sql<{ id: string; status: string }>`
+        select id, status from customer.person_identity
+        where doc_number_hash = ${hashes.docNumber}`.execute(trx)
+    : { rows: [] };
+  let identity = byDoc.rows[0];
+  if (!identity) {
+    const byName = await sql<{ id: string; status: string; doc_number_hash: string | null }>`
+      select id, status, doc_number_hash from customer.person_identity
+      where name_dob_hash = ${hashes.nameDob}
+        and (${hashes.docNumber}::text is null or doc_number_hash is null)
+      order by created_at, id
+      limit 1`.execute(trx);
+    const match = byName.rows[0];
+    if (match && hashes.docNumber && match.doc_number_hash === null) {
+      // The person was known by name and DOB only: their document number is recorded now.
+      await sql`update customer.person_identity set doc_number_hash = ${hashes.docNumber}
+                where id = ${match.id}::uuid and doc_number_hash is null`.execute(trx);
+    }
+    identity = match;
+  }
   if (!identity) {
     const created = await sql<{ id: string; status: string }>`
       insert into customer.person_identity (doc_number_hash, name_dob_hash)

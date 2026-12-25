@@ -7,7 +7,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(32);
+select plan(42);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -102,6 +102,43 @@ select throws_ok(
   '23514', null, 'a tier change reason is a code, never free text (rule 12)'
 );
 
+-- Back from a retry or an information request, the earlier provider result is cleared, so nothing
+-- is decided on a stale result (review fix: a stale result after INFO_REQUESTED -> SUBMITTED).
+update kyc.applicant set status = 'IN_PROGRESS', version = version + 1
+  where id = 'd0000000-0000-4000-8000-0000000000a2';
+update kyc.applicant set result = 'RED', reject_labels = '{UNSATISFACTORY_PHOTOS}', result_at = now(),
+  version = version + 1 where id = 'd0000000-0000-4000-8000-0000000000a2';
+update kyc.applicant set status = 'SUBMITTED', version = version + 1
+  where id = 'd0000000-0000-4000-8000-0000000000a2';
+update kyc.applicant set status = 'IN_PROGRESS', version = version + 1
+  where id = 'd0000000-0000-4000-8000-0000000000a2';
+select results_eq(
+  $$ select result is null and result_at is null and cardinality(reject_labels) = 0
+     from kyc.applicant where id = 'd0000000-0000-4000-8000-0000000000a2' $$,
+  array[true], 'a retry (SUBMITTED -> IN_PROGRESS) clears the earlier result'
+);
+update kyc.applicant set result = 'AMBER', result_at = now(), version = version + 1
+  where id = 'd0000000-0000-4000-8000-0000000000a2';
+update kyc.applicant set status = 'SUBMITTED', version = version + 1
+  where id = 'd0000000-0000-4000-8000-0000000000a2';
+select results_eq(
+  $$ select result from kyc.applicant where id = 'd0000000-0000-4000-8000-0000000000a2' $$,
+  array['AMBER'], 'a result that came before submit is kept for the decision at submit'
+);
+update kyc.applicant set status = 'PENDING_REVIEW', version = version + 1
+  where id = 'd0000000-0000-4000-8000-0000000000a2';
+update kyc.applicant set status = 'INFO_REQUESTED', version = version + 1
+  where id = 'd0000000-0000-4000-8000-0000000000a2';
+update kyc.applicant set status = 'SUBMITTED', version = version + 1
+  where id = 'd0000000-0000-4000-8000-0000000000a2';
+select results_eq(
+  $$ select result is null and result_at is null and cardinality(reject_labels) = 0
+     from kyc.applicant where id = 'd0000000-0000-4000-8000-0000000000a2' $$,
+  array[true], 'back from an information request (INFO_REQUESTED -> SUBMITTED) the earlier result is cleared'
+);
+update kyc.applicant set result = 'GREEN', result_at = now(), version = version + 1
+  where id = 'd0000000-0000-4000-8000-0000000000a2';
+
 -- Tenant staff (app_user).
 grant app_user to postgres;
 grant usage on schema extensions to app_user;
@@ -159,6 +196,15 @@ select throws_ok(
   $$ delete from kyc.tier_change $$, '42501', null, 'nor removed'
 );
 
+select results_eq(
+  $$ select result from kyc.applicant_for_staff('d0000000-0000-4000-8000-0000000000a2') $$,
+  array['GREEN'], 'staff read a provider result through kyc.applicant_for_staff'
+);
+select is_empty(
+  $$ select 1 from kyc.applicant_for_staff('d0000000-0000-4000-8000-00000000000b') $$,
+  'but never another tenant''s'
+);
+
 -- The customer (app_user, CUSTOMER actor).
 select set_config('app.actor_type', 'CUSTOMER', true);
 select set_config('app.customer_id', 'c0000000-0000-4000-8000-00000000000a', true);
@@ -181,6 +227,28 @@ select throws_ok(
        version = version + 1
      where id = 'd0000000-0000-4000-8000-00000000000a' $$,
   '42501', null, 'but never records a reviewer''s decision'
+);
+
+select throws_ok(
+  $$ select result from kyc.applicant $$, '42501', null,
+  'a customer cannot read the provider''s result (rule 12)'
+);
+select throws_ok(
+  $$ select reject_labels from kyc.applicant $$, '42501', null, 'nor its labels'
+);
+select is_empty(
+  $$ select 1 from kyc.applicant_for_staff('d0000000-0000-4000-8000-00000000000a') $$,
+  'nor through the staff read'
+);
+select throws_ok(
+  $$ update kyc.applicant set status = 'AUTO_APPROVED', version = version + 1
+     where id = 'd0000000-0000-4000-8000-00000000000a' $$,
+  '42501', null, 'a customer only starts and submits: never decides their own applicant'
+);
+select throws_ok(
+  $$ insert into kyc.tier_change (tenant_id, customer_id, from_tier, to_tier, reason)
+     values ('a0000000-0000-4000-8000-00000000000a', 'c0000000-0000-4000-8000-00000000000a', 'T1', 'T3', 'KYC_APPROVED') $$,
+  '42501', null, 'nor writes their own tier change'
 );
 
 -- The worker (app_platform).

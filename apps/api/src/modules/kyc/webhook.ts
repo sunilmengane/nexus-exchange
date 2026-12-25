@@ -4,11 +4,16 @@
 // one stored event:
 //   1. onKycEvent, one transaction: the stored event is locked and marked processed together with
 //      its effects, so a redelivery or a resend changes nothing (07 §2). The applicant is found by
-//      the provider's id and must carry our reference. A result is taken only while the applicant
-//      waits for one (IN_PROGRESS, SUBMITTED: Review Focus 3); one already decided, automatically or
-//      by a person, is left alone. The result and its labels go on the applicant and, redacted, into
-//      kyc.check; a SUBMITTED applicant is then decided (the `decide` step: Task 6 plugs in
-//      BR-KYC-06; until then the provider's answer, 12 §6).
+//      the provider's id, or by our reference when the webhook beat us to recording that id; it
+//      must carry our reference. An applicant we do not know yet fails the run, so the event stays
+//      unprocessed and comes back. A result is taken only while the applicant waits for one
+//      (IN_PROGRESS, SUBMITTED: Review Focus 3, decided on the status alone); one already decided,
+//      automatically or by a person, is left alone. An answer made before the applicant's last
+//      return (a retry, or an information request) is stale and ignored, and one provider review is
+//      recorded once however often it is resent (BR-KYC-07 counts reviews, not events). The result
+//      and its labels go on the applicant and, redacted, into kyc.check; a SUBMITTED applicant is
+//      then decided (the `decide` step: Task 6 plugs in BR-KYC-06; until then the provider's
+//      answer, 12 §6).
 //   2. copyApplicantDocuments, after it: the provider's images are copied into our documents
 //      (P9-01 retention), one transaction per image to record it, then the file is scanned like any
 //      upload. Recorded per image in kyc.check, so a crash part-way resumes without a second copy.
@@ -86,7 +91,22 @@ export interface CopyTarget {
 }
 
 export type KycEventOutcome =
-  'APPLIED' | 'DUPLICATE' | 'PENDING' | 'IGNORED_DECIDED' | 'UNKNOWN_APPLICANT' | 'UNREADABLE';
+  | 'APPLIED'
+  | 'DUPLICATE'
+  | 'DUPLICATE_REVIEW'
+  | 'PENDING'
+  | 'IGNORED_DECIDED'
+  | 'IGNORED_STALE'
+  | 'UNKNOWN_APPLICANT'
+  | 'UNREADABLE';
+
+/** A webhook for an applicant not recorded yet: the run fails, so the event comes back. */
+export class KycApplicantNotYetKnownError extends Error {
+  constructor() {
+    super('kyc applicant not known yet');
+    this.name = 'KycApplicantNotYetKnownError';
+  }
+}
 
 const TYPES = new Set(['kyc.applicant_reviewed', 'kyc.applicant_pending', 'kyc.applicant_on_hold']);
 const ANSWERS = new Set(['GREEN', 'RED', 'AMBER', 'PENDING']);
@@ -99,26 +119,61 @@ function toEvent(stored: Record<string, unknown>): KycEvent | null {
   const labels = stored['labels'];
   if (!TYPES.has(type) || !ANSWERS.has(answer)) return null;
   if (!str(stored['eventId']) || !str(stored['providerApplicantId'])) return null;
+  const reviewId = str(stored['reviewId']);
+  const occurredAt = str(stored['occurredAt']);
+  if (!reviewId || reviewId.length > 200 || Number.isNaN(Date.parse(occurredAt))) return null;
   if (!Array.isArray(labels) || !labels.every((l) => typeof l === 'string')) return null;
   return {
     type: type as KycEvent['type'],
     eventId: str(stored['eventId']),
     providerApplicantId: str(stored['providerApplicantId']),
     externalRef: str(stored['externalRef']),
+    reviewId,
+    occurredAt: new Date(occurredAt).toISOString(),
     answer: answer as KycAnswer,
     labels: labels.slice(0, 30).map((l) => l.slice(0, 100)),
   };
 }
 
-async function applicantByProviderId(
+/**
+ * The event's applicant, locked: by the provider's id, else (the webhook came before we recorded
+ * that id) the open applicant with our reference and no provider id yet, which then gets it.
+ */
+async function applicantOfEvent(
   trx: Transaction<unknown>,
   provider: string,
-  providerApplicantId: string,
+  event: KycEvent,
 ): Promise<Applicant | null> {
-  const { rows } = await sql<{ id: string }>`
+  const byId = await sql<{ id: string }>`
     select id from kyc.applicant
-    where provider = ${provider} and provider_applicant_id = ${providerApplicantId}`.execute(trx);
-  return rows[0] ? lockApplicant(trx, rows[0].id) : null;
+    where provider = ${provider} and provider_applicant_id = ${event.providerApplicantId}`.execute(
+    trx,
+  );
+  if (byId.rows[0]) return lockApplicant(trx, byId.rows[0].id);
+  const byRef = await sql<{ id: string }>`
+    select id from kyc.applicant
+    where provider = ${provider} and external_ref = ${event.externalRef}
+      and provider_applicant_id is null and status not in ('REJECTED', 'EXPIRED')
+    order by created_at desc limit 1`.execute(trx);
+  const found = byRef.rows[0] ? await lockApplicant(trx, byRef.rows[0].id) : null;
+  if (!found || found.providerApplicantId !== null) return found;
+  const recorded = await sql`
+    update kyc.applicant set provider_applicant_id = ${event.providerApplicantId},
+      version = version + 1
+    where id = ${found.id} and version = ${found.version} returning id`.execute(trx);
+  if (recorded.rows.length === 0) throw new Error('kyc applicant changed during its event');
+  return lockApplicant(trx, found.id);
+}
+
+/** When the applicant last went back to wait for new evidence (a retry, an information request). */
+async function lastReturnAt(trx: Transaction<unknown>, applicantId: string): Promise<Date | null> {
+  const { rows } = await sql<{ at: Date | null }>`
+    select max(at) as at from kyc.applicant_history
+    where applicant_id = ${applicantId}
+      and ((from_status = 'SUBMITTED' and to_status = 'IN_PROGRESS')
+           or to_status = 'INFO_REQUESTED')`.execute(trx);
+  const at = rows[0]?.at;
+  return at ? new Date(at) : null;
 }
 
 const copyTarget = (a: Applicant, result: CopyTarget['result']): CopyTarget | null =>
@@ -158,7 +213,9 @@ export async function onKycEvent(
       if (!stored.processed_at) await finish('unreadable event');
       return { outcome: 'UNREADABLE', copy: null };
     }
-    const applicant = await applicantByProviderId(trx, deps.provider, event.providerApplicantId);
+    const applicant = await applicantOfEvent(trx, deps.provider, event);
+    // Not recorded yet (the webhook beat the applicant's own transaction): fail, so it comes back.
+    if (!applicant && !stored.processed_at) throw new KycApplicantNotYetKnownError();
     if (!applicant || applicant.externalRef !== event.externalRef) {
       if (!stored.processed_at) await finish('unknown applicant');
       return { outcome: 'UNKNOWN_APPLICANT', copy: null };
@@ -173,8 +230,10 @@ export async function onKycEvent(
       return { outcome: 'PENDING', copy: null };
     }
     const result = event.answer;
-    if (applicant.reviewedBy !== null || !acceptsProviderResult(applicant.status)) {
-      // Review Focus 3: decided (or waiting for a person). Kept in provider_event, nothing else.
+    // Review Focus 3, on the status alone: decided (or waiting for a person). A reviewer's earlier
+    // step (reviewed_by) does not close an applicant sent back for more information.
+    if (!acceptsProviderResult(applicant.status)) {
+      // Kept in provider_event, nothing else.
       await finish(null);
       console.info(
         JSON.stringify({
@@ -186,6 +245,33 @@ export async function onKycEvent(
       );
       return { outcome: 'IGNORED_DECIDED', copy: null };
     }
+    const returnedAt = await lastReturnAt(trx, applicant.id);
+    if (returnedAt && new Date(event.occurredAt).getTime() <= returnedAt.getTime()) {
+      // Late: the answer to evidence the applicant was already sent back on (OQ-210).
+      await finish(null);
+      console.info(
+        JSON.stringify({
+          level: 'info',
+          msg: 'kyc result older than the applicant last return ignored',
+          applicantId: applicant.id,
+        }),
+      );
+      return { outcome: 'IGNORED_STALE', copy: null };
+    }
+
+    // One row per provider review (BR-KYC-07 counts attempts, OQ-210). Redacted raw data: ids,
+    // answer and labels; the provider sends no personal data in events.
+    const check = await sql<{ id: string }>`
+      insert into kyc.check (tenant_id, applicant_id, check_type, provider_ref, result, raw)
+      values (${applicant.tenantId}, ${applicant.id}, 'IDENTITY', ${event.reviewId}, ${result},
+              ${JSON.stringify({ type: event.type, eventId: event.eventId, reviewId: event.reviewId, occurredAt: event.occurredAt, answer: result, labels: event.labels })}::jsonb)
+      on conflict (applicant_id, check_type, provider_ref) do nothing
+      returning id`.execute(trx);
+    if (check.rows.length === 0) {
+      // The same review again under another event id: already recorded, nothing changes.
+      await finish(null);
+      return { outcome: 'DUPLICATE_REVIEW', copy: null };
+    }
 
     const ctx: TenantContext = { tenantId: applicant.tenantId, actorType: 'SYSTEM', actorId: null };
     const updated = await sql<{ version: number }>`
@@ -193,12 +279,6 @@ export async function onKycEvent(
         result_at = now(), version = version + 1
       where id = ${applicant.id} and version = ${applicant.version} returning version`.execute(trx);
     if (updated.rows.length === 0) throw new Error('kyc applicant changed during its event');
-    // Redacted raw data: ids, answer and labels; the provider sends no personal data in events.
-    await sql`
-      insert into kyc.check (tenant_id, applicant_id, check_type, provider_ref, result, raw)
-      values (${applicant.tenantId}, ${applicant.id}, 'IDENTITY', ${event.eventId}, ${result},
-              ${JSON.stringify({ type: event.type, eventId: event.eventId, answer: result, labels: event.labels })}::jsonb)
-      on conflict (applicant_id, check_type, provider_ref) do nothing`.execute(trx);
     await recordAudit(trx as Transaction<AuditDb>, ctx, META, {
       action: 'kyc.result.record',
       targetType: 'kyc_applicant',
