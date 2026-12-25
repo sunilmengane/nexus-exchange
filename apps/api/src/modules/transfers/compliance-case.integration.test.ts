@@ -917,6 +917,28 @@ describe('compliance case (P8-03)', () => {
     expect(await status(again)).toBe('SCREENING');
   });
 
+  it('rule 6 the hold check stops within its time budget and carries on at the next run', async () => {
+    const make = async () => {
+      const id = await funded();
+      await sql`update transfer.transfer set status = 'SCREENING', last_event = 'startScreening',
+        version = version + 1 where id = ${id}::uuid`.execute(admin);
+      await sql`update transfer.transfer set status = 'ON_HOLD', last_event = 'screeningHit',
+        version = version + 1 where id = ${id}::uuid`.execute(admin);
+      return id;
+    };
+    const ids = [await make(), await make()];
+    const heal = () =>
+      openMissingCases({
+        transaction: (fn) => platform.transaction().execute(fn),
+        tenantId: T,
+        budgetMs: 0,
+      });
+    expect(await heal()).toBe(1); // one case, then the budget is spent
+    expect(await heal()).toBe(1);
+    expect(await heal()).toBe(0);
+    for (const id of ids) expect(await casesOf(id)).toHaveLength(1);
+  });
+
   it('I-3 the replay sweep pages past more than 20 dead letters it cannot replay', async () => {
     await clearDead();
     // 40 dead letters whose transfer is not waiting for a screening (it has moved on, or is gone).

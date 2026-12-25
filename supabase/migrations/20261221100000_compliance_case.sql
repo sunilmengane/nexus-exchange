@@ -151,12 +151,13 @@ grant select on compliance.case_event to app_readonly;
 grant select, insert on compliance.case_event to app_platform;
 grant insert on compliance.case_event to app_user;
 
--- An event written by the tenant pool is the tenant's staff's own: it cannot claim to be the
--- system's or the MLRO's.
+-- An event written by the tenant pool is the tenant's staff member's own: it cannot claim to be the
+-- system's, the MLRO's or another staff member's (withTenant sets app.actor_type and app.actor_id).
 create function compliance.case_event_actor_guard() returns trigger
 language plpgsql as $$
 begin
-  if current_user = 'app_user' and new.actor_type is distinct from app.actor_type() then
+  if current_user = 'app_user' and (new.actor_type is distinct from app.actor_type()
+                                    or new.actor_id is distinct from app.actor_id()) then
     raise exception 'a case event is written as who is acting' using errcode = '42501';
   end if;
   return new;

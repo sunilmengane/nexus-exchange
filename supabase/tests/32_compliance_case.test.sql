@@ -8,7 +8,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(34);
+select plan(36);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -115,6 +115,20 @@ select throws_ok(
      values ('a0000000-0000-4000-8000-00000000000a', 'c1000000-0000-4000-8000-00000000000a', 'DECISION', 'PLATFORM_STAFF') $$,
   '42501', null, 'but never one that claims to be the MLRO''s or the system''s'
 );
+select set_config('app.actor_id', 'e0000000-0000-4000-8000-00000000000e', true);
+select throws_ok(
+  $$ insert into compliance.case_event (tenant_id, case_id, type, actor_type, actor_id)
+     values ('a0000000-0000-4000-8000-00000000000a', 'c1000000-0000-4000-8000-00000000000a', 'ESCALATION',
+             'TENANT_STAFF', 'f0000000-0000-4000-8000-00000000000f') $$,
+  '42501', null, 'nor one written in another staff member''s name'
+);
+select lives_ok(
+  $$ insert into compliance.case_event (tenant_id, case_id, type, actor_type, actor_id)
+     values ('a0000000-0000-4000-8000-00000000000a', 'c1000000-0000-4000-8000-00000000000a', 'ESCALATION',
+             'TENANT_STAFF', 'e0000000-0000-4000-8000-00000000000e') $$,
+  'only in their own'
+);
+select set_config('app.actor_id', '', true);
 select throws_ok(
   $$ select 1 from jobs.sweep_state $$, '42501', null, 'the sweep state is not for the tenant pool'
 );

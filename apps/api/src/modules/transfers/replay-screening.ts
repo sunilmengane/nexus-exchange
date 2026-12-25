@@ -120,12 +120,16 @@ const HOLD_BATCH = 200;
  * nobody to decide it), each in its own transaction and idempotently (openCase returns the case
  * that exists). The source is SCREENING_HIT, the only way a transfer is held today; a frozen one
  * goes to the MLRO. Each one is an alert: it means something put a transfer on hold without its
- * case. `tenantId` limits it to one tenant (tests).
+ * case. It stops within its time budget (rule 6), between pages and between cases. `tenantId`
+ * limits it to one tenant (tests).
  */
 export async function openMissingCases(
   deps: ReplayScreeningDeps & { readonly tenantId?: string },
 ): Promise<number> {
   if (!(await mayRun(deps, 'compliance.hold_check'))) return 0;
+  const now = deps.now ?? Date.now;
+  const stopAt = now() + (deps.budgetMs ?? BUDGET_MS);
+  const spent = () => now() >= stopAt;
   let opened = 0;
   let after = '00000000-0000-0000-0000-000000000000';
   for (;;) {
@@ -168,9 +172,11 @@ export async function openMissingCases(
           transferId: m.transferId,
         });
       }
+      // Rule 6: stop within the budget; the next run carries on (at least one case per run).
+      if (spent()) return opened;
     }
     const last = held.at(-1);
-    if (held.length < HOLD_BATCH || !last) break;
+    if (held.length < HOLD_BATCH || !last || spent()) break;
     after = last.id;
   }
   return opened;
