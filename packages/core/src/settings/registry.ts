@@ -113,6 +113,10 @@ export const SETTINGS = {
   'kyc.tier1': gbp(100_000n),
   'kyc.tier2': gbp(1_500_000n),
   'kyc.kyb_decision_days': whole('int', 2, { min: 1, max: 20 }),
+  // C3-01, BR-KYC-07: failed ID checks before onboarding is rejected (Placeholder, MLRO)
+  'kyc.max_attempts': whole('int', 3, { min: 1, max: 10 }),
+  // C3-01 step 2: years of address history before no previous address is asked (Placeholder, MLRO)
+  'kyc.address_history_years': whole('years', 3, { min: 0, max: 10 }),
   // 2.6 Limits and pricing
   'limits.min': gbp(200n),
   'limits.max': gbp(2_500_000n),

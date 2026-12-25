@@ -17,3 +17,4 @@ export {
   tenantKeyring,
   type TenantKeyring,
 } from './tenant-keys';
+export { personIdentityHasher, type PersonIdentityHasher } from './person-identity-hash';

@@ -362,6 +362,7 @@ const app = createApp({
           ...(settings ? { settings } : {}),
           idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
           ...(stepUp ? { stepUp } : {}),
+          ...(idProvider ? { kyc: idProvider } : {}),
         },
         // C11-01: the customer's name and 30-day allowance (the limits are platform settings).
         ...(settings

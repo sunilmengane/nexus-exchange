@@ -11,6 +11,7 @@ import type { InviteDeps } from '../../modules/customers';
 import type {
   CompanyRegistryPort,
   DocumentPorts,
+  KycPort,
   NameEnquiryPort,
 } from '../../modules/integrations';
 import type { SettingsService } from '../../modules/platform-settings';
@@ -53,6 +54,8 @@ export interface CustomerRouteDeps {
   idempotency?: IdempotencyStore;
   /** Step-up (P1-03): adding a recipient needs a token; without the service it answers 503. */
   stepUp?: StepUpService;
+  /** C3-01: the ID provider (mock until P9-02); without it the KYC wizard answers 503. */
+  kyc?: KycPort;
 }
 
 const recipientSchema = z

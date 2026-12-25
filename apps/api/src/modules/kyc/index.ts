@@ -18,3 +18,20 @@ export {
   type KycEventDeps,
   type KycEventOutcome,
 } from './webhook';
+export {
+  kycOverview,
+  kycSdkToken,
+  saveKycStep,
+  submitKyc,
+  type KycOverview,
+  type KycStepInput,
+  type KycStepKey,
+  type KycStepRules,
+} from './wizard';
+export {
+  KYC_DECISION_EVENTS,
+  decideAutomatically,
+  decisionInput,
+  queueKycDecision,
+  type DecisionInput,
+} from './decide';
