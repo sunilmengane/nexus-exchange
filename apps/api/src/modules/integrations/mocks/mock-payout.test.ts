@@ -34,6 +34,16 @@ describe('mock payout partner', () => {
     expect(await port.getStatus('PO-c-1')).toBe('SUCCEEDED');
   });
 
+  it('OQ-102: an account number ending 0013 is refused (invalid account), whatever the amount', async () => {
+    const port = mockPayout({ delaySeconds: 10 });
+    const bad = { bankCode: '058', accountNumber: '1000040013', name: 'Bola Adebayo' };
+    const first = await port.submit({ ...request('PO-f-1', 1000n), recipient: bad });
+    expect(first.status).toBe('REJECTED');
+    expect(await port.getStatus('PO-f-1')).toBe('FAILED');
+    // The corrected attempt goes to another account and is paid, as a real bank would.
+    expect((await port.submit(request('PO-f-2', 1000n))).status).toBe('ACCEPTED');
+  });
+
   it('12 §6: ending 77 is paid, then RETURNED a minute after the payment', async () => {
     let now = 0;
     const port = mockPayout({ delaySeconds: 10, now: () => now });

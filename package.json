@@ -24,6 +24,7 @@
     "db:seed:sample": "pnpm --filter @nexus/api seed:sample",
     "demo:reset": "bash scripts/demo-reset.sh",
     "demo:code": "tsx scripts/demo-code.ts",
+    "demo:jump": "tsx scripts/demo-jump.ts",
     "db:types": "echo \"not scaffolded yet (P22-01): generate Kysely types from the local DB\" && exit 1",
     "api:generate": "pnpm --filter @nexus/api api:generate"
   },
