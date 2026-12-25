@@ -97,3 +97,6 @@ export type {
   RefundToSourceRequest,
   RefundToSourceResult,
 } from './ports/refund-to-source';
+export { accountsPort } from './accounts';
+export { MOCK_ACCOUNTS_PROVIDER, mockAccounts, type MockAccounts } from './mocks/mock-accounts';
+export type { AccountTransaction, AccountsPort } from './ports/accounts';
