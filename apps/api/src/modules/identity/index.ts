@@ -43,3 +43,13 @@ export {
   type PasswordRefusal,
 } from './password-policy';
 export { normalisePhone } from './phone';
+export {
+  resendSignupCode,
+  signup,
+  verifySignupCode,
+  type AuthAdminPort,
+  type SignupDeps,
+  type SignupHooks,
+  type SignupInput,
+  type SignupProgress,
+} from './signup';

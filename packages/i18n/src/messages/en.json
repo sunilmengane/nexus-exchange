@@ -565,6 +565,8 @@
   "auth.email.otp.signup.text": "Your {brand} code to confirm your email is {code}. It works for {minutes} minutes.\n\nIf you did not sign up for {brand}, you can ignore this email.\n\nNever share this code. {brand} will never ask you for it.",
   "auth.email.otp.reset.subject": "Reset your {brand} password",
   "auth.email.otp.reset.text": "Your {brand} code to reset your password is {code}. It works for {minutes} minutes.\n\nIf you did not ask for this, you can ignore this email: your password has not changed.\n\nNever share this code. {brand} will never ask you for it.",
+  "auth.email.signup.exists.subject": "Someone tried to sign up to {brand} with your email",
+  "auth.email.signup.exists.text": "Someone just tried to open a {brand} account with this email address. You already have an account, so nothing was created.\n\nIf it was you, log in instead, or reset your password if you have forgotten it.\n\nIf it was not you, you do not need to do anything. Your account has not changed.",
   "auth.sms.code": "{code} is your {brand} code. Never share it, not even with {brand}.",
   "customer.nav.wallet": "Wallet",
   "wallet.description": "Money you hold with us",

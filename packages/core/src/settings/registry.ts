@@ -148,6 +148,10 @@ export const SETTINGS = {
   'security.otp_max_attempts': whole('int', 5, { min: 3, max: 10 }),
   'security.otp_resend_seconds': whole('int', 60, { min: 30, max: 300 }),
   'security.otp_max_per_hour': whole('int', 5, { min: 3, max: 20 }),
+  // C2-01: sign-up attempts per IP address and per email per hour (429 above). No spec value:
+  // Placeholders (OQ-140).
+  'security.signup_per_ip_hour': whole('int', 10, { min: 3, max: 100 }),
+  'security.signup_per_email_hour': whole('int', 5, { min: 2, max: 20 }),
   // 2.8 Notifications
   'notify.email': bool(true),
   'notify.sms': bool(true),

@@ -5,6 +5,7 @@
 // (app_platform) with JOB_TOKEN_SECRET and CRON_SECRET enables the worker at /internal/jobs/*;
 // DATABASE_URL with AUTH_HOOK_SECRET and CONNECTOR_MODE enables the Supabase Auth hooks (P22-04).
 import { createDatabase, databaseHealthCheck, type Kysely } from '@nexus/db';
+import { supabaseAuthAdmin } from '@nexus/db/admin';
 import { createApp } from './app';
 import { databaseActorResolver, supabaseTokenVerifier } from './http/auth';
 import { accountRecipientResolver } from './http/routes/auth-hooks';
@@ -13,6 +14,7 @@ import { hookSecretKey } from './http/standard-webhook';
 import {
   MockInProductionError,
   accountsPort,
+  breachedPasswordPort,
   cardPort,
   fxRatePort,
   companyRegistryPort,
@@ -160,6 +162,43 @@ function stepUpOrNothing(database: NonNullable<typeof db>) {
   }
 }
 const stepUp = db ? stepUpOrNothing(db) : undefined;
+
+/**
+ * C2-01: customer sign-up. Needs the messaging and breached-password ports, the Auth admin API (the
+ * service role key, used only here and in packages/db/admin, G-SB-04), the alias key and the code
+ * key. Anything missing leaves sign-up out (503); a mock in production stops the API (EC-ST-14).
+ */
+function signupOrNothing(database: NonNullable<typeof db>) {
+  if (
+    !env.SUPABASE_URL ||
+    !env.SUPABASE_SERVICE_ROLE_KEY ||
+    !env.LOGIN_ALIAS_KEY ||
+    !env.PLATFORM_DOMAIN ||
+    !env.OTP_CODE_KEY
+  ) {
+    return {};
+  }
+  try {
+    const messaging = messagingPorts(env.CONNECTOR_MODE, env.MOCK_OUTBOX_DIR || undefined);
+    return {
+      signup: {
+        db: database,
+        aliasKey: env.LOGIN_ALIAS_KEY,
+        platformDomain: env.PLATFORM_DOMAIN,
+        codeKey: env.OTP_CODE_KEY,
+        email: messaging.email,
+        sms: messaging.sms,
+        breached: breachedPasswordPort(env.CONNECTOR_MODE),
+        authAdmin: supabaseAuthAdmin(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY),
+        ...(settings ? { settings } : {}),
+      },
+    };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    console.error(JSON.stringify({ level: 'error', msg: 'sign-up not configured' }));
+    return {};
+  }
+}
 
 /** C4-01: the company registry port (mock only so far); without it the business routes answer 503. */
 function registryOrNothing() {
@@ -358,6 +397,9 @@ const app = createApp({
         },
       }
     : {}),
+  // C2-01: customer sign-up (alias logins, OQ-38; codes by email and SMS).
+  ...(db ? signupOrNothing(db) : {}),
+  ...(db ? { publicLegal: { db } } : {}),
   // P13-01, P13-02: platform staff reconcile on the app_platform pool (OQ-63); sign-in is resolved on
   // the app_user pool like every other caller.
   ...(db && platformDb && verifyToken
