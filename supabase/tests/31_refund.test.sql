@@ -119,7 +119,9 @@ select set_config('app.actor_type', 'CUSTOMER', true);
 select set_config('app.customer_id', 'e0000000-0000-4000-8000-0000000000ff', true);
 select is_empty($$ select 1 from payment.refund $$, 'a customer sees only their own refunds');
 
--- What can still be refunded is asked of the ledger, for the session's own tenant only.
+-- What can still be refunded is asked of the ledger, for the session's own tenant only, and never
+-- by a customer session (35_ledger_refundable_customer).
+select set_config('app.actor_type', 'TENANT_STAFF', true);
 select is(
   ledger.refundable_minor('a0000000-0000-4000-8000-00000000000a', '10000000-0000-4000-8000-00000000000a', 'GBP'),
   0::bigint, 'a tenant session may ask for its own tenant: nothing received, nothing to refund'
