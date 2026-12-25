@@ -93,6 +93,8 @@ create table recon.match (
   matched_at timestamptz not null default now(),
   check ((method = 'MANUAL') = (matched_by is not null))
 );
+-- Balance checks sum matched pairs either side of a day by the journal's value date.
+create index match_journal_value_date on recon.match (journal_value_date);
 comment on table recon.match is 'A statement line and the ledger journal it mirrors (P13-02).';
 
 create table recon.break (
