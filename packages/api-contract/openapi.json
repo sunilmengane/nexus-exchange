@@ -1025,7 +1025,7 @@
                     "PAYOUT_NOT_FOUND"
                   ]
                 },
-                "description": "Staff actions accepted now (rule 14): RELEASE while a hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode, its review still with the first line, and not a screening potential match, which only the MLRO clears: EC-CO-06); ESCALATE while that review is still with the first line (it hands it on); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer; RETRY_PAYOUT after liquidity came back or a payout was held back (not while a screening match holds it); REBOOK_FX once after the provider refused to sell the currency; PAYOUT_NOT_FOUND after two hours of not knowing whether the partner has the payout, while no such request is open (needs a second approver)."
+                "description": "Staff actions accepted now (rule 14): RELEASE while a hold may be released by the caller (tenant.compliance.review, tenant in FIRST_LINE mode, its review still with the first line, and a hold the first line may clear: EC-CO-06); ESCALATE while that review is still with the first line (it hands it on); REFUND while the caller (tenant.transfer.action) may start or move on a refund of this transfer; RETRY_PAYOUT after liquidity came back or a payout was held back (not while the transfer is in review); REBOOK_FX once after the provider refused to sell the currency; PAYOUT_NOT_FOUND after two hours of not knowing whether the partner has the payout, while no such request is open (needs a second approver)."
               },
               "refund": {
                 "type": [

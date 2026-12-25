@@ -161,8 +161,13 @@ begin
   ) then
     raise exception 'not allowed to read this tenant''s trades' using errcode = '42501';
   end if;
-  -- fx_trade has no tenant: the transfer must be p_tenant's, or another tenant's refused trade
-  -- would answer. Ownership only; its status is the transfers module's to check (rule 13).
+  -- A malformed id names no transfer: not re-bookable (rather than a cast error).
+  if p_transfer_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    return false;
+  end if;
+  -- Rule 13, a deliberate exception: this fx function reads transfer.transfer, and only to check
+  -- that the transfer belongs to p_tenant (fx_trade has no tenant, so without it another tenant's
+  -- refused trade would answer). Ownership only; the status is the transfers module's to check.
   return exists (select from transfer.transfer x
                  where x.id = p_transfer_id::uuid and x.tenant_id = p_tenant)
     and exists (select from fx.fx_trade t

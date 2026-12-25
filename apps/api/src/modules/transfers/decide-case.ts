@@ -7,11 +7,16 @@
 //   REJECT    MLRO only: ON_HOLD -> REJECTED -> REFUND_PENDING (the refund job starts the refund)
 //   FREEZE    MLRO only: ON_HOLD -> FROZEN; no refund while frozen
 //   UNFREEZE  MLRO only: FROZEN -> READY_FOR_FX, or (UNFREEZE_REFUND) -> REFUND_PENDING
+// A corrected recipient's match (BR-TR-25, OQ-88 n: the case names the recipient version; the
+// transfer waits at FX_BOOKED) is the MLRO's, and only RELEASE decides it: its check is decided and
+// the worker is asked to pay, once. 07 has no reject or freeze move from FX_BOOKED, so those are
+// refused. There is no refund or cancel for it yet either: until 07 gains a move for this case
+// (OQ-88 n, a go-live blocker), the MLRO can release it or leave the money held at FX_BOOKED.
 // The reason goes to the case, the case event and the audit events only: never to the transfer or
 // its history, which a customer's RLS can read (rule 12). The MLRO's moves are audited in the
 // platform log only, so the tenant's audit trail never shows a reject, a freeze or FROZEN.
 import { AppError, type TransferStatus } from '@nexus/core';
-import type { TenantContext, Transaction } from '@nexus/db';
+import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import {
   FIRST_LINE_PERMISSION,
   MLRO_PERMISSION,
@@ -27,6 +32,7 @@ import {
 } from '../compliance';
 import { complianceModeOf } from '../tenancy';
 import { advanceTransfer } from './advance';
+import { correctedRecipient } from './corrected-recipient';
 
 export const CASE_DECISIONS = [
   'RELEASE',
@@ -118,6 +124,21 @@ export async function decideCase(
     }
   };
 
+  if (c.correctedRecipientVersionId) {
+    if (decision !== 'RELEASE') throw new AppError('INVALID_STATE_TRANSITION');
+    await releaseCorrected(trx, moveAs, c, why);
+    await auditCase(trx, moveAs, {
+      action: 'compliance.case_release',
+      caseId: c.id,
+      before: { status: c.status, level: c.level, frozen: c.frozen },
+      after: { decision, correctedRecipient: true },
+      reason: why,
+    });
+    const after = await lockCase(trx, ctx.tenantId, caseId, pool);
+    if (!after) throw new AppError('NOT_FOUND');
+    return after;
+  }
+
   switch (decision) {
     case 'RELEASE':
       // Checks that a complete, undecided potential match is on file, then records who and why.
@@ -161,11 +182,42 @@ export async function decideCase(
 }
 
 /**
+ * RELEASE of a corrected recipient's match: the transfer must still wait at FX_BOOKED for that same
+ * recipient version. Decides its check, asks the worker to pay (one event: the case closes with it,
+ * so a second release is refused), and closes the case.
+ */
+async function releaseCorrected(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  c: CaseRecord,
+  why: string,
+): Promise<void> {
+  const { rows } = await sql<{ status: TransferStatus }>`
+    select status from transfer.transfer
+    where id = ${c.transferId}::uuid and tenant_id = ${c.tenantId}::uuid for update`.execute(trx);
+  const corrected = await correctedRecipient(trx, c.tenantId, c.transferId);
+  if (
+    rows[0]?.status !== 'FX_BOOKED' ||
+    corrected?.recipientVersionId !== c.correctedRecipientVersionId
+  ) {
+    throw new AppError('INVALID_STATE_TRANSITION');
+  }
+  await decideHold(trx, ctx, c.transferId, why, corrected);
+  await sql`
+    insert into jobs.outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+    values (${c.tenantId}, 'transfer', ${c.transferId}, 'transfer.payout_retry_requested',
+            ${JSON.stringify({ transferId: c.transferId })}::jsonb)`.execute(trx);
+  await closeCase(trx, ctx, c, 'CLEARED', why);
+}
+
+/**
  * What the MLRO may do with a case now (rule 14: the console renders buttons from this list).
  * A hold that was not fully screened must be re-screened before it can be released (OQ-76).
  */
 export function caseActions(c: CaseRecord): readonly (CaseDecision | 'ASSIGN' | 'RESCREEN')[] {
   if (c.status === 'CLOSED') return [];
+  // A corrected recipient's match: only RELEASE has a move (OQ-88 n).
+  if (c.correctedRecipientVersionId) return ['RELEASE', 'ASSIGN'];
   if (c.frozen) {
     return [
       ...(c.incomplete ? (['RESCREEN'] as const) : (['UNFREEZE'] as const)),

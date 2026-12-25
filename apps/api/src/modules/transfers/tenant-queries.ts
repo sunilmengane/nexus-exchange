@@ -428,7 +428,11 @@ export async function getTenantTransfer(
     },
     timeline: timelineOf(history.rows, customer.name, attempts.at(-1)?.partner ?? null),
     payoutAttempts: attempts.map(attemptView),
-    compliance: { status: staffComplianceStatus(t.status), caseRef: null },
+    // A corrected recipient's match waits at FX_BOOKED but reads like any hold (rule 12): In review.
+    compliance: {
+      status: held && t.status === 'FX_BOOKED' ? 'IN_REVIEW' : staffComplianceStatus(t.status),
+      caseRef: null,
+    },
     // Only a screening hold (ON_HOLD): a freeze reads as a hold to staff but is not released here.
     // The route keeps each of RELEASE and ESCALATE only while the transfer's case allows it. A
     // corrected recipient's match (FX_BOOKED, OQ-88 n) is the MLRO's alone (EC-CO-06): it is not

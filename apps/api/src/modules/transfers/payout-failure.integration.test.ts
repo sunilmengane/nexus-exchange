@@ -25,7 +25,13 @@ import {
   payoutPollConsumer,
   schedulePayoutPoll,
 } from '../../worker/consumers';
-import { MLRO_PERMISSION, recordCheck } from '../compliance';
+import {
+  MLRO_PERMISSION,
+  breachCase,
+  firstLineCaseOf,
+  listCases,
+  recordCheck,
+} from '../compliance';
 import { allocateTrade, recordTradeResult, requestTrade } from '../fx';
 import {
   mockFxRates,
@@ -46,7 +52,11 @@ import {
 } from '../platform-settings';
 import {
   advanceTransfer,
+  caseActions,
   cancelForRefund,
+  decideCase,
+  getTenantTransfer,
+  openMissingCases,
   chooseRefundAfterFailure,
   correctRecipient,
   payOutTransfer,
@@ -474,6 +484,8 @@ afterAll(async () => {
   for (const table of [
     'payment.refund',
     'jobs.outbox_event',
+    'compliance.case_event',
+    'compliance.case',
     'compliance.transfer_check',
     'transfer.transfer_status_history',
     'transfer.transfer',
@@ -654,7 +666,18 @@ describe('BR-TR-25 a payout that failed at the bank', () => {
     expect(sent(id).map((s) => s.payoutRef)).toEqual([`PO-${id}-1`, `PO-${id}-2`]);
   });
 
-  it('I-3 a corrected recipient that screens as a match holds the payout for review, and the customer sees nothing of it', async () => {
+  const mlro = {
+    tenantId: T,
+    actorType: 'PLATFORM_STAFF' as const,
+    actorId: randomUUID(),
+    permissions: new Set([MLRO_PERMISSION]),
+  };
+  const asPlatform = <R>(fn: (trx: Transaction<unknown>) => Promise<R>) =>
+    platform.transaction().execute(fn);
+  const openCaseOf = async (id: string) =>
+    (await asPlatform((trx) => listCases(trx, 'OPEN', 500))).find((c) => c.transferId === id);
+  /** A failed payout corrected to SANCTIONED, screened by the worker: a match, held at FX_BOOKED. */
+  const matchHeld = async () => {
     const id = await booked(98_800_013n);
     await submit(id);
     // The customer's request is accepted like any other: nothing tells them about a match (rule 12).
@@ -663,6 +686,11 @@ describe('BR-TR-25 a payout that failed at the bank', () => {
       await queued(id, 'transfer.recipient_corrected'),
       platform,
     );
+    return id;
+  };
+
+  it('I-3 a corrected recipient that screens as a match holds the payout and opens an MLRO case; the customer sees nothing of it', async () => {
+    const id = await matchHeld();
     expect(await recipientChecks(id)).toEqual([
       { version: SANCTIONED.version, outcome: 'POTENTIAL_MATCH', complete: true, decided: false },
     ]);
@@ -670,35 +698,114 @@ describe('BR-TR-25 a payout that failed at the bank', () => {
     expect(sent(id)).toHaveLength(1);
     expect(await status(id)).toBe('FX_BOOKED');
     expect(customerStatusView('FX_BOOKED').label).not.toMatch(/fail|match|sanction/i);
-    // A retry, or the same event again, still sends nothing and screens nothing more.
+    // The MLRO's queue lists it: a screening hit at MLRO level, marked as the corrected recipient's,
+    // with the MLRO clock running. Only RELEASE decides it (OQ-88 n).
+    const c = await openCaseOf(id);
+    expect(c).toMatchObject({
+      source: 'SCREENING_HIT',
+      level: 'MLRO',
+      status: 'OPEN',
+      correctedRecipientVersionId: SANCTIONED.version,
+    });
+    expect(c && caseActions(c)).toEqual(['RELEASE', 'ASSIGN']);
+    // A retry, or the same event again, still sends nothing, screens nothing more, opens no case.
     await submit(id, accepting(), 'transfer.payout_retry_requested');
     await submit(id, accepting(), 'transfer.recipient_corrected');
     expect(sent(id)).toHaveLength(1);
     expect(await recipientChecks(id)).toHaveLength(1);
+    const cases = await sql<{ n: number }>`select count(*)::int as n from compliance.case
+      where transfer_id = ${id}::uuid`.execute(admin);
+    expect(cases.rows[0]?.n).toBe(1);
+  });
 
-    // EC-CO-06: a potential match is the MLRO's alone to clear; tenant staff are refused.
+  it('I-3 rule 12 the tenant view of a corrected recipient\u2019s match reads In review, with no case and nothing to release', async () => {
+    const id = await matchHeld();
+    const view = await withTenant(appUser, staffCtx, async (trx) =>
+      getTenantTransfer(trx, await keyring.forTenant(trx, T), staffCtx, id, true, true),
+    );
+    expect(view?.compliance).toEqual({ status: 'IN_REVIEW', caseRef: null });
+    expect(view?.actions).toEqual([]);
+    // The recipient's own name is in the view; nothing else says anything about the check.
+    expect(JSON.stringify({ ...view, recipient: null })).not.toMatch(
+      /match|sanction|screen|case_|SCREENING_HIT|MLRO/i,
+    );
+    // The case is the MLRO's: the tenant's first line has none to act on.
+    expect(await withTenant(appUser, staffCtx, (trx) => firstLineCaseOf(trx, T, id))).toBeNull();
+    // EC-CO-06: tenant staff cannot release it, through the case or the hold.
     const reason = 'Not the listed person: different date of birth';
     await expect(
       withTenant(appUser, staffCtx, (trx) =>
         releaseHold(trx, { ...staffCtx, permissions: new Set() }, id, reason),
       ),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    // The MLRO reviews the match and releases it: only then is the payout sent.
-    const mlro = {
-      tenantId: T,
-      actorType: 'PLATFORM_STAFF' as const,
-      actorId: randomUUID(),
-      permissions: new Set([MLRO_PERMISSION]),
-    };
-    await platform.transaction().execute((trx) => releaseHold(trx, mlro, id, reason));
+  });
+
+  it('I-3 the MLRO releases the corrected recipient\u2019s case: the check is decided, the case closes, the payout goes once', async () => {
+    const id = await matchHeld();
+    const c = await openCaseOf(id);
+    if (!c) throw new Error('no case');
+    const reason = 'Not the listed person: different date of birth';
+    // REJECT and FREEZE have no clean move from FX_BOOKED: refused (OQ-88 n).
+    for (const d of ['REJECT', 'FREEZE'] as const) {
+      await expect(
+        asPlatform((trx) => decideCase(trx, mlro, c.id, d, reason)),
+      ).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
+    }
+    const closed = await asPlatform((trx) => decideCase(trx, mlro, c.id, 'RELEASE', reason));
+    expect(closed).toMatchObject({ status: 'CLOSED', decision: 'CLEARED' });
     expect(await recipientChecks(id)).toEqual([
       { version: SANCTIONED.version, outcome: 'POTENTIAL_MATCH', complete: true, decided: true },
     ]);
+    // Released twice? The case is closed: refused, nothing more queued.
+    await expect(
+      asPlatform((trx) => decideCase(trx, mlro, c.id, 'RELEASE', reason)),
+    ).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
+    const retries = await sql<{ n: number }>`select count(*)::int as n from jobs.outbox_event
+      where aggregate_id = ${id} and event_type = 'transfer.payout_retry_requested'`.execute(admin);
+    expect(retries.rows[0]?.n).toBe(1);
+    await payoutConsumer(deps(accepting())).run(
+      await queued(id, 'transfer.payout_retry_requested'),
+      platform,
+    );
+    // The same message again (a redelivery) pays nothing more.
     await payoutConsumer(deps(accepting())).run(
       await queued(id, 'transfer.payout_retry_requested'),
       platform,
     );
     expect(sent(id).map((s) => s.payoutRef)).toEqual([`PO-${id}-1`, `PO-${id}-2`]);
+  });
+
+  it('I-3 EC-CO-11 the corrected recipient\u2019s case breaches its MLRO clock and alerts', async () => {
+    const id = await matchHeld();
+    await sql`update compliance.case set sla_due_at = now() - interval '1 hour'
+              where transfer_id = ${id}::uuid`.execute(admin);
+    expect(await asPlatform((trx) => breachCase(trx, T, id))).toBe(true);
+    expect(alerts()).toContainEqual(
+      expect.objectContaining({
+        alert: 'compliance.case_sla_breach',
+        transferId: id,
+        level: 'MLRO',
+      }),
+    );
+  });
+
+  it('I-3 the hold check opens the missing case of a corrected recipient\u2019s match, once', async () => {
+    const id = await booked(98_800_013n);
+    await submit(id);
+    await correct(id);
+    // A match on file with no case (opened before this change, or lost): the drain's hold check finds it.
+    await sql`insert into compliance.transfer_check (tenant_id, transfer_id, recipient_version_id,
+                outcome, complete)
+              values (${T}, ${id}::uuid, ${GOOD.version}::uuid, 'POTENTIAL_MATCH', true)`.execute(
+      admin,
+    );
+    const sweep = () => openMissingCases({ transaction: asPlatform, tenantId: T });
+    expect(await sweep()).toBe(1);
+    expect(await openCaseOf(id)).toMatchObject({
+      level: 'MLRO',
+      correctedRecipientVersionId: GOOD.version,
+    });
+    expect(await sweep()).toBe(0);
   });
 
   it('BR-TR-25 the recipient that just failed, unchanged, is not a correction (07 §1.2 new recipient snapshot)', async () => {
