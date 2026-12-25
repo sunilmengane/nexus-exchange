@@ -120,6 +120,7 @@ Format `domain.resource.action`. Enforced in API guards and reflected in UI (hid
 | `platform.treasury.read` | ✓ | – | – | ✓ | ✓ | – | – | ✓ |
 | `platform.ledger.adjust.propose` | ✓ | – | – | ✓ | – | – | – | – |
 | `platform.ledger.adjust.approve` | ✓ | – | – | ✓ | – | – | – | – |
+| `platform.recon.suspense.post` (post an unexplained bank credit to suspense, P-12; added with P13-02, OQ-96 d) | ✓ | – | – | ✓ | – | – | – | – |
 | `platform.settlement.run` | ✓ | – | – | ✓ | – | – | – | – |
 | `platform.transfer.action` | ✓ | ✓ | – | – | ✓ | – | – | – |
 | `platform.reports.regulatory` | ✓ | ✓ | – | ✓ | – | – | – | ✓ |

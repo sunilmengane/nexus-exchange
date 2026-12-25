@@ -170,6 +170,8 @@ export const SETTINGS = {
   // 2.13 Refunds (P6-04): BR-RF-08 second approver above this; OQ-17 fee after FX (Placeholder, OQ-86)
   'refund.maker_checker_threshold_gbp': gbp(100_000n),
   'refund.fee_refund_after_fx': bool(true),
+  // 2.14 Reconciliation (P13-02, OQ-96 a): fuzzy match window, business days (Placeholder, Finance)
+  'recon.match_window_business_days': whole('int', 1, { min: 0, max: 5 }),
 } as const satisfies Record<string, SettingDef>;
 
 export type SettingKey = keyof typeof SETTINGS;

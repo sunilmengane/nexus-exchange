@@ -164,6 +164,12 @@
 | `refund.maker_checker_threshold_gbp` | A refund above this needs a second approver | money (GBP) | £1,000.00 | Reason + 2nd approver | All tenants | **Added** (P6-04): BR-RF-08. Any other currency is always treated as above it (no rate source in the refund path) |
 | `refund.fee_refund_after_fx` | A customer-side refund after the currency was bought also refunds the fee | bool | On **Placeholder** | Reason + 2nd approver | All tenants | **Added** (P6-04): BR-RF-02, BR-RF-05, OQ-17 (stated default: fee refunded); Finance to confirm (OQ-86) |
 
+### 2.14 Reconciliation (`recon`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `recon.match_window_business_days` | How many business days apart a statement line and a ledger journal may be for a fuzzy match | int (0 to 5) | 1 **Placeholder** | Confirm | Platform | **Added** (P13-02): 10 §7 "amount + date ± 1 business day + counterparty". Weekends and configured bank holidays do not count. Owner by category: Client (Product/Finance). Finance to confirm (OQ-96 a) |
+
 ## 3. Settings that live elsewhere
 - Provider keys, webhooks, sandbox/live, failover order: **S15 Integrations** ([12 §9](12-integrations.md)).
 - Corridor-level overrides (quote lock, margin floor/cap, limits, delivery times): **S07/S08**.
