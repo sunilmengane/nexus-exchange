@@ -19,6 +19,7 @@ const ISSUER = `${SUPABASE}/auth/v1`;
 const STAFF_USER = 'e0000000-0000-4000-8000-000000000001';
 const TENANT = 'a0000000-0000-4000-8000-00000000000a';
 
+const DEFAULT_SESSION = '51000000-0000-4000-8000-0000000000ff';
 let signingKey: CryptoKey;
 let otherKey: CryptoKey;
 let verify: TokenVerifier;
@@ -36,7 +37,9 @@ function token(
   claims: Record<string, unknown> = {},
   opts: { key?: CryptoKey; issuer?: string; audience?: string; expires?: string } = {},
 ) {
-  return new SignJWT({ aal: 'aal2', ...claims })
+  // Supabase puts the session in every user token (C2-06); a test drops it with session_id: null.
+  const { session_id = DEFAULT_SESSION, ...rest } = claims;
+  return new SignJWT({ aal: 'aal2', ...rest, ...(session_id === null ? {} : { session_id }) })
     .setProtectedHeader({ alg: 'ES256', kid: 'k1' })
     .setSubject(STAFF_USER)
     .setIssuer(opts.issuer ?? ISSUER)
@@ -48,8 +51,28 @@ function token(
 
 describe('supabaseTokenVerifier', () => {
   it('accepts a Supabase-signed token and reads the subject and assurance level', async () => {
-    expect(await verify(await token())).toEqual({ authUserId: STAFF_USER, aal: 'aal2' });
+    expect(await verify(await token())).toEqual({
+      authUserId: STAFF_USER,
+      aal: 'aal2',
+      sessionId: DEFAULT_SESSION,
+      tokenLifeSeconds: 300,
+    });
     expect((await verify(await token({ aal: 'aal1' }))).aal).toBe('aal1');
+  });
+
+  it('C2-06: reads the Supabase session the token belongs to', async () => {
+    const sessionId = '51000000-0000-4000-8000-000000000001';
+    expect(await verify(await token({ session_id: sessionId }))).toEqual({
+      authUserId: STAFF_USER,
+      aal: 'aal2',
+      sessionId,
+      tokenLifeSeconds: 300,
+    });
+  });
+
+  it('C2-06: a user token without a valid session id is refused', async () => {
+    await expect(verify(await token({ session_id: null }))).rejects.toThrow();
+    await expect(verify(await token({ session_id: 'not-a-session' }))).rejects.toThrow();
   });
 
   it('refuses another signer, another issuer or audience, and expired tokens', async () => {
@@ -177,6 +200,55 @@ describe('authenticate + requirePermission', () => {
     );
     expect(res.status).toBe(401);
     expect(await code(res)).toBe('UNAUTHENTICATED');
+  });
+
+  it('C2-06: the session is checked with the account, so an ended session is refused at once', async () => {
+    const sessionId = '51000000-0000-4000-8000-000000000002';
+    const seen: unknown[] = [];
+    const app = createApp();
+    app.use(
+      '/test/me/*',
+      authenticate({
+        verifyToken: verify,
+        resolveActor: async (...args) => {
+          seen.push(args);
+          return null; // what databaseActorResolver answers for an ended session
+        },
+      }),
+    );
+    app.get('/test/me/profile', (c) => c.json({}));
+    const res = await get(app as never, '/test/me/profile', await token({ session_id: sessionId }));
+    expect(res.status).toBe(401);
+    expect(seen).toEqual([[STAFF_USER, sessionId, 300]]);
+  });
+
+  it('C2-06: a user token without a session id gets 401', async () => {
+    const app = createApp();
+    app.use(
+      '/test/me/*',
+      authenticate({
+        verifyToken: verify,
+        resolveActor: async () => {
+          throw new Error('never asked');
+        },
+      }),
+    );
+    app.get('/test/me/profile', (c) => c.json({}));
+    const res = await get(app as never, '/test/me/profile', await token({ session_id: null }));
+    expect(res.status).toBe(401);
+    expect(await code(res)).toBe('UNAUTHENTICATED');
+  });
+
+  it('C2-06: the actor carries its session, so routes can mark "this device"', async () => {
+    const sessionId = '51000000-0000-4000-8000-000000000003';
+    const app = createApp();
+    app.use(
+      '/test/me/*',
+      authenticate({ verifyToken: verify, resolveActor: async () => customer }),
+    );
+    app.get('/test/me/profile', (c) => c.json({ sessionId: c.get('actor')?.sessionId ?? null }));
+    const res = await get(app as never, '/test/me/profile', await token({ session_id: sessionId }));
+    expect(await res.json()).toEqual({ sessionId });
   });
 
   it('P1-01: customer routes are for customers only', async () => {

@@ -26,6 +26,13 @@ export {
 } from './step-up';
 export { platformStaffHolds } from './platform-staff';
 export {
+  endAllMySessions,
+  endMySession,
+  listMySessions,
+  type CustomerSession,
+} from './customer-sessions';
+export type { DeviceType } from './session-device';
+export {
   issueOtp,
   verifyOtp,
   type IssueOtpInput,

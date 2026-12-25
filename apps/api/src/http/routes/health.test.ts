@@ -117,6 +117,8 @@ describe('OpenAPI contract (P19-02)', () => {
       '/v1/me/step-up/{challengeId}/verify',
       '/v1/me/profile',
       '/v1/me/limits',
+      '/v1/me/sessions',
+      '/v1/me/sessions/{id}',
       '/v1/customer/quotes/indicative',
       '/v1/customer/transfers',
       '/v1/customer/transfers/{id}',
