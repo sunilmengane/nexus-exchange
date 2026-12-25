@@ -397,6 +397,7 @@ describe('paying the recipient (P4-01)', () => {
           payouts: port,
           keys: (trx, tenantId) => keyring.forTenant(trx, tenantId),
           schedulePoll: schedulePayoutPoll,
+          lateWatchHours: async () => 72,
           transaction: (fn) => {
             calls += 1;
             if (calls > 1) throw new Error('function killed');

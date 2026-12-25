@@ -7,10 +7,10 @@
 // API "this is a background re-read" (OQ-81): the API still audits the first look at a transfer.
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+import { BACKGROUND_COOKIE } from './panel-refresh-cookie';
 
 export const PANEL_REFRESH_MS = 3_000;
 export const PANEL_REFRESH_GIVE_UP_MS = 10 * 60_000;
-export const BACKGROUND_COOKIE = 'nx-bg-refresh';
 
 export function PanelRefresh({ active, transferId }: { active: boolean; transferId: string }) {
   const router = useRouter();

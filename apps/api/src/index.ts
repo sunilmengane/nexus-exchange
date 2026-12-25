@@ -19,6 +19,7 @@ import {
   messagingPorts,
   type DocumentPorts,
   nameEnquiryPort,
+  screeningPort,
 } from './modules/integrations';
 import type { InviteDeps } from './modules/customers';
 import { createStepUp } from './modules/identity';
@@ -131,6 +132,8 @@ function quotesOrNothing(
             connectorMode: env.CONNECTOR_MODE,
             idempotency: createIdempotencyStore(database as unknown as Kysely<IdempotencyDb>),
             ...(stepUp ? { stepUp } : {}),
+            // C11-04: a correction keeps a payout method only while its switch is on (rule 10).
+            ...(switches ? { switches } : {}),
           },
         }
       : {}),
@@ -217,6 +220,17 @@ function cardPortOrNothing() {
   } catch (error) {
     if (error instanceof MockInProductionError) throw error;
     console.error(JSON.stringify({ level: 'error', msg: 'card acquirer not configured' }));
+    return {};
+  }
+}
+
+/** P8-03: re-screening a hold needs the screening port and the tenants' keys (mock only so far). */
+function screeningOrNothing() {
+  if (!env.CONNECTOR_MODE || !keyring) return {};
+  try {
+    return { rescreen: { screening: screeningPort(env.CONNECTOR_MODE), keyring } };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
     return {};
   }
 }
@@ -337,6 +351,16 @@ const app = createApp({
   ...(db && env.AUTH_HOOK_SECRET && env.CONNECTOR_MODE ? authHooksOrNothing(db) : {}),
   // C7-09 (OQ-71): the card acquirer's webhooks are verified by its port, stored once and applied
   // by the worker (POST /v1/webhooks/{provider}, P6-02).
+  // P8-03: the MLRO's compliance cases (platform pool; the actor is resolved on the app_user pool).
+  ...(db && platformDb && verifyToken
+    ? {
+        platform: {
+          auth: { verifyToken, resolveActor: databaseActorResolver(db) },
+          db: platformDb,
+          ...screeningOrNothing(),
+        },
+      }
+    : {}),
   ...(platformDb && acquirer.card ? { webhooks: { platformDb, sources: [acquirer.card] } } : {}),
   ...(platformDb && env.JOB_TOKEN_SECRET && env.CRON_SECRET
     ? {

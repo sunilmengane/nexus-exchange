@@ -32,6 +32,13 @@ export const LOCAL_STAFF = {
   totpSecret: 'NEXUSLOCALSTAFFTOTPSEEDONLYXYZQA',
 } as const;
 
+/** The seeded local platform MLRO (supabase/seed.sql, P22-05). Fake, local only. */
+export const LOCAL_MLRO = {
+  email: 'amara.mlro@nexus.test',
+  password: 'local-mlro-only-password',
+  totpSecret: 'NEXUSLOCALMLROTOTPSEEDONLYXYZQAB',
+} as const;
+
 /** The sample customer who can sign in (apps/api/scripts/seed-sample-customers.ts). Fake, local only. */
 export const LOCAL_CUSTOMER = {
   email: 'tunde.a@mail.test',

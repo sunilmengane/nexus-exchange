@@ -193,14 +193,6 @@ export const transfers: readonly TransferFixture[] = [
   },
 ];
 
-/** Actions per state for the customer (computed server-side in the real API, 11 §5). */
-export const CUSTOMER_ACTIONS: Partial<Record<TransferStatus, readonly string[]>> = {
-  AWAITING_PAYMENT: ['PAY', 'CANCEL'],
-  PAYOUT_FAILED: ['CORRECT_RECIPIENT', 'REFUND'],
-  REQUOTE_REQUIRED: ['ACCEPT_REQUOTE', 'CANCEL'],
-  AWAITING_TOP_UP: ['TOP_UP', 'REFUND'],
-};
-
 /** GET /v1/public/corridors: the one launch corridor (UK -> Nigeria, bank payout). */
 export const corridors = [
   {
@@ -230,4 +222,5 @@ export const tenantConfig = {
   brandName: 'Nexus Exchange',
   principalDisclosure:
     'Nexus Exchange acts as an agent of [PLACEHOLDER licensed principal], authorised and regulated by the Financial Conduct Authority (FRN [PLACEHOLDER]).',
+  complaintsContact: '[PLACEHOLDER complaints contact]',
 } as const;

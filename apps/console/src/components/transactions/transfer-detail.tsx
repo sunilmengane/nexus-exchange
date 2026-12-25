@@ -2,7 +2,8 @@
 // The body of the transfer panel: who, the quote snapshot, the staff timeline, payout attempts and
 // compliance status. Everything shown comes from the API's staff view: no raw states, no compliance
 // reasons (rule 12), masked account and instrument (rule 11). Action buttons render from the API
-// `actions` array (T3-03: RELEASE for a screening hold); notes with the transfer notes story.
+// `actions` array (T3-03: RELEASE for a hold first line may release; P8-03: ESCALATE to hand it on);
+// notes with the transfer notes story.
 import { formatWhen, hasMessage, t, type MessageKey } from '@nexus/i18n';
 import { Alert, Card, InitialsAvatar, MoneyText, RateDisplay, StatusChip, cn } from '@nexus/ui';
 import { Check, CircleAlert, X } from 'lucide-react';
@@ -10,7 +11,10 @@ import NextLink from 'next/link';
 import type { ReactNode } from 'react';
 import type { TenantTransferDetail } from '../../lib/api/schemas';
 import { CountryTag, PAY_IN } from './transactions-table';
+import { PayoutAction, type PayoutActionHandler } from './payout-action';
+import { PAYOUT_ACTION_KINDS } from './payout-action-kinds';
 import { RefundTransfer, type RefundAction } from './refund-transfer';
+import { EscalateHold, type EscalateAction } from './escalate-hold';
 import { ReleaseHold, type ReleaseAction, type ReleaseVerify } from './release-hold';
 
 type Step = TenantTransferDetail['timeline'][number];
@@ -79,14 +83,20 @@ export function TransferDetail({
   now,
   customerHref,
   release,
+  escalate,
   refund,
+  payoutAction,
   verifyCode,
 }: {
   detail: TenantTransferDetail;
   /** The server action behind the Release button; without it no action button renders. */
   release?: ReleaseAction;
+  /** The server action behind "Hand on for review" (P8-03); renders only from `actions`. */
+  escalate?: EscalateAction;
   /** The server action behind the Refund button (T3-05); the button renders only from `actions`. */
   refund?: RefundAction;
+  /** The server action behind the payout actions (P4-04); each renders only from `actions`. */
+  payoutAction?: PayoutActionHandler;
   /** Checks the emailed step-up code the release asks for (OQ-80). */
   verifyCode?: ReleaseVerify;
   now: Date;
@@ -100,9 +110,23 @@ export function TransferDetail({
       {release && detail.actions.includes('RELEASE') ? (
         <ReleaseHold transferId={detail.id} action={release} verifyCode={verifyCode} />
       ) : null}
+      {escalate && detail.actions.includes('ESCALATE') ? (
+        <EscalateHold transferId={detail.id} action={escalate} />
+      ) : null}
       {refund && detail.actions.includes('REFUND') ? (
         <RefundTransfer transferId={detail.id} action={refund} verifyCode={verifyCode} />
       ) : null}
+      {payoutAction
+        ? PAYOUT_ACTION_KINDS.filter((kind) => detail.actions.includes(kind)).map((kind) => (
+            <PayoutAction
+              key={kind}
+              transferId={detail.id}
+              kind={kind}
+              action={payoutAction}
+              verifyCode={verifyCode}
+            />
+          ))
+        : null}
       {detail.refund ? (
         <Alert tone="info" className="mb-4" role="status">
           {t('console.txd.refund.status', { status: detail.refund.status })}

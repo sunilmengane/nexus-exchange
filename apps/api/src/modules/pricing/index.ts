@@ -14,8 +14,10 @@ export {
   currentCustomerRate,
   quoteLockExpiresAt,
   quoteRevenue,
+  quoteTerms,
   releaseQuote,
   repriceBasis,
   type QuoteRevenue,
+  type QuoteTerms,
   type RepriceBasis,
 } from './quote-lock';

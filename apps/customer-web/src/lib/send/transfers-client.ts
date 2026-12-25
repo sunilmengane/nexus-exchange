@@ -118,3 +118,19 @@ export async function postRequoteAnswer(
   }
   throw error;
 }
+
+/** C11-04, M20: what to do with a payout that failed or came back. One key per click. */
+export async function postFailureChoice(
+  id: string,
+  choice: 'REFUND' | 'CORRECT_RECIPIENT',
+  idempotencyKey: string,
+  recipientId?: string,
+): Promise<void> {
+  const response = await fetch(`/api/transfers/${encodeURIComponent(id)}/refund-choice`, {
+    method: 'POST',
+    headers: { 'idempotency-key': idempotencyKey, 'content-type': 'application/json' },
+    body: JSON.stringify({ choice, ...(recipientId ? { recipientId } : {}) }),
+  });
+  if (response.ok) return;
+  throw await readProblem(response);
+}

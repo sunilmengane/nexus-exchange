@@ -11,3 +11,16 @@ export async function tenantComplianceMode(trx: Transaction<unknown>): Promise<C
     select compliance_mode from tenancy.tenant where id = app.tenant_id()`.execute(trx);
   return rows[0]?.compliance_mode === 'FIRST_LINE' ? 'FIRST_LINE' : 'STATUS_ONLY';
 }
+
+/**
+ * The same, for a named tenant: workers and platform routes run without a tenant of their own
+ * (app_platform sees every tenant), so they say which one.
+ */
+export async function complianceModeOf(
+  trx: Transaction<unknown>,
+  tenantId: string,
+): Promise<ComplianceMode> {
+  const { rows } = await sql<{ compliance_mode: ComplianceMode }>`
+    select compliance_mode from tenancy.tenant where id = ${tenantId}::uuid`.execute(trx);
+  return rows[0]?.compliance_mode === 'FIRST_LINE' ? 'FIRST_LINE' : 'STATUS_ONLY';
+}

@@ -4,11 +4,12 @@
 // 30-day limit, idempotent replay, cancel. Uses a USD → NGN corridor of its own (rates stubbed).
 import { createDatabase, sql, type Kysely } from '@nexus/db';
 import type { Money } from '@nexus/core';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
 import { mockCard, mockCardTokenise, type CardPort } from '../../modules/integrations';
 import { createIdempotencyStore, type IdempotencyDb } from '../../modules/jobs';
+import type { SwitchResolver } from '../../modules/platform-settings';
 import {
   encryptField,
   ensureTenantDataKey,
@@ -69,6 +70,8 @@ const AUNTY = 'd9000000-0000-4000-8000-000000000003';
 const provider = envKeyProvider(randomBytes(32).toString('base64'));
 let admin: Kysely<unknown>;
 let db: Kysely<unknown>;
+/** Switches a test turns off (rule 10); every other one is on. */
+const switchesOff = new Set<string>();
 let app: ReturnType<typeof createApp>;
 let stepUpSent: ReturnType<typeof recordedStepUp>['sent'];
 /** False in the tests that look at the raw 🔐 refusal; otherwise a refusal is answered like the website does. */
@@ -203,6 +206,11 @@ beforeAll(async () => {
       settings,
       stepUp: recorded.stepUp,
       card,
+      switches: {
+        resolve: async (key: string) =>
+          switchesOff.has(key) ? { enabled: false, disabledBy: 'TENANT' } : { enabled: true },
+        isEnabled: async (key: string) => !switchesOff.has(key),
+      } as unknown as SwitchResolver,
       connectorMode: 'mock',
       keyring: tenantKeyring(provider),
       idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
@@ -1234,6 +1242,56 @@ describe('GET /v1/customer/transfers (C11-01)', () => {
     ]);
   });
 
+  it('rule 12 (final review I-1): a reject-then-refund reads exactly like a support cancel-then-refund', async () => {
+    const supportCancel = await create();
+    await move(
+      supportCancel,
+      ...toScreening,
+      ['screeningClear', 'READY_FOR_FX'],
+      ['cancelBySupport', 'REFUND_PENDING'],
+    );
+    const rejected = await create();
+    await move(
+      rejected,
+      ...toScreening,
+      ['screeningHit', 'ON_HOLD'],
+      ['reject', 'REJECTED'],
+      ['autoRefund', 'REFUND_PENDING'],
+    );
+    const unfrozen = await create();
+    await move(
+      unfrozen,
+      ...toScreening,
+      ['screeningHit', 'ON_HOLD'],
+      ['freeze', 'FROZEN'],
+      ['unfreeze', 'REFUND_PENDING'],
+    );
+    const expected = [
+      'waitingForPayment',
+      'paymentProcessing',
+      'paymentReceived',
+      'checking',
+      'processing',
+      'refundInProgress',
+    ];
+    expect(await labels(supportCancel)).toEqual(expected);
+    expect(await labels(rejected)).toEqual(expected);
+    expect(await labels(unfrozen)).toEqual(expected);
+    // No "Cancelled" before the refund, and the same status and actions now.
+    for (const id of [rejected, unfrozen]) {
+      expect((await detail(id)).customerStatus).toEqual(
+        (await detail(supportCancel)).customerStatus,
+      );
+      expect((await detail(id)).actions).toEqual((await detail(supportCancel)).actions);
+    }
+    // And once the refund is paid.
+    for (const id of [supportCancel, rejected, unfrozen]) {
+      await move(id, ['refundSettled', 'REFUNDED']);
+    }
+    expect(await labels(rejected)).toEqual([...expected, 'refunded']);
+    expect(await labels(unfrozen)).toEqual(await labels(supportCancel));
+  });
+
   it('rule 12: a rejected transfer lists under DONE exactly as a cancelled one does', async () => {
     const cancelled = await create();
     expect((await post(ada, `/v1/customer/transfers/${cancelled}/cancel`)).status).toBe(200);
@@ -1288,5 +1346,374 @@ describe('GET /v1/customer/transfers (C11-01)', () => {
       );
     });
     expect((await detail(waiting)).actions).toEqual(['CANCEL']);
+  });
+});
+
+describe('POST /v1/customer/transfers/{id}/refund-choice (C11-04, M20)', () => {
+  const tunde = PEOPLE.tunde[0];
+  const zed = PEOPLE.zed[0];
+  // Tunde's recipient whose account name the bank confirmed (BR-RC-05), and one it did not.
+  const CHECKED = 'd9000000-0000-4000-8000-000000000011';
+  const CHECKED_VERSION = 'd9100000-0000-4000-8000-000000000011';
+  const SANCTION = 'd9000000-0000-4000-8000-000000000012';
+
+  async function addChecked(id: string, version: string | null, last: string) {
+    const { rows } = await sql<{ wrapped_key: string }>`
+      select wrapped_key from platform.tenant_data_key where tenant_id = ${TENANT}`.execute(admin);
+    const keys = tenantKeys(TENANT, await provider.unwrap(rows[0]?.wrapped_key ?? ''));
+    await sql`insert into recipient.recipient (id, tenant_id, customer_id, status, relationship)
+              values (${id}, ${TENANT}, ${PEOPLE.tunde[3]}, 'VERIFIED', 'FAMILY')`.execute(admin);
+    await sql`insert into recipient.recipient_version (id, tenant_id, recipient_id, version,
+                recipient_type, first_name, last_name, country, currency, payout_method, bank_code,
+                bank_name, account_number, account_last4, name_enquiry_status)
+              values (coalesce(${version}::uuid, gen_random_uuid()), ${TENANT}, ${id}, 1,
+                'INDIVIDUAL', ${encryptField(keys, 'recipient_first_name', 'Ada')},
+                ${encryptField(keys, 'recipient_last_name', last)}, 'NG', 'NGN', 'BANK', '044',
+                'Access Bank', ${encryptField(keys, 'recipient_account_number', '0000000011')},
+                '0011', 'VERIFIED')`.execute(admin);
+  }
+
+  beforeAll(async () => {
+    SETTINGS['payin.card'] = true;
+    SETTINGS['kyc.tier2'] = usd(10_000_000n);
+    await addChecked(CHECKED, CHECKED_VERSION, 'Okafor');
+    await addChecked(SANCTION, null, 'Sanction');
+  });
+
+  /** A $10 transfer to Mama whose payout the bank refused (07 §1.2, moved by the admin). */
+  async function failed(last: [string, string] = ['payoutFailed', 'PAYOUT_FAILED']) {
+    const res = await post(
+      tunde,
+      '/v1/customer/transfers',
+      order(await indicative('1000'), { payInMethod: 'CARD' }),
+      key(),
+    );
+    const id = ((await res.json()) as { id: string }).id;
+    const steps: [string, string][] = [
+      ['payInInitiated', 'PAYMENT_PROCESSING'],
+      ['fundsSettled', 'FUNDS_RECEIVED'],
+      ['startScreening', 'SCREENING'],
+      ['screeningClear', 'READY_FOR_FX'],
+      ['fxBooked', 'FX_BOOKED'],
+      ['submitPayout', 'PAYOUT_SUBMITTED'],
+      ...(last[1] === 'RETURNED' ? ([['payoutSucceeded', 'COMPLETED']] as [string, string][]) : []),
+      last,
+    ];
+    for (const [event, to] of steps) {
+      await sql`update transfer.transfer set status = ${to}, last_event = ${event},
+                  version = version + 1 where id = ${id}::uuid`.execute(admin);
+    }
+    return id;
+  }
+  const row = async (id: string) =>
+    (
+      await sql<{ status: string; recipient_version_id: string }>`
+        select status, recipient_version_id from transfer.transfer where id = ${id}::uuid`.execute(
+        admin,
+      )
+    ).rows[0];
+  const events = async (id: string) =>
+    (
+      await sql<{ event_type: string }>`
+        select event_type from jobs.outbox_event where aggregate_id = ${id}`.execute(admin)
+    ).rows.map((e) => e.event_type);
+  const choose = (who: string, id: string, body: unknown, k: string | undefined = key()) =>
+    rawPost(who, `/v1/customer/transfers/${id}/refund-choice`, body, k);
+
+  it('BR-TR-25 a failed payout offers the two choices from the API actions', async () => {
+    const id = await failed();
+    const res = await app.request(`/v1/customer/transfers/${id}`, {
+      headers: { authorization: `Bearer x.${tunde}.y` },
+    });
+    expect(await res.json()).toMatchObject({ actions: ['CORRECT_RECIPIENT', 'REFUND'] });
+  });
+
+  it('BR-TR-25 REFUND moves the transfer to REFUND_PENDING for the refund job, once per key', async () => {
+    const id = await failed();
+    const k = key();
+    const res = await choose(tunde, id, { choice: 'REFUND' }, k);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id, actions: [] });
+    expect((await row(id))?.status).toBe('REFUND_PENDING');
+    expect((await choose(tunde, id, { choice: 'REFUND' }, k)).status).toBe(200);
+    expect((await events(id)).filter((e) => e === 'transfer.refund')).toHaveLength(1);
+  });
+
+  it('BR-TR-25 CORRECT_RECIPIENT pins the new, name-checked recipient and returns to FX_BOOKED', async () => {
+    const id = await failed();
+    const res = await choose(tunde, id, { choice: 'CORRECT_RECIPIENT', recipientId: CHECKED });
+    expect(res.status).toBe(200);
+    expect(await row(id)).toEqual({ status: 'FX_BOOKED', recipient_version_id: CHECKED_VERSION });
+    expect(await events(id)).toContain('transfer.recipient_corrected');
+  });
+
+  it('BR-TR-26 a returned payout reopens the same choices', async () => {
+    const id = await failed(['payoutReturned', 'RETURNED']);
+    const res = await choose(tunde, id, { choice: 'CORRECT_RECIPIENT', recipientId: CHECKED });
+    expect(res.status).toBe(200);
+    expect((await row(id))?.status).toBe('FX_BOOKED');
+  });
+
+  it('rule 12 a recipient that cannot be used is a 400 that never says why; nothing moves', async () => {
+    const id = await failed();
+    // Not name-checked (Mama), another customer's (Aunty).
+    for (const recipientId of [MAMA, AUNTY]) {
+      const res = await choose(tunde, id, { choice: 'CORRECT_RECIPIENT', recipientId });
+      const body = await res.text();
+      expect([res.status, body]).toEqual([400, expect.stringContaining('RECIPIENT_NOT_USABLE')]);
+      expect(body).not.toMatch(/sanction|screen|match|compliance|name check/i);
+    }
+    expect((await row(id))?.status).toBe('PAYOUT_FAILED');
+  });
+
+  it('rule 12 a recipient that will screen as a match is accepted like any other: the worker screens it, the customer learns nothing', async () => {
+    const id = await failed();
+    const res = await choose(tunde, id, { choice: 'CORRECT_RECIPIENT', recipientId: SANCTION });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { customerStatus: { label: string } };
+    // The recipient's own name is in the body; nothing else says anything about a check.
+    expect(JSON.stringify({ ...body, recipient: null })).not.toMatch(
+      /sanction|screen|match|compliance|review/i,
+    );
+    expect(body.customerStatus.label).toBe('processing');
+    expect((await row(id))?.status).toBe('FX_BOOKED');
+  });
+
+  it('EC-PO-01 rule 10 a correction needs the payout method switched on; the list M20 offers follows the same checks', async () => {
+    const id = await failed();
+    const list = async () => {
+      const res = await app.request(`/v1/customer/transfers/${id}/correction-recipients`, {
+        headers: { authorization: `Bearer x.${tunde}.y` },
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { data: { id: string }[] }).data.map((r) => r.id).sort();
+    };
+    // Name-checked, Tunde's own, same corridor: not Mama (the one that failed, not name-checked),
+    // not Aunty (another customer's).
+    expect(await list()).toEqual([CHECKED, SANCTION].sort());
+    switchesOff.add('payout.bank');
+    try {
+      expect(await list()).toEqual([]);
+      const res = await choose(tunde, id, { choice: 'CORRECT_RECIPIENT', recipientId: CHECKED });
+      expect(res.status).toBe(400);
+      expect((await row(id))?.status).toBe('PAYOUT_FAILED');
+    } finally {
+      switchesOff.delete('payout.bank');
+    }
+    // Another customer's transfer is a 404; one with nothing to correct lists nobody.
+    const other = await app.request(`/v1/customer/transfers/${id}/correction-recipients`, {
+      headers: { authorization: `Bearer x.${zed}.y` },
+    });
+    expect(other.status).toBe(404);
+  });
+
+  it('the body, the key, the owner and the state are checked', async () => {
+    const id = await failed();
+    for (const body of [
+      { choice: 'REFUND', recipientId: CHECKED },
+      { choice: 'CORRECT_RECIPIENT' },
+      { choice: 'TOP_UP' },
+    ]) {
+      expect((await choose(tunde, id, body)).status).toBe(400);
+    }
+    const keyless = await rawPost(tunde, `/v1/customer/transfers/${id}/refund-choice`, {
+      choice: 'REFUND',
+    });
+    expect(keyless.status).toBe(400);
+    const other = await choose(zed, id, { choice: 'REFUND' });
+    expect([other.status, await codeOf(other)]).toEqual([404, 'NOT_FOUND']);
+    expect((await row(id))?.status).toBe('PAYOUT_FAILED');
+    // A transfer whose payout did not fail has nothing to choose.
+    const res = await post(
+      tunde,
+      '/v1/customer/transfers',
+      order(await indicative('1000'), { payInMethod: 'CARD' }),
+      key(),
+    );
+    const fresh = ((await res.json()) as { id: string }).id;
+    const refused = await choose(tunde, fresh, { choice: 'REFUND' });
+    expect([refused.status, await codeOf(refused)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
+  });
+});
+
+describe('tracking rows and the receipt (C11-02, C11-03, M15, M16)', () => {
+  const ada = PEOPLE.ada[0];
+  const get = (who: string, path: string) =>
+    app.request(path, { headers: { authorization: `Bearer x.${who}.y` } });
+
+  /** Ada's $20 card transfer, moved by the admin to `to` (the database guard checks each step). */
+  async function adaTransfer(steps: [string, string][]): Promise<string> {
+    const res = await post(
+      ada,
+      '/v1/customer/transfers',
+      order(await indicative('2000', ada), { recipientId: AUNTY, payInMethod: 'CARD' }),
+      key(),
+    );
+    const id = ((await res.json()) as { id: string }).id;
+    for (const [event, to] of steps) {
+      await sql`update transfer.transfer set status = ${to}, last_event = ${event},
+                  version = version + 1,
+                  funds_received_at = case when ${to} = 'FUNDS_RECEIVED' then now()
+                    else funds_received_at end,
+                  completed_at = case when ${to} = 'COMPLETED' then now() else completed_at end
+                where id = ${id}::uuid`.execute(admin);
+    }
+    return id;
+  }
+  const paid: [string, string][] = [
+    ['payInInitiated', 'PAYMENT_PROCESSING'],
+    ['fundsSettled', 'FUNDS_RECEIVED'],
+    ['startScreening', 'SCREENING'],
+  ];
+  const delivered: [string, string][] = [
+    ...paid,
+    ['screeningClear', 'READY_FOR_FX'],
+    ['fxBooked', 'FX_BOOKED'],
+    ['submitPayout', 'PAYOUT_SUBMITTED'],
+    ['payoutSucceeded', 'COMPLETED'],
+  ];
+
+  it('C11-02 the tracking page gets the fee, the rate and when it is expected', async () => {
+    const id = await adaTransfer(paid);
+    const res = await get(ada, `/v1/customer/transfers/${id}`);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ fee: { amountMinor: '300', currency: 'USD' }, rate: '1486.41' });
+    // The corridor's latest delivery is 30 minutes after the money arrived.
+    const due = new Date(String(body['expectedBy'])).getTime() - Date.now();
+    expect(due).toBeGreaterThan(28 * 60_000);
+    expect(due).toBeLessThanOrEqual(30 * 60_000);
+    // Held: the same row, nothing tells a review apart (rule 12); delivered: no longer expected.
+    await sql`update transfer.transfer set status = 'ON_HOLD', last_event = 'screeningHit',
+                version = version + 1 where id = ${id}::uuid`.execute(admin);
+    const held = (await (await get(ada, `/v1/customer/transfers/${id}`)).json()) as typeof body;
+    expect(held['expectedBy']).toBe(body['expectedBy']);
+    // Frozen reads exactly like held (rule 12): the same "expected by".
+    await sql`update transfer.transfer set status = 'FROZEN', last_event = 'freeze',
+                version = version + 1 where id = ${id}::uuid`.execute(admin);
+    const frozen = (await (await get(ada, `/v1/customer/transfers/${id}`)).json()) as typeof body;
+    expect(frozen['expectedBy']).toBe(body['expectedBy']);
+    const done = await adaTransfer(delivered);
+    const after = (await (await get(ada, `/v1/customer/transfers/${done}`)).json()) as typeof body;
+    expect(after['expectedBy']).toBeNull();
+  });
+
+  /** A pay-in settled into the transfer's TRANSFER_PAYABLE account (10 P-01). */
+  async function paidIn(id: string, amount: string): Promise<void> {
+    await sql`select ledger.post_platform_journal(jsonb_build_object(
+        'idempotencyKey', ${`PAYIN_SETTLED:${id}`}::text, 'eventType', 'PAYIN_SETTLED',
+        'referenceType', 'transfer', 'referenceId', ${id}::text, 'tenantId', ${TENANT}::text,
+        'lines', jsonb_build_array(
+          jsonb_build_object('accountId', (select id from ledger.ensure_platform_account('SAFEGUARD_BANK', 'USD')),
+            'side', 'DEBIT', 'amountMinor', ${amount}::text, 'currency', 'USD'),
+          jsonb_build_object('accountId', (select id from ledger.ensure_platform_account('TRANSFER_PAYABLE', 'USD', ${TENANT}::uuid)),
+            'side', 'CREDIT', 'amountMinor', ${amount}::text, 'currency', 'USD'))))`.execute(admin);
+  }
+
+  it('BR-TX-02 the receipt shows amounts, fee, rate and reference from the quote snapshot', async () => {
+    const id = await adaTransfer(delivered);
+    // The transfer row's own copy says otherwise: the receipt must not read it.
+    await admin.transaction().execute(async (trx) => {
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`update transfer.transfer set fee_minor = 301, total_minor = send_minor + 301,
+                  customer_rate = 1 where id = ${id}::uuid`.execute(trx);
+    });
+    // What the ledger holds as paid in (P-01).
+    await paidIn(id, '2300');
+    const res = await get(ada, `/v1/customer/transfers/${id}/receipt`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    const { rows } = await sql<{ ref: string }>`
+      select ref from transfer.transfer where id = ${id}::uuid`.execute(admin);
+    expect(body).toMatchObject({
+      id,
+      ref: rows[0]?.ref,
+      send: { amountMinor: '2000', currency: 'USD' },
+      fee: { amountMinor: '300', currency: 'USD' },
+      total: { amountMinor: '2300', currency: 'USD' },
+      paid: { amountMinor: '2300', currency: 'USD' },
+      rate: '1486.41',
+      receive: { amountMinor: '2972820', currency: 'NGN' },
+      payInMethod: 'CARD',
+      recipient: { name: 'Aunty Adebayo', bankName: 'GTBank', accountLast4: '3445' },
+      deliveredAt: expect.any(String),
+    });
+    expect(JSON.stringify(body)).not.toMatch(/0112233445|COMPLETED|status/);
+  });
+
+  it('BR-TX-02 a delivered transfer whose ledger pay-in differs from its total raises an alert (ids only)', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const id = await adaTransfer(delivered);
+      await paidIn(id, '2000');
+      const res = await get(ada, `/v1/customer/transfers/${id}/receipt`);
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { paid: unknown }).paid).toEqual({
+        amountMinor: '2000',
+        currency: 'USD',
+      });
+      const alerts = errors.mock.calls
+        .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
+        .filter((l) => l['alert'] === 'receipt.paid_mismatch');
+      expect(alerts).toEqual([
+        {
+          level: 'error',
+          msg: 'receipt paid differs from total',
+          alert: 'receipt.paid_mismatch',
+          tenantId: TENANT,
+          transferId: id,
+        },
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('Review-5 no receipt for a held, rejected, frozen or unfinished transfer, nor for anyone else', async () => {
+    const held = await adaTransfer([...paid, ['screeningHit', 'ON_HOLD']]);
+    const frozen = await adaTransfer([...paid, ['screeningHit', 'ON_HOLD'], ['freeze', 'FROZEN']]);
+    const rejected = await adaTransfer([
+      ...paid,
+      ['screeningHit', 'ON_HOLD'],
+      ['reject', 'REJECTED'],
+    ]);
+    const waiting = await adaTransfer([]);
+    const answers = new Set<string>();
+    // The answer without its requestId, which differs on every call.
+    const answer = async (res: Response) => {
+      const body = (await res.json()) as Record<string, unknown>;
+      delete body.requestId;
+      return `${res.status} ${JSON.stringify(body)}`;
+    };
+    for (const id of [held, frozen, rejected, waiting]) {
+      answers.add(await answer(await get(ada, `/v1/customer/transfers/${id}/receipt`)));
+    }
+    // One and the same answer, as for a transfer that does not exist.
+    answers.add(await answer(await get(ada, `/v1/customer/transfers/${randomUUID()}/receipt`)));
+    expect(answers.size).toBe(1);
+    expect([...answers][0]).toMatch(/^404 /);
+    expect([...answers][0]).not.toMatch(/review|complian|hold|frozen|reject/i);
+    const done = await adaTransfer(delivered);
+    expect((await get(PEOPLE.tunde[0], `/v1/customer/transfers/${done}/receipt`)).status).toBe(404);
+    expect((await get(PEOPLE.zed[0], `/v1/customer/transfers/${done}/receipt`)).status).toBe(404);
+  });
+
+  it('C11-04 a short payment offers the refund, and taking it starts the refund', async () => {
+    const id = await adaTransfer([
+      ['payInInitiated', 'PAYMENT_PROCESSING'],
+      ['fundsShort', 'AWAITING_TOP_UP'],
+    ]);
+    const before = (await (await get(ada, `/v1/customer/transfers/${id}`)).json()) as {
+      actions: string[];
+      customerStatus: { label: string };
+    };
+    expect(before).toMatchObject({
+      actions: ['REFUND'],
+      customerStatus: { label: 'actionNeeded' },
+    });
+    const res = await post(ada, `/v1/customer/transfers/${id}/requote/refund`, undefined, key());
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { customerStatus: { label: string } }).customerStatus.label).toBe(
+      'refundInProgress',
+    );
   });
 });

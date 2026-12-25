@@ -33,6 +33,12 @@ interface Subscription {
   readonly name: string;
   readonly queue: string;
   readonly eventTypes: readonly string[];
+  /**
+   * Called once when an event this consumer is subscribed to is dead-lettered (read more than
+   * MAX_READS times), after it has moved to q_dead: close what the event left open (e.g. P12-01
+   * marks its unsent messages FAILED). Must be idempotent; an error is logged, never retried.
+   */
+  onDeadLetter?(event: OutboxMessage, db: Kysely<unknown>): Promise<void>;
 }
 
 /** The default: all of the work is database work, done in one transaction. */
@@ -139,6 +145,7 @@ export async function drain(db: Kysely<unknown>, options: DrainOptions): Promise
         if (row.read_ct > MAX_READS) {
           await deadLetter(db, queue, msgId, row.message);
           onDeadLetter(queue, msgId, row.message);
+          await closeDeadLettered(db, queue, row.message, consumers);
           result.deadLettered += 1;
           continue;
         }
@@ -205,6 +212,33 @@ async function runOwnTransactions(
   await consumer.run(event, db);
   await sql`insert into jobs.processed_event (consumer, event_id)
     values (${consumer.name}, ${event.event_id}) on conflict do nothing`.execute(db);
+}
+
+async function closeDeadLettered(
+  db: Kysely<unknown>,
+  queue: string,
+  event: OutboxMessage | null,
+  consumers: readonly Consumer[],
+): Promise<void> {
+  if (!event) return;
+  for (const consumer of consumers) {
+    if (consumer.queue !== queue || !consumer.eventTypes.includes(event.event_type)) continue;
+    if (!consumer.onDeadLetter) continue;
+    try {
+      await consumer.onDeadLetter(event, db);
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          msg: 'dead-letter hook failed',
+          alert: 'jobs.dead_letter_hook',
+          consumer: consumer.name,
+          eventId: event.event_id,
+          error: errorLabel(error),
+        }),
+      );
+    }
+  }
 }
 
 async function deadLetter(
