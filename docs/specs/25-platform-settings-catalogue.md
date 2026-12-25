@@ -76,6 +76,13 @@
 | `kyc.auto` | Auto-approve low-risk ID checks | bool | On | Reason + 2nd approver | All tenants | Auto-approve when every automatic check is green and risk = LOW |
 | `kyc.tier1` | Tier 1 monthly limit | int | £1,000 | Reason + 2nd approver | All customers | **Placeholder** for MLRO (OQ-27). Replaces 06 §6.1 Tier 1 value |
 | `kyc.tier2` | Tier 2 monthly limit | int | £15,000 | Reason + 2nd approver | All customers | **Placeholder** for MLRO (OQ-27) |
+| `kyc.tier1_per_transfer` | Tier 1 limit per transfer | int | £1,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1. **Placeholder** for MLRO (OQ-27, OQ-180) |
+| `kyc.tier1_yearly` | Tier 1 rolling 365-day limit | int | £12,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1. **Placeholder** for MLRO (OQ-27, OQ-180) |
+| `kyc.tier2_per_transfer` | Tier 2 limit per transfer | int | £15,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1. **Placeholder** for MLRO (OQ-27, OQ-180) |
+| `kyc.tier2_yearly` | Tier 2 rolling 365-day limit | int | £100,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1. **Placeholder** for MLRO (OQ-27, OQ-180) |
+| `kyc.tier3_per_transfer` | Tier 3 limit per transfer | int | £25,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1; `limits.max` still applies. **Placeholder** for MLRO (OQ-27, OQ-180) |
+| `kyc.tier3_monthly` | Tier 3 monthly limit | int | £60,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1 rolling 30 days. **Placeholder** for MLRO (OQ-27, OQ-180) |
+| `kyc.tier3_yearly` | Tier 3 rolling 365-day limit | int | £500,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1. **Placeholder** for MLRO (OQ-27, OQ-180) |
 | `kyc.kyb_decision_days` | Business account decision target (business days) | int | 2 | Confirm | All tenants | **Added** with C4-13: BR-KYB-11 [CONFIG]; SLA timer on T11, date on B04 |
 
 ### 2.6 Limits and defaults (`limits`)

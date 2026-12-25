@@ -4,8 +4,6 @@ export {
   PURPOSES,
   cancelTransfer,
   createTransfer,
-  sendingAllowance,
-  type SendingAllowance,
   type CreatedTransferView,
   type CustomerTransferView,
   type NewTransfer,
@@ -25,6 +23,7 @@ export {
   type TransferReadDeps,
 } from './customer-queries';
 export { payTransferByCard, type PayTransferDeps } from './pay-transfer';
+export { sendUsage } from './send-usage';
 export { advanceTransfer, type TransferPatch } from './advance';
 export {
   handlePaymentEvent,

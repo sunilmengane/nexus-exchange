@@ -27,14 +27,28 @@ export const profileSchema = z.object({
   displayName: z.string().min(1).nullable(),
 });
 
-/** GET /v1/me/limits: "Tier, used, remaining" (11 §3.2), over a rolling 30 days (06 §6.1). */
+const limitWindowSchema = z.object({
+  /** cap and remaining are null when set per approval (a business's 365 days). */
+  cap: moneySchema.nullable(),
+  used: moneySchema,
+  remaining: moneySchema.nullable(),
+});
+
+/**
+ * GET /v1/me/limits: "Tier, used, remaining" (11 §3.2, 06 §6.1, P9-04). limit, used and remaining
+ * are the rolling 30 days (W01, W02); used counts every account of the same person (BR-KYC-01).
+ */
 export const limitsSchema = z.object({
   tier: z.string().nullable(),
   period: z.literal('ROLLING_30_DAYS'),
-  /** limit and remaining are null when the limit is set per approval (tier 3). */
   limit: moneySchema.nullable(),
   used: moneySchema,
   remaining: moneySchema.nullable(),
+  perTransfer: moneySchema,
+  rolling30: limitWindowSchema,
+  rolling365: limitWindowSchema,
+  /** A lower cap for a while after a password reset (BR-AML-16). */
+  atoCap: moneySchema.nullable(),
 });
 
 /** GET /v1/customer/wallets (C9-01): available = balance − reserved (BR-WL-03). */

@@ -127,6 +127,10 @@ describe('account source', () => {
       limit: money('500000'),
       used: money('5000'),
       remaining: money('495000'),
+      perTransfer: money('1500000'),
+      rolling30: { cap: money('500000'), used: money('5000'), remaining: money('495000') },
+      rolling365: { cap: money('10000000'), used: money('5000'), remaining: money('9995000') },
+      atoCap: null,
     });
     expect((await getLimits()).remaining).toEqual({ minor: 495000n, currency: 'GBP' });
 
