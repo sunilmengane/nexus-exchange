@@ -279,8 +279,10 @@ const START_REASONS: Readonly<Record<string, { initiator: RefundInitiator; reaso
     initiator: 'SYSTEM',
     reason: 'No answer to the top-up or new rate within the time allowed',
   },
-  'transfer.auto_refund': { initiator: 'SYSTEM', reason: 'Refund after a rejected transfer' },
-  'transfer.unfreeze': { initiator: 'SYSTEM', reason: 'Refund after the freeze was lifted' },
+  // Rule 12 (final review M-7): tenant staff read payment.refund.reason, so a compliance outcome
+  // (rejected, frozen) is never written there. The case history keeps the real reason.
+  'transfer.auto_refund': { initiator: 'SYSTEM', reason: 'Refund' },
+  'transfer.unfreeze': { initiator: 'SYSTEM', reason: 'Refund' },
   'transfer.refund': { initiator: 'SYSTEM', reason: 'Refund after a failed payout' },
 };
 

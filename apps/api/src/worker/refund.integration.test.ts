@@ -528,6 +528,12 @@ describe('BR-RF-02 refund after FX', () => {
 });
 
 const openRefund_ = (id: string) => run((trx) => openRefund(trx, T, id));
+const refundReason = (id: string) =>
+  run(async (trx) => {
+    const { rows } = await sql<{ reason: string }>`
+      select reason from payment.refund where transfer_id = ${id}::uuid`.execute(trx);
+    return rows[0]?.reason;
+  });
 
 describe('BR-RF-08 maker-checker', () => {
   const maker: ApprovalActor = {
@@ -1227,6 +1233,8 @@ describe('P8-03 a rejected hold is refunded, a frozen one is not', () => {
       status: 'APPROVED',
       method: 'CARD',
     });
+    // M-7: tenant staff read payment.refund.reason, so it never says the transfer was rejected.
+    expect(await refundReason(id)).toBe('Refund');
   });
 
   it('freeze: the transfer stays FROZEN and no refund is made, whatever is delivered', async () => {
@@ -1241,5 +1249,7 @@ describe('P8-03 a rejected hold is refunded, a frozen one is not', () => {
     expect(await statusOf(id)).toBe('REFUND_PENDING');
     await run((trx) => startRefundFromEvent(trx, eventOf('transfer.unfreeze', id), POLICY));
     expect(await openRefund_(id)).toMatchObject({ kind: 'FULL', status: 'APPROVED' });
+    // M-7: nor that it was frozen.
+    expect(await refundReason(id)).toBe('Refund');
   });
 });
