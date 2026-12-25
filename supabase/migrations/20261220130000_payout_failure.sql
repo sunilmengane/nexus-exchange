@@ -141,9 +141,10 @@ $$;
 -- refused and no re-book (FX-{id}-2) exists. fx.fx_trade is a platform table: the console asks
 -- through this read-only function, which answers a tenant session only for its own tenant, and a
 -- session without a tenant only when it is the worker (app_platform). It looks at fx.fx_trade only
--- (rule 13): the transfers module checks, under the tenant's own RLS, that the transfer is the
--- tenant's and READY_FOR_FX before it asks. A session without a tenant is answered only for platform
--- work: a platform actor (the worker's SYSTEM, platform staff) on a login that is app_platform.
+-- for the trade and checks only that the transfer belongs to p_tenant (fx_trade carries no tenant);
+-- the transfers module checks, under the tenant's own RLS, that it is READY_FOR_FX (rule 13). A
+-- session without a tenant is answered only for platform work: a platform actor (the worker's
+-- SYSTEM, platform staff) on a login that is app_platform.
 create function fx.rebook_possible(p_tenant uuid, p_transfer_id text)
   returns boolean
   language plpgsql stable security definer set search_path = ''
@@ -160,7 +161,11 @@ begin
   ) then
     raise exception 'not allowed to read this tenant''s trades' using errcode = '42501';
   end if;
-  return exists (select from fx.fx_trade t
+  -- fx_trade has no tenant: the transfer must be p_tenant's, or another tenant's refused trade
+  -- would answer. Ownership only; its status is the transfers module's to check (rule 13).
+  return exists (select from transfer.transfer x
+                 where x.id = p_transfer_id::uuid and x.tenant_id = p_tenant)
+    and exists (select from fx.fx_trade t
                  where t.client_ref = 'FX-' || p_transfer_id and t.status = 'FAILED')
     and not exists (select from fx.fx_trade t where t.client_ref = 'FX-' || p_transfer_id || '-2');
 end

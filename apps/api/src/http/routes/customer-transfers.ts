@@ -629,13 +629,23 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
   });
 }
 
-/** BR-ST-08, rule 10: a payout method's switch for this customer's tenant (bank, or mobile wallet). */
+/**
+ * BR-ST-08, rule 10: the switch a payout method needs. Bank and mobile money are mapped; any other
+ * method (WALLET, CASH, or one added later) has no switch here and counts as off (fail closed).
+ */
+export function payoutMethodSwitch(method: string): 'payout.bank' | 'payout.mwallet' | null {
+  if (method === 'BANK') return 'payout.bank';
+  if (method === 'MOBILE_MONEY') return 'payout.mwallet';
+  return null;
+}
+
+/** A payout method's switch for this customer's tenant. */
 function methodSwitch(deps: TransferRouteDeps, ctx: TenantContext) {
   return {
     payoutMethodOn: async (method: string) => {
       if (!deps.switches) throw new AppError('PROVIDER_UNAVAILABLE');
-      const key = method === 'BANK' ? 'payout.bank' : 'payout.mwallet';
-      return (await deps.switches.resolve(key, ctx.tenantId, 'ANY')).enabled;
+      const key = payoutMethodSwitch(method);
+      return key !== null && (await deps.switches.resolve(key, ctx.tenantId, 'ANY')).enabled;
     },
   };
 }

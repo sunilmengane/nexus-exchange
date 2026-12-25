@@ -214,7 +214,7 @@ export function timerConsumer(): HandleConsumer {
 /** A status check is a delayed message (rule 6): P4-03 timers will replace this. */
 export async function schedulePayoutPoll(
   trx: Transaction<unknown>,
-  { tenantId, transferId, attemptId, poll, kind }: PayoutPollRef,
+  { tenantId, transferId, attemptId, poll, kind, seen }: PayoutPollRef,
   delaySeconds: number,
 ): Promise<void> {
   const message = {
@@ -223,7 +223,7 @@ export async function schedulePayoutPoll(
     tenant_id: tenantId,
     aggregate_type: 'transfer',
     aggregate_id: transferId,
-    payload: { attemptId, poll, ...(kind ? { kind } : {}) },
+    payload: { attemptId, poll, ...(kind ? { kind } : {}), ...(seen ? { seen } : {}) },
     created_at: new Date().toISOString(),
   };
   await sql`select pgmq.send('q_payout_poll', ${JSON.stringify(message)}::jsonb,
@@ -246,7 +246,8 @@ const payOutDeps = (deps: PayoutConsumerDeps, db: Kysely<unknown>): PayOutDeps =
   callTimeoutSeconds: (trx) => readSetting(trx, 'payout.call_timeout_seconds'),
   lateWatchHours: (trx) => readSetting(trx, 'payout.late_watch_hours'),
   transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
-  ...(deps.screening ? { screening: deps.screening() } : {}),
+  // Lazy: the port is built only when a corrected recipient is screened again.
+  ...(deps.screening ? { screening: deps.screening } : {}),
   ...(deps.now ? { now: deps.now } : {}),
 });
 

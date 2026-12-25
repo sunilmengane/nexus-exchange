@@ -71,6 +71,8 @@ export interface PayoutPollRef {
    * replaced after "not found", watched for a late payment (OQ-88 g).
    */
   readonly kind?: 'RETURN_WATCH' | 'LATE_WATCH';
+  /** LATE_WATCH: the partner's answer at the previous check, so a pending one is alerted once. */
+  readonly seen?: string;
 }
 
 export interface PayOutDeps {
@@ -86,10 +88,13 @@ export interface PayOutDeps {
   readonly transaction: <T>(fn: (trx: Transaction<unknown>) => Promise<T>) => Promise<T>;
   /** payout.call_timeout_seconds: a longer call is an answer we do not know (BR-TR-24). */
   readonly callTimeoutSeconds?: (trx: Transaction<unknown>) => Promise<number>;
-  /** Screens a corrected recipient again (BR-TR-25); without it such a payout waits (retried). */
-  readonly screening?: ScreeningPort;
+  /**
+   * Screens a corrected recipient again (BR-TR-25); built only when a re-screen needs it. Without
+   * it such a payout waits (the message is retried).
+   */
+  readonly screening?: () => ScreeningPort;
   /** payout.late_watch_hours: how long a replaced reference is watched (OQ-88 g). */
-  readonly lateWatchHours?: (trx: Transaction<unknown>) => Promise<number>;
+  readonly lateWatchHours: (trx: Transaction<unknown>) => Promise<number>;
   /** Test seam, epoch milliseconds. */
   readonly now?: () => number;
 }
@@ -390,7 +395,10 @@ async function start(
     // made here (the worker), never in the customer's request; cleared before it is paid.
     const corrected = await correctedRecipient(trx, tenantId, transferId);
     if (corrected && corrected.recipientVersionId === t.recipientVersionId) {
-      if (!(await recipientCheck(trx, tenantId, transferId, corrected))) {
+      const check = await recipientCheck(trx, tenantId, transferId, corrected);
+      // None yet, or the newest could not finish (and nobody decided it): screen again. A failed
+      // run throws, so the queue's backoff spaces the attempts.
+      if (!check || (!check.complete && !check.decided)) {
         const subject = await recipientScreeningSubject(
           trx,
           keys,
@@ -444,21 +452,29 @@ async function rescreen(
 ): Promise<boolean> {
   const { tenantId } = ctx;
   if (!deps.screening) throw new Error('payout: no screening to check the corrected recipient');
-  const result = await screenSubjects(deps.screening, [
+  const result = await screenSubjects(deps.screening(), [
     { ref: `${transferId}:RECIPIENT:${r.recipientVersionId}`, ...r.subject },
   ]);
-  return deps.transaction(async (trx) => {
+  const done = await deps.transaction(async (trx) => {
     const t = await locked(trx, tenantId, transferId);
     const now = await correctedRecipient(trx, tenantId, transferId);
     // The transfer moved on, or another run recorded it first: the next start() decides.
     if (t.status !== 'FX_BOOKED' || now?.recipientVersionId !== r.recipientVersionId) return false;
-    if (await recipientCheck(trx, tenantId, transferId, now)) return true;
+    const have = await recipientCheck(trx, tenantId, transferId, now);
+    if (have && (have.complete || have.decided)) return true;
     await recordRecipientCheck(trx, tenantId, transferId, r.recipientVersionId, result);
     if (result.outcome === 'CLEAR') return true;
-    if (!result.complete) alert('screening.incomplete_hold', tenantId, transferId);
+    if (!result.complete) {
+      alert('screening.incomplete_hold', tenantId, transferId);
+      return 'INCOMPLETE' as const;
+    }
     alert('screening.hit', tenantId, transferId);
     return false;
   });
+  // Recorded, but it could not finish: fail the message so the queue tries again later.
+  if (done === 'INCOMPLETE')
+    throw new Error('payout: the corrected recipient screening was incomplete');
+  return done;
 }
 
 /** The attempt a poll message names, or null (a message without a usable id names none). */
@@ -619,7 +635,7 @@ async function watchReplaced(
   const poll = Number(event.payload.poll ?? 0);
   const { attempt, timeoutMs, until } = await deps.transaction(async (trx) => {
     const found = await attemptOf(trx, ctx.tenantId, transferId, event);
-    const hours = (await deps.lateWatchHours?.(trx)) ?? 72;
+    const hours = await deps.lateWatchHours(trx);
     const closed = (found?.endedAt ?? found?.createdAt)?.getTime() ?? 0;
     return {
       attempt: found && isReplacedAttempt(found) ? found : null,
@@ -634,7 +650,12 @@ async function watchReplaced(
     // Paid after all: one alert, and no more watching (Ops reconcile it).
     return alert(lateAlert(status), ctx.tenantId, transferId);
   }
-  if (status === 'PENDING') alert(lateAlert('PENDING'), ctx.tenantId, transferId);
+  // Pending: alerted when it first says so, and again only after the answer changed (not on
+  // every check of a long watch).
+  const seen = typeof event.payload.seen === 'string' ? event.payload.seen : undefined;
+  if (status === 'PENDING' && seen !== 'PENDING') {
+    alert(lateAlert('PENDING'), ctx.tenantId, transferId);
+  }
   if (!again) return;
   await deps.transaction((trx) =>
     deps.schedulePoll(
@@ -645,6 +666,7 @@ async function watchReplaced(
         attemptId: attempt.id,
         poll: poll + 1,
         kind: 'LATE_WATCH',
+        ...(status ? { seen: status } : {}),
       },
       nextCheckSeconds('PENDING_CONFIRMATION', poll + 1, 0),
     ),

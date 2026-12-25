@@ -617,6 +617,43 @@ describe('BR-TR-25 a payout that failed at the bank', () => {
     expect(await status(id)).toBe('FX_BOOKED');
   });
 
+  it('BR-TR-25 I-3 an incomplete check of the corrected recipient is screened again on the next run, not left stuck at FX_BOOKED', async () => {
+    const id = await booked(98_800_013n);
+    await submit(id);
+    await correct(id);
+    // An earlier run's screening was cut short: a match it could not finish (complete = false).
+    await sql`insert into compliance.transfer_check (tenant_id, transfer_id, recipient_version_id,
+                outcome, complete)
+              values (${T}, ${id}::uuid, ${GOOD.version}::uuid, 'POTENTIAL_MATCH', false)`.execute(
+      admin,
+    );
+    // The provider is still down: nothing is sent, and the message fails so the queue retries it
+    // later (its backoff spaces the attempts).
+    screening = {
+      screenPerson: async () => {
+        throw new Error('screening down');
+      },
+    };
+    await expect(
+      payoutConsumer(deps(accepting())).run(
+        await queued(id, 'transfer.recipient_corrected'),
+        platform,
+      ),
+    ).rejects.toThrow(/screening down/);
+    expect(sent(id)).toHaveLength(1);
+    // Back up: the retry screens again, records a complete check and pays.
+    screening = mockScreening();
+    await payoutConsumer(deps(accepting())).run(
+      await queued(id, 'transfer.recipient_corrected'),
+      platform,
+    );
+    expect(await recipientChecks(id)).toEqual([
+      { version: GOOD.version, outcome: 'POTENTIAL_MATCH', complete: false, decided: false },
+      { version: GOOD.version, outcome: 'CLEAR', complete: true, decided: false },
+    ]);
+    expect(sent(id).map((s) => s.payoutRef)).toEqual([`PO-${id}-1`, `PO-${id}-2`]);
+  });
+
   it('I-3 a corrected recipient that screens as a match holds the payout for review, and the customer sees nothing of it', async () => {
     const id = await booked(98_800_013n);
     await submit(id);
@@ -961,6 +998,7 @@ describe('BR-TR-24 a payout nobody can say anything about', () => {
           payouts: slow,
           keys: (trx, tenantId) => keyring.forTenant(trx, tenantId),
           schedulePoll: schedulePayoutPoll,
+          lateWatchHours: async () => 72,
           callTimeoutSeconds: async () => 0.05,
           transaction: (fn) => platform.transaction().execute(fn),
         },
@@ -1192,6 +1230,39 @@ describe('BR-TR-24 a payout nobody can say anything about', () => {
       ).run(stale.message, platform);
       alertFor('payout.paid_after_not_found', id);
       expect(await status(id)).toBe('FX_BOOKED');
+    });
+
+    it('I-2 a pending answer on the replaced reference is alerted once, then again only when it changes', async () => {
+      const id = await unknownFor(3);
+      const { approvalId } = await ask(id);
+      await decide(approvalId, checker);
+      await drainApproval(id, { ...accepting(), getStatus: async () => 'NOT_FOUND' as const });
+      const pendingAlerts = () =>
+        alerts().filter(
+          (a) =>
+            (a as { alert?: string; transferId?: string }).alert ===
+              'payout.pending_after_not_found' && (a as { transferId?: string }).transferId === id,
+        ).length;
+      const watchWith = async (answer: 'PENDING' | 'NOT_FOUND') => {
+        const latest = (await polls(id))
+          .filter((p) => p.message.payload['kind'] === 'LATE_WATCH')
+          .at(-1);
+        await payoutPollConsumer(deps(recording({ getStatus: async () => answer }))).run(
+          latest?.message as OutboxMessage,
+          platform,
+        );
+      };
+      await watchWith('PENDING');
+      expect(pendingAlerts()).toBe(1);
+      await watchWith('PENDING');
+      expect(pendingAlerts()).toBe(1);
+      await watchWith('NOT_FOUND');
+      await watchWith('PENDING');
+      expect(pendingAlerts()).toBe(2);
+      // Still watched while it is pending (not paid yet).
+      expect(
+        (await polls(id)).filter((p) => p.message.payload['kind'] === 'LATE_WATCH'),
+      ).toHaveLength(5);
     });
 
     it('I-2 the watch stops after payout.late_watch_hours', async () => {

@@ -8,7 +8,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(16);
+select plan(17);
 
 create temporary table enc as select 'enc:v1:AAAAAAAAAAAAAAAA:BBBBBBBBBBBBBBBBBBBBBB:Q0lQSEVS'::text as v;
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
@@ -114,6 +114,23 @@ select throws_ok(
 );
 
 -- (3) fx.rebook_possible: own tenant only; a session without a tenant is refused.
+-- Tenant B's transfer, whose first booking was refused (fx_trade has no tenant: the transfer's
+-- owner is what keeps A out). Its customer and quote are not what is under test.
+set local session_replication_role = replica;
+insert into transfer.transfer (id, tenant_id, customer_id, ref, corridor_id, status, last_event,
+    quote_id, purpose, send_minor, send_currency, fee_minor, total_minor, receive_minor,
+    receive_currency, customer_rate, recipient_id, recipient_version_id, pay_in_method,
+    created_by_user_id, expires_at, channel)
+  select '71000000-0000-4000-8000-00000000000b', 'b0000000-0000-4000-8000-00000000000b', customer_id,
+    'NX-261220-PFBBBB', corridor_id, 'READY_FOR_FX', 'fxBookingFailed', gen_random_uuid(), purpose, send_minor,
+    send_currency, fee_minor, total_minor, receive_minor, receive_currency, customer_rate,
+    recipient_id, recipient_version_id, pay_in_method, created_by_user_id, expires_at, channel
+  from transfer.transfer where id = '71000000-0000-4000-8000-00000000000a';
+set local session_replication_role = origin;
+insert into fx.fx_trade (id, provider, client_ref, pair, sell_minor, sell_currency, buy_minor,
+    buy_currency, status)
+  values ('f2000000-0000-4000-8000-00000000000b', 'mock-fx', 'FX-71000000-0000-4000-8000-00000000000b',
+          'USD/NGN', 50000, 'USD', 74000000, 'NGN', 'FAILED');
 grant app_user to postgres;
 grant usage on schema extensions to app_user;
 set local role app_user;
@@ -127,6 +144,10 @@ select is(
 select throws_ok(
   $$ select fx.rebook_possible('b0000000-0000-4000-8000-00000000000b', '71000000-0000-4000-8000-00000000000a') $$,
   '42501', null, 'a tenant A session cannot ask about tenant B'
+);
+select is(
+  fx.rebook_possible('a0000000-0000-4000-8000-00000000000a', '71000000-0000-4000-8000-00000000000b'),
+  false, 'nor about tenant B''s transfer under its own tenant id (its refused trade stays B''s)'
 );
 
 -- (4) tenant_request: a tenant asks for REFUND or PAYOUT_NOT_FOUND approvals for itself only.
