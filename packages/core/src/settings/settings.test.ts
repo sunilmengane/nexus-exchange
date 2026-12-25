@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { SETTING_KEYS, isSettingKey, parseSetting, settingDefault, toStoredValue } from './index';
 
 describe('registry', () => {
-  it('holds all 72 settings of 25 §2, keyed category.name', () => {
-    expect(SETTING_KEYS).toHaveLength(80);
+  it('holds all 81 settings of 25 §2, keyed category.name', () => {
+    expect(SETTING_KEYS).toHaveLength(81);
     for (const key of SETTING_KEYS) expect(key).toMatch(/^[a-z]+\.[a-z0-9_]+$/);
   });
 

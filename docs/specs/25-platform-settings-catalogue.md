@@ -155,6 +155,7 @@
 |-----|---------|------|---------|----------------|-------|-----------|
 | `payments.card_unconfirmed_minutes` | Minutes before an unconfirmed card payment is checked with the acquirer | int (minutes, 5 to 120) | 15 **Placeholder** | Confirm | All tenants | **Added** (C7-09): EC-PI-08, rule 6; invented value (OQ-84). Owner by category: Client (Product/Ops) |
 | `payments.card_unconfirmed_max_hours` | Longest wait at 3-D Secure when the transfer's lock end cannot be found; then the intent expires | int (hours, 1 to 72) | 24 **Placeholder** | Confirm | All tenants | **Added** (C7-09 review): EC-PI-08; invented value (OQ-84) |
+| `payments.unmatched_refund_days` | Business days card money that funds no transfer is held in suspense before it is refunded to the payer | int (business days, 1 to 30) | 5 | Confirm | All tenants | **Added** (P6-02): 10 §3 P-12, OQ-70. A capture by another customer is never refunded automatically |
 
 ### 2.13 Refunds (`refund`)
 

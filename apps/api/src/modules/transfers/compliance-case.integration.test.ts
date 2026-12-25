@@ -552,7 +552,13 @@ describe('compliance case (P8-03)', () => {
     await setMode('STATUS_ONLY');
     try {
       const { id, caseId } = await held();
-      const timer = { tenantId: T, transferId: id, kind: 'HOLD_SLA', status: null } as const;
+      const timer = {
+        tenantId: T,
+        transferId: id,
+        kind: 'HOLD_SLA',
+        status: null,
+        attempt: 0,
+      } as const;
       const fire = () => platform.transaction().execute((trx) => onTransferTimer(trx, timer));
       const breaches = () => alerts('compliance.case_sla_breach', id);
 
@@ -582,7 +588,13 @@ describe('compliance case (P8-03)', () => {
 
   it('EC-CO-11 a first-line SLA breach raises the alert and hands the case to the MLRO with the MLRO clock', async () => {
     const { id, caseId } = await held();
-    const timer = { tenantId: T, transferId: id, kind: 'HOLD_SLA', status: null } as const;
+    const timer = {
+      tenantId: T,
+      transferId: id,
+      kind: 'HOLD_SLA',
+      status: null,
+      attempt: 0,
+    } as const;
     const fire = () => platform.transaction().execute((trx) => onTransferTimer(trx, timer));
     const breaches = () => alerts('compliance.case_sla_breach', id);
     await sql`update compliance.case set sla_due_at = now() - interval '1 minute' where id = ${caseId}::uuid`.execute(
@@ -625,11 +637,15 @@ describe('compliance case (P8-03)', () => {
     const { id, caseId } = await held();
     await setMode('STATUS_ONLY');
     try {
-      await platform
-        .transaction()
-        .execute((trx) =>
-          onTransferTimer(trx, { tenantId: T, transferId: id, kind: 'HOLD_SLA', status: null }),
-        );
+      await platform.transaction().execute((trx) =>
+        onTransferTimer(trx, {
+          tenantId: T,
+          transferId: id,
+          kind: 'HOLD_SLA',
+          status: null,
+          attempt: 0,
+        }),
+      );
       expect(await theCase(id)).toMatchObject({ level: 'MLRO', status: 'ESCALATED_TO_MLRO' });
       expect(alerts('compliance.case_sla_breach', id)).toHaveLength(0);
       expect(await eventTypes(caseId)).toEqual(['OPENED', 'ESCALATION']);
@@ -795,11 +811,15 @@ describe('compliance case (P8-03)', () => {
     await sql`update compliance.case set sla_due_at = now() - interval '1 minute' where id = ${caseId}::uuid`.execute(
       admin,
     );
-    await platform
-      .transaction()
-      .execute((trx) =>
-        onTransferTimer(trx, { tenantId: T, transferId: id, kind: 'HOLD_SLA', status: null }),
-      );
+    await platform.transaction().execute((trx) =>
+      onTransferTimer(trx, {
+        tenantId: T,
+        transferId: id,
+        kind: 'HOLD_SLA',
+        status: null,
+        attempt: 0,
+      }),
+    );
     expect(await status(id)).toBe('FROZEN');
     expect(await theCase(id)).toMatchObject({ frozen: true, level: 'MLRO' });
     expect(await outbox(id)).not.toContain('transfer.auto_refund');

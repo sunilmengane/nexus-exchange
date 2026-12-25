@@ -31,6 +31,8 @@ export interface TimerRequest {
   readonly runAt: Date;
   /** The transfer status the timer was set for; the handler does nothing once it has moved on. */
   readonly status?: string;
+  /** How many times this timer has already come back to check again (0 for a new timer). */
+  readonly attempt?: number;
 }
 
 /** What a due timer asks the transfers module to do. */
@@ -39,12 +41,14 @@ export interface TimerMessage {
   readonly transferId: string;
   readonly kind: TimerKind;
   readonly status: string | null;
+  /** How many times this timer has already come back to check again. */
+  readonly attempt: number;
 }
 
 /** Sends the delayed message in the caller's transaction (so it commits with the change). */
 export async function scheduleTimer(
   trx: Transaction<unknown>,
-  { transferId, tenantId, kind, runAt, status }: TimerRequest,
+  { transferId, tenantId, kind, runAt, status, attempt }: TimerRequest,
   now: () => Date = () => new Date(),
 ): Promise<void> {
   const delaySeconds = Math.max(0, Math.ceil((runAt.getTime() - now().getTime()) / 1000));
@@ -54,7 +58,7 @@ export async function scheduleTimer(
     tenant_id: tenantId,
     aggregate_type: 'transfer',
     aggregate_id: transferId,
-    payload: { kind, status: status ?? null },
+    payload: { kind, status: status ?? null, ...(attempt ? { attempt } : {}) },
     created_at: now().toISOString(),
   };
   await sql`select pgmq.send(${TIMER_QUEUE}, ${JSON.stringify(message)}::jsonb,
@@ -67,13 +71,14 @@ export function parseTimer(event: {
   readonly aggregate_id: string;
   readonly payload: Record<string, unknown>;
 }): TimerMessage | null {
-  const { kind, status } = event.payload;
+  const { kind, status, attempt } = event.payload;
   if (!event.tenant_id || !TIMER_KINDS.includes(kind as TimerKind)) return null;
   return {
     tenantId: event.tenant_id,
     transferId: event.aggregate_id,
     kind: kind as TimerKind,
     status: typeof status === 'string' ? status : null,
+    attempt: typeof attempt === 'number' && Number.isInteger(attempt) && attempt > 0 ? attempt : 0,
   };
 }
 
