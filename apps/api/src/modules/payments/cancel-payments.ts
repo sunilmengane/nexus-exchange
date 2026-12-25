@@ -38,7 +38,23 @@ export async function cancelOpenPayments(
     const intent = await lockIntent(trx, row.id);
     if (intent) locked.push(intent);
   }
-  if (locked.some((intent) => PAID.includes(intent.status))) return { cancelled: 0, paid: true };
+  // A chargeback on a stray payment that was already on its way back (REFUND_PENDING to
+  // CHARGEBACK_OPEN, P6-02) never funded the transfer: it does not keep the transfer open.
+  const strayChargebacks = new Set(
+    (
+      await sql<{ id: string }>`
+        select distinct payment_intent_id::text as id from payment.payment_intent_status_history
+        where tenant_id = ${ctx.tenantId}::uuid
+          and payment_intent_id = any(${locked.map((i) => i.id)}::uuid[])
+          and from_status = 'REFUND_PENDING' and to_status = 'CHARGEBACK_OPEN'`.execute(trx)
+    ).rows.map((r) => r.id),
+  );
+  const paid = locked.some(
+    (intent) =>
+      PAID.includes(intent.status) &&
+      !(intent.status === 'CHARGEBACK_OPEN' && strayChargebacks.has(intent.id)),
+  );
+  if (paid) return { cancelled: 0, paid: true };
   let cancelled = 0;
   for (const intent of locked) {
     if (!OPEN.includes(intent.status)) continue;

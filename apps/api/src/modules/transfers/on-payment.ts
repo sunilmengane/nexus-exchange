@@ -50,6 +50,8 @@ interface TransferRow {
   readonly total_minor: string;
   readonly send_currency: string;
   readonly payment_intent_id: string | null;
+  /** The end of the payment window (when PAYMENT_TIMEOUT fires). */
+  readonly expires_at: Date;
 }
 
 function alert(
@@ -116,8 +118,8 @@ async function holdUnmatched(
 /**
  * The payment timer may have fired while this capture was CAPTURED but not yet handled: it saw money
  * taken and did not expire the transfer (transfer-timer.ts). Now that the money is on its way back,
- * a transfer still waiting for payment whose lock has ended, with no other live payment, expires
- * here, as the timer would have done (paymentTimeout, then the quote is released). The transfer row
+ * a transfer still waiting for payment whose payment window (expires_at) has ended, with no other
+ * live payment, expires here, as the timer would have done (paymentTimeout, then the quote is released). The transfer row
  * is locked by the caller.
  */
 async function expireIfUnpaid(
@@ -126,8 +128,8 @@ async function expireIfUnpaid(
   transfer: TransferRow,
 ): Promise<void> {
   if (transfer.status !== 'AWAITING_PAYMENT') return;
-  const lockEnds = await quoteLockExpiresAt(trx, ctx.tenantId, transfer.quote_id);
-  if (lockEnds && lockEnds > new Date()) return;
+  // The customer keeps the whole payment window, as without this capture.
+  if (new Date(transfer.expires_at) > new Date()) return;
   if (await hasLivePayment(trx, ctx.tenantId, transfer.id)) return;
   const moved = await advanceTransfer(
     trx,
@@ -279,7 +281,7 @@ export async function onPaymentEvent(
     return alert('transfer.payment_unknown', tenantId, intentId);
   const { rows } = await sql<TransferRow>`
     select id, customer_id, status, quote_id, total_minor::text as total_minor, send_currency,
-           payment_intent_id
+           payment_intent_id, expires_at
     from transfer.transfer
     where id = ${intent.purposeId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
   const transfer = rows[0];

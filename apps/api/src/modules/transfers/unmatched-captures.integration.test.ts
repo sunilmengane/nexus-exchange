@@ -74,7 +74,7 @@ const deps: UnmatchedRefundDeps = { card, transaction: run };
 /** A transfer waiting for payment, with its locked quote. */
 async function created(
   status = 'AWAITING_PAYMENT',
-  opts: { lockEnded?: boolean; quote?: string } = {},
+  opts: { lockEnded?: boolean; windowEnded?: boolean; quote?: string } = {},
 ): Promise<string> {
   const quote = opts.quote ?? randomUUID();
   // A lock that has ended: locked 16 minutes ago for 15 minutes.
@@ -82,6 +82,10 @@ async function created(
   const lockEnds = opts.lockEnded
     ? sql`now() - interval '1 minute'`
     : sql`now() + interval '15 minutes'`;
+  // The payment window (transfer.expires_at, the PAYMENT_TIMEOUT time): open for 24 h, or just ended.
+  const windowEnds = opts.windowEnded
+    ? sql`now() - interval '1 minute'`
+    : sql`now() + interval '24 hours'`;
   const id = randomUUID();
   await sql`insert into pricing.quote (id, tenant_id, customer_id, corridor_id, type, send_minor,
       send_currency, receive_minor, receive_currency, mode, provider_rate, customer_rate,
@@ -98,7 +102,7 @@ async function created(
       pay_in_method, created_by_user_id, expires_at, channel)
     values (${id}, ${T}, ${C}, ${ref}, ${CORRIDOR}, ${status}, 'create', ${quote},
       'GIFT', 50000, 'GBP', 300, 50300, 98800000, 'NGN', 1976, ${RECIPIENT}, ${VERSION},
-      'CARD', ${randomUUID()}, now() + interval '24 hours', 'WEB')`.execute(admin);
+      'CARD', ${randomUUID()}, ${windowEnds}, 'WEB')`.execute(admin);
   return id;
 }
 
@@ -708,7 +712,7 @@ describe('the payment timer fires between a capture and its handling (review rou
 
   it('a wrong-amount capture seen by the timer before it is handled: the timer comes back, and the handling expires the transfer', async () => {
     const quote = randomUUID();
-    const id = await created('AWAITING_PAYMENT', { lockEnded: true, quote });
+    const id = await created('AWAITING_PAYMENT', { lockEnded: true, windowEnded: true, quote });
     const intent = await captured(id, { amount: TOTAL - 1n });
     // The timer sees money taken and does not expire the transfer; it checks again later.
     await timer(id);
@@ -727,10 +731,33 @@ describe('the payment timer fires between a capture and its handling (review rou
     await everyJournalBalances();
   });
 
-  it('the handling leaves a transfer whose lock has not ended waiting for payment', async () => {
+  it('the handling leaves a transfer whose lock has ended but whose payment window is open waiting for payment', async () => {
+    const id = await created('AWAITING_PAYMENT', { lockEnded: true });
+    const intent = await captured(id, { amount: TOTAL - 1n });
+    await capture(intent);
+    expect(await intentStatus(intent)).toBe('REFUND_PENDING');
+    expect(await transfer(id)).toMatchObject({ status: 'AWAITING_PAYMENT', version: 0 });
+  });
+
+  it('a stray capture charged back before the refund job runs does not stop its transfer expiring', async () => {
     const id = await created();
     const intent = await captured(id, { amount: TOTAL - 1n });
     await capture(intent);
-    expect(await transfer(id)).toMatchObject({ status: 'AWAITING_PAYMENT', version: 0 });
+    expect(await transfer(id)).toMatchObject({ status: 'AWAITING_PAYMENT' });
+    await run((trx) =>
+      applyCardEvent(trx, system, 'mock-card', {
+        type: 'payment.chargeback',
+        eventId: randomUUID(),
+        providerPaymentId: `pp-${intent}`,
+        reference: intent,
+        amount: { minor: TOTAL - 1n, currency: 'GBP' },
+        reasonCode: '10.4',
+      }),
+    );
+    expect(await intentStatus(intent)).toBe('CHARGEBACK_OPEN');
+    // The payment timer fires: that money never funded the transfer, so it expires.
+    await timer(id);
+    expect(await transfer(id)).toMatchObject({ status: 'EXPIRED' });
+    expect(await timers(id)).toBe(0);
   });
 });
