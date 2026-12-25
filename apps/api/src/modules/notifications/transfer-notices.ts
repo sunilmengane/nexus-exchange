@@ -14,6 +14,7 @@ import {
   type TransferNoticeKind,
 } from '@nexus/core';
 import { t, type MessageKey } from '@nexus/i18n';
+import { randomUUID } from 'node:crypto';
 import { sql, type Transaction } from '@nexus/db';
 import type { EmailMessage, SmsMessage } from '../integrations';
 
@@ -37,9 +38,20 @@ export interface TransferNoticeInput {
   readonly channelsOn: Readonly<Record<NoticeChannel, boolean>>;
 }
 
+/** A claimed message: `token` is this run's claim, needed to mark it sent or failed. */
 export type PendingNotice =
-  | { readonly id: string; readonly channel: 'EMAIL'; readonly message: EmailMessage }
-  | { readonly id: string; readonly channel: 'SMS'; readonly message: SmsMessage };
+  | {
+      readonly id: string;
+      readonly token: string;
+      readonly channel: 'EMAIL';
+      readonly message: EmailMessage;
+    }
+  | {
+      readonly id: string;
+      readonly token: string;
+      readonly channel: 'SMS';
+      readonly message: SmsMessage;
+    };
 
 const key = (kind: TransferNoticeKind, part: 'subject' | 'email' | 'sms') =>
   `notify.transfer.${kind}.${part}` as MessageKey;
@@ -62,19 +74,22 @@ export function renderTransferNotice(
   };
 }
 
-/** How long a run holds the messages it claimed before another run may take them over (rule 6:
- *  well past a send call, within the 240 s job budget plus margin). */
-export const NOTICE_CLAIM_SECONDS = 300;
+/** How long a run holds the messages it claimed before another run may take them over (rule 6).
+ *  Shorter than the queue's visibility timeout (120 s), so when the event comes back the claim of a
+ *  run that crashed has run out; a send call times out well inside it. */
+export const NOTICE_CLAIM_SECONDS = 100;
 
 /**
  * Records the messages of one event (once per channel and person), then claims those not sent yet
- * (QUEUED, or SENDING whose claim ran out) and returns them rendered, for the worker to send outside
- * this transaction. A second run that overlaps finds them claimed and sends nothing (rules 5, 6).
+ * (QUEUED, or SENDING whose claim ran out) under a fresh token and returns them rendered, for the
+ * worker to send outside this transaction. `claimedElsewhere` says some message of this event and
+ * person is still open under another run's live claim: the event is not done, so the worker fails
+ * the run and the queue brings the event back (rules 5, 6).
  */
 export async function queueTransferNotices(
   trx: Transaction<unknown>,
   input: TransferNoticeInput,
-): Promise<PendingNotice[]> {
+): Promise<{ pending: PendingNotice[]; claimedElsewhere: boolean }> {
   const { person } = input;
   const channels = NOTICE_CHANNELS[input.kind].filter(
     (c) => input.channelsOn[c] && (c === 'EMAIL' || person.phone !== null),
@@ -87,20 +102,29 @@ export async function queueTransferNotices(
         ${channel}, ${input.eventId}::uuid, ${input.transferId})
       on conflict (source_event_id, channel, recipient_user_id) do nothing`.execute(trx);
   }
+  const token = randomUUID();
   const { rows } = await sql<{ id: string; channel: NoticeChannel }>`
     update notify.message
-    set status = 'SENDING', claimed_until = now() + make_interval(secs => ${NOTICE_CLAIM_SECONDS})
+    set status = 'SENDING', claim_token = ${token}::uuid,
+        claimed_until = now() + make_interval(secs => ${NOTICE_CLAIM_SECONDS})
     where tenant_id = ${input.tenantId}::uuid and source_event_id = ${input.eventId}::uuid
       and recipient_user_id = ${person.accountId}::uuid
       and (status = 'QUEUED' or (status = 'SENDING' and claimed_until < now()))
     returning id, channel`.execute(trx);
   rows.sort((a, b) => a.channel.localeCompare(b.channel));
-  return rows.map(({ id, channel }): PendingNotice => {
+  const open = await sql`
+    select 1 from notify.message
+    where tenant_id = ${input.tenantId}::uuid and source_event_id = ${input.eventId}::uuid
+      and recipient_user_id = ${person.accountId}::uuid and status in ('QUEUED', 'SENDING')
+      and claim_token is distinct from ${token}::uuid
+    limit 1`.execute(trx);
+  const pending = rows.map(({ id, channel }): PendingNotice => {
     const copy = renderTransferNotice(input.kind, channel, input);
     const reference = `notify-${id}`;
     return channel === 'EMAIL'
       ? {
           id,
+          token,
           channel,
           message: {
             to: person.email,
@@ -113,6 +137,7 @@ export async function queueTransferNotices(
         }
       : {
           id,
+          token,
           channel,
           message: {
             to: person.phone ?? '',
@@ -122,35 +147,60 @@ export async function queueTransferNotices(
           },
         };
   });
+  return { pending, claimedElsewhere: open.rows.length > 0 };
 }
 
-/** The provider took the message. */
+/** The provider took the message. Only the run holding the claim marks it; false when it no longer
+ *  does (its call overran the claim and another run took over). */
 export async function markNoticeSent(
   trx: Transaction<unknown>,
-  id: string,
+  notice: Pick<PendingNotice, 'id' | 'token'>,
   providerRef: string,
-): Promise<void> {
-  await sql`update notify.message set status = 'SENT', provider_ref = ${providerRef},
-              sent_at = now(), attempts = attempts + 1, error = null, claimed_until = null
-            where id = ${id}::uuid and status = 'SENDING'`.execute(trx);
+): Promise<boolean> {
+  const { rows } = await sql`
+    update notify.message set status = 'SENT', provider_ref = ${providerRef}, sent_at = now(),
+      attempts = attempts + 1, error = null, claimed_until = null, claim_token = null
+    where id = ${notice.id}::uuid and status = 'SENDING' and claim_token = ${notice.token}::uuid
+    returning id`.execute(trx);
+  return rows.length > 0;
 }
 
 /**
  * The call failed: the row goes back to QUEUED for the retry, with the error class only (rule 11),
  * or ends FAILED on the last attempt the queue allows (`maxAttempts`, the drain's MAX_READS), when
- * the event is dead-lettered with an alert. Returns whether it ended FAILED.
+ * the event is dead-lettered with an alert. Only the run holding the claim marks it. Returns whether
+ * it ended FAILED.
  */
 export async function markNoticeFailed(
   trx: Transaction<unknown>,
-  id: string,
+  notice: Pick<PendingNotice, 'id' | 'token'>,
   error: string,
   maxAttempts: number,
 ): Promise<boolean> {
   const { rows } = await sql<{ status: string }>`
     update notify.message
     set attempts = attempts + 1, error = ${error.slice(0, 200)}, claimed_until = null,
+        claim_token = null,
         status = case when attempts + 1 >= ${maxAttempts} then 'FAILED' else 'QUEUED' end
-    where id = ${id}::uuid and status = 'SENDING'
+    where id = ${notice.id}::uuid and status = 'SENDING' and claim_token = ${notice.token}::uuid
     returning status`.execute(trx);
   return rows[0]?.status === 'FAILED';
+}
+
+/**
+ * The event was dead-lettered (read too often, rule 6): every message of it not sent yet ends FAILED,
+ * whatever run held it. Returns their ids, for the alert.
+ */
+export async function failUnsentNotices(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  eventId: string,
+): Promise<string[]> {
+  const { rows } = await sql<{ id: string }>`
+    update notify.message
+    set status = 'FAILED', error = 'DEAD_LETTERED', claimed_until = null, claim_token = null
+    where tenant_id = ${tenantId}::uuid and source_event_id = ${eventId}::uuid
+      and status in ('QUEUED', 'SENDING')
+    returning id`.execute(trx);
+  return rows.map((r) => r.id);
 }

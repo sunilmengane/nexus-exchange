@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(20);
+select plan(21);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -77,13 +77,19 @@ select throws_ok(
   $$ update notify.message set status = 'SENDING' where id = 'd1000000-0000-4000-8000-00000000000b' $$,
   '23514', null, 'a message being sent has a claim that runs out'
 );
-update notify.message set status = 'SENDING', claimed_until = now() + interval '5 minutes'
+select throws_ok(
+  $$ update notify.message set status = 'SENDING', claimed_until = now() + interval '100 seconds'
+     where id = 'd1000000-0000-4000-8000-00000000000b' $$,
+  '23514', null, 'and a token, so only the run holding the claim marks it'
+);
+update notify.message set status = 'SENDING', claimed_until = now() + interval '100 seconds',
+    claim_token = gen_random_uuid()
   where id = 'd1000000-0000-4000-8000-00000000000b';
 select throws_ok(
   $$ update notify.message set status = 'QUEUED' where id = 'd1000000-0000-4000-8000-00000000000b' $$,
   '23514', null, 'a message that is not being sent has no claim'
 );
-update notify.message set status = 'FAILED', claimed_until = null, attempts = 5
+update notify.message set status = 'FAILED', claimed_until = null, claim_token = null, attempts = 5
   where id = 'd1000000-0000-4000-8000-00000000000b';
 select throws_ok(
   $$ update notify.message set status = 'QUEUED' where id = 'd1000000-0000-4000-8000-00000000000b' $$,

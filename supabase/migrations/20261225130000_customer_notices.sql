@@ -24,10 +24,13 @@ create table notify.message (
   -- The jobs.outbox_event the message is for: one message per event, channel and person.
   source_event_id uuid not null,
   aggregate_id text not null check (length(aggregate_id) between 1 and 200),
-  -- QUEUED -> SENDING (claimed by one run until claimed_until) -> SENT; a failed send goes back to
-  -- QUEUED, and the last allowed attempt ends FAILED. SENT and FAILED are final.
+  -- QUEUED -> SENDING (claimed by one run, claim_token, until claimed_until: shorter than the
+  -- queue's visibility timeout) -> SENT; a failed send goes back to QUEUED, and the last allowed
+  -- attempt, or the event's dead-lettering, ends FAILED. SENT and FAILED are final. Only the run
+  -- holding the token marks the row, so a call that overran its claim cannot.
   status text not null default 'QUEUED' check (status in ('QUEUED', 'SENDING', 'SENT', 'FAILED')),
   claimed_until timestamptz,
+  claim_token uuid,
   provider text check (length(provider) <= 50),
   provider_ref text check (length(provider_ref) <= 200),
   -- An error class or code only, never a message text (rule 11).
@@ -37,7 +40,8 @@ create table notify.message (
   sent_at timestamptz,
   unique (source_event_id, channel, recipient_user_id),
   check ((status = 'SENT') = (sent_at is not null and provider_ref is not null)),
-  check ((status = 'SENDING') = (claimed_until is not null))
+  check ((status = 'SENDING') = (claimed_until is not null and claim_token is not null)),
+  check ((claimed_until is null) = (claim_token is null))
 );
 create index message_tenant on notify.message (tenant_id, created_at desc);
 create index message_aggregate on notify.message (tenant_id, aggregate_id);
@@ -55,7 +59,7 @@ create policy readonly_read on notify.message for select to app_readonly using (
 -- Only the worker writes; a sent or failed message never changes.
 grant select on notify.message to app_user, app_readonly;
 grant select, insert on notify.message to app_platform;
-grant update (status, claimed_until, provider, provider_ref, error, attempts, sent_at) on notify.message
+grant update (status, claimed_until, claim_token, provider, provider_ref, error, attempts, sent_at) on notify.message
   to app_platform;
 
 create function notify.message_guard() returns trigger

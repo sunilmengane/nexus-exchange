@@ -8,10 +8,16 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { drain, type OutboxMessage } from './index';
-import { MAX_READS } from './drain';
-import { timerConsumer, timerSchedulingConsumer, transferNoticeConsumer } from './consumers';
+import { MAX_READS, VISIBILITY_TIMEOUT_SECONDS } from './drain';
+import { NOTICE_CLAIM_SECONDS } from '../modules/notifications';
+import {
+  NOTICE_SEND_TIMEOUT_MS,
+  timerConsumer,
+  timerSchedulingConsumer,
+  transferNoticeConsumer,
+} from './consumers';
 import { mockEmail, mockSms, type MessagingPorts } from '../modules/integrations';
 import { advanceTransfer } from '../modules/transfers';
 
@@ -36,6 +42,7 @@ const outbox = mkdtempSync(join(tmpdir(), 'nexus-notify-it-'));
 let admin: Kysely<unknown>;
 let platform: Kysely<unknown>;
 let failNextEmail = false;
+let errors: MockInstance<typeof console.error>;
 
 const messaging: MessagingPorts = {
   email: {
@@ -136,7 +143,7 @@ const rows = async (id: string) =>
   ).rows;
 
 beforeAll(async () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  errors = vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   admin = createDatabase<unknown>({ connectionString: env('DATABASE_URL_DIRECT'), max: 1 });
   platform = createDatabase<unknown>({ connectionString: env('DATABASE_URL_PLATFORM'), max: 2 });
@@ -329,7 +336,15 @@ describe('customer notices (P12-01)', () => {
       sms: mockSms(outbox),
     };
     const consumer = transferNoticeConsumer({ messaging: () => slow });
-    await Promise.all([consumer.run(event, platform), consumer.run(event, platform)]);
+    const results = await Promise.allSettled([
+      consumer.run(event, platform),
+      consumer.run(event, platform),
+    ]);
+    // The second finds the message claimed: it fails, so the queue retries the event (not lost).
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(
+      String((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason),
+    ).toMatch(/claimed by another run/);
     expect(calls).toBe(1);
     expect(sent('email', ref)).toHaveLength(1);
     expect(await rows(id)).toEqual([
@@ -367,6 +382,140 @@ describe('customer notices (P12-01)', () => {
     // After that the event is dead-lettered by the drain; a late run sends nothing.
     await transferNoticeConsumer({ messaging: () => messaging }).run(event, platform);
     expect(calls).toBe(MAX_READS);
+    expect(sent('email', ref)).toHaveLength(0);
+  });
+
+  it('rules 5, 6 a run that finds a message claimed by another run fails, so the event is retried and not lost', async () => {
+    const { id, ref } = await newTransfer();
+    await walk(id, [['walletDebited', 'FUNDS_RECEIVED']]);
+    const event = await queued(id, 'transfer.wallet_debited');
+    // Run A claimed the message, then crashed (or is still sending): its claim has not run out.
+    await sql`insert into notify.message (tenant_id, recipient_user_id, event_key, channel,
+                source_event_id, aggregate_id, status, claimed_until, claim_token)
+              values (${T}, ${ACCOUNT}, 'transfer.paymentReceived', 'EMAIL', ${event.event_id}, ${id},
+                'SENDING', now() + interval '60 seconds', gen_random_uuid())`.execute(admin);
+    await expect(notices.run(event, platform)).rejects.toThrow('claimed by another run');
+    await tell();
+    const processed = await sql`select 1 from jobs.processed_event
+      where consumer = 'transfer.notify' and event_id = ${event.event_id}::uuid`.execute(admin);
+    expect(processed.rows).toHaveLength(0);
+    expect(sent('email', ref)).toHaveLength(0);
+    // The claim runs out (it is shorter than the queue's visibility timeout): the retry sends it.
+    await sql`update notify.message set claimed_until = now() - interval '1 second'
+              where source_event_id = ${event.event_id}::uuid`.execute(admin);
+    await sql`update pgmq.q_q_notifications set vt = now()
+              where message->>'aggregate_id' = ${id}`.execute(admin);
+    await tell();
+    expect(sent('email', ref)).toHaveLength(1);
+    expect((await rows(id))[0]?.status).toBe('SENT');
+  });
+
+  it('the claim is shorter than the visibility timeout, and a send has a timeout well under the claim', () => {
+    expect(NOTICE_CLAIM_SECONDS).toBeLessThan(VISIBILITY_TIMEOUT_SECONDS);
+    expect(NOTICE_SEND_TIMEOUT_MS).toBeLessThanOrEqual((NOTICE_CLAIM_SECONDS * 1000) / 3);
+  });
+
+  it('rules 5, 6 a send that overruns its claim cannot mark the message: only the run holding the claim does', async () => {
+    const { id } = await newTransfer();
+    await walk(id, [['walletDebited', 'FUNDS_RECEIVED']]);
+    const event = await queued(id, 'transfer.wallet_debited');
+    const gated = (tag: string) => {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const ports: MessagingPorts = {
+        email: {
+          send: async (msg) => {
+            await gate;
+            return { providerMessageId: `${tag}-${msg.reference}` };
+          },
+        },
+        sms: mockSms(outbox),
+      };
+      return { ports, release };
+    };
+    const a = gated('a');
+    const b = gated('b');
+    const status = async () => (await rows(id))[0]?.status;
+    const runA = transferNoticeConsumer({ messaging: () => a.ports, sendTimeoutMs: 60_000 }).run(
+      event,
+      platform,
+    );
+    await vi.waitFor(async () => expect(await status()).toBe('SENDING'));
+    // A's claim runs out while its call hangs; B claims the message and is sending it too.
+    await sql`update notify.message set claimed_until = now() - interval '1 second'
+              where source_event_id = ${event.event_id}::uuid`.execute(admin);
+    const runB = transferNoticeConsumer({ messaging: () => b.ports, sendTimeoutMs: 60_000 }).run(
+      event,
+      platform,
+    );
+    await vi.waitFor(async () => {
+      const { rows: claim } = await sql<{ live: boolean }>`
+        select claimed_until > now() as live from notify.message
+        where source_event_id = ${event.event_id}::uuid`.execute(admin);
+      expect(claim[0]?.live).toBe(true);
+    });
+    // A's call comes back first: it no longer holds the claim, so it must not mark the message.
+    a.release();
+    await runA.catch(() => {});
+    expect(await status()).toBe('SENDING');
+    b.release();
+    await runB;
+    const { rows: final } = await sql<{ provider_ref: string; status: string; attempts: number }>`
+      select provider_ref, status, attempts from notify.message
+      where source_event_id = ${event.event_id}::uuid`.execute(admin);
+    expect(final).toEqual([
+      { status: 'SENT', provider_ref: expect.stringMatching(/^b-notify-/), attempts: 1 },
+    ]);
+  });
+
+  it('a send that does not answer in time counts as a failed attempt and is retried', async () => {
+    const { id } = await newTransfer();
+    await walk(id, [['walletDebited', 'FUNDS_RECEIVED']]);
+    const event = await queued(id, 'transfer.wallet_debited');
+    const silent: MessagingPorts = {
+      email: { send: () => new Promise(() => {}) },
+      sms: mockSms(outbox),
+    };
+    await expect(
+      transferNoticeConsumer({ messaging: () => silent, sendTimeoutMs: 50 }).run(event, platform),
+    ).rejects.toThrow('not sent');
+    expect(await rows(id)).toEqual([
+      { event_key: 'transfer.paymentReceived', channel: 'EMAIL', status: 'QUEUED', attempts: 1 },
+    ]);
+  });
+
+  it('a dead-lettered event marks its unsent messages FAILED with an alert (ids only)', async () => {
+    const { id, ref } = await newTransfer();
+    await walk(id, [['walletDebited', 'FUNDS_RECEIVED']]);
+    const event = await queued(id, 'transfer.wallet_debited');
+    // Every read finds the message claimed by a run that never finishes: no attempt is made.
+    await sql`insert into notify.message (tenant_id, recipient_user_id, event_key, channel,
+                source_event_id, aggregate_id, status, claimed_until, claim_token)
+              values (${T}, ${ACCOUNT}, 'transfer.paymentReceived', 'EMAIL', ${event.event_id}, ${id},
+                'SENDING', now() + interval '1 hour', gen_random_uuid())`.execute(admin);
+    errors.mockClear();
+    for (let read = 0; read <= MAX_READS; read += 1) {
+      await sql`update pgmq.q_q_notifications set vt = now()
+                where message->>'aggregate_id' = ${id}`.execute(admin);
+      await tell();
+    }
+    const dead = await sql`select 1 from pgmq.q_q_dead
+      where message->'event'->>'event_id' = ${event.event_id}`.execute(admin);
+    expect(dead.rows).toHaveLength(1);
+    expect((await rows(id)).map((r) => r.status)).toEqual(['FAILED']);
+    const alerts = errors.mock.calls
+      .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
+      .filter((l) => l['alert'] === 'notify.failed');
+    expect(alerts).toEqual([
+      expect.objectContaining({
+        tenantId: T,
+        eventId: event.event_id,
+        messageId: expect.any(String),
+      }),
+    ]);
+    expect(JSON.stringify(alerts)).not.toContain(EMAIL);
     expect(sent('email', ref)).toHaveLength(0);
   });
 

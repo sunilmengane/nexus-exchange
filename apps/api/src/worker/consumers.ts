@@ -54,6 +54,7 @@ import {
 import { accountContactForMessage } from '../modules/identity';
 import { tenantBrandName } from '../modules/tenancy';
 import {
+  failUnsentNotices,
   markNoticeFailed,
   markNoticeSent,
   queueTransferNotices,
@@ -498,7 +499,46 @@ export function refundCallbackConsumer(deps: RefundConsumerDeps): RunConsumer {
  * last attempt the queue allows marks it FAILED with an alert. "Taking longer" is re-checked when it
  * goes out: a transfer no longer on its way (delivered, refunded) is not told it is late.
  */
-export function transferNoticeConsumer(deps: { messaging: () => MessagingPorts }): RunConsumer {
+/** A message provider call gives up after this long, well inside the claim (rule 6). */
+export const NOTICE_SEND_TIMEOUT_MS = 30_000;
+
+/** A provider call that has not answered in `ms` counts as failed (it is retried under the same
+ *  reference, which the provider can dedupe). */
+function sendWithin<T>(call: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('NOTICE_SEND_TIMEOUT')), ms);
+    call.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error('NOTICE_SEND_FAILED'));
+      },
+    );
+  });
+}
+
+function noticeFailedAlert(tenantId: string, messageId: string, eventId: string): void {
+  // Ids only, never the address or the text (rule 11).
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      msg: 'customer message not sent',
+      alert: 'notify.failed',
+      tenantId,
+      messageId,
+      eventId,
+    }),
+  );
+}
+
+export function transferNoticeConsumer(deps: {
+  messaging: () => MessagingPorts;
+  sendTimeoutMs?: number;
+}): RunConsumer {
+  const timeoutMs = deps.sendTimeoutMs ?? NOTICE_SEND_TIMEOUT_MS;
   return {
     name: 'transfer.notify',
     queue: 'q_notifications',
@@ -509,13 +549,14 @@ export function transferNoticeConsumer(deps: { messaging: () => MessagingPorts }
       if (!kind || !tenantId) return;
       const tx = <T>(fn: (trx: Transaction<unknown>) => Promise<T>) =>
         withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn);
-      const pending = await tx(async (trx): Promise<PendingNotice[]> => {
+      const nothing = { pending: [] as PendingNotice[], claimedElsewhere: false };
+      const { pending, claimedElsewhere } = await tx(async (trx) => {
         const facts = await transferNoticeFacts(trx, tenantId, event.aggregate_id);
-        if (!facts) return [];
-        if (kind === 'takingLonger' && !facts.onItsWay) return [];
+        if (!facts) return nothing;
+        if (kind === 'takingLonger' && !facts.onItsWay) return nothing;
         const person = await accountContactForMessage(trx, facts.accountId);
         const brand = await tenantBrandName(trx, tenantId);
-        if (!person || !brand) return []; // nobody active to tell: nothing is recorded
+        if (!person || !brand) return nothing; // nobody active to tell: nothing is recorded
         const channelsOn: Record<NoticeChannel, boolean> = {
           EMAIL: await readSetting(trx, 'notify.email'),
           SMS: await readSetting(trx, 'notify.sms'),
@@ -533,36 +574,45 @@ export function transferNoticeConsumer(deps: { messaging: () => MessagingPorts }
           channelsOn,
         });
       });
-      if (pending.length === 0) return;
-      const ports = deps.messaging();
+      const ports = pending.length > 0 ? deps.messaging() : null;
       let failed = 0;
+      let lost = 0;
       for (const notice of pending) {
+        if (!ports) break;
         try {
-          const sent =
+          const sent = await sendWithin(
             notice.channel === 'EMAIL'
-              ? await ports.email.send(notice.message)
-              : await ports.sms.send(notice.message);
-          await tx((trx) => markNoticeSent(trx, notice.id, sent.providerMessageId));
+              ? ports.email.send(notice.message)
+              : ports.sms.send(notice.message),
+            timeoutMs,
+          );
+          const marked = await tx((trx) => markNoticeSent(trx, notice, sent.providerMessageId));
+          if (!marked) lost += 1; // the call overran the claim: the run that holds it marks it
         } catch (error) {
           failed += 1;
-          const label = error instanceof Error ? error.name : typeof error;
-          const final = await tx((trx) => markNoticeFailed(trx, notice.id, label, MAX_READS));
-          if (final) {
-            console.error(
-              JSON.stringify({
-                level: 'error',
-                msg: 'customer message not sent after the last attempt',
-                alert: 'notify.failed',
-                tenantId,
-                messageId: notice.id,
-                eventId: event.event_id,
-              }),
-            );
-          }
+          // The error class (or our timeout code) only: a provider's text can carry the address.
+          const label =
+            error instanceof Error
+              ? error.message === 'NOTICE_SEND_TIMEOUT'
+                ? 'NOTICE_SEND_TIMEOUT'
+                : error.name
+              : typeof error;
+          const final = await tx((trx) => markNoticeFailed(trx, notice, label, MAX_READS));
+          if (final) noticeFailedAlert(tenantId, notice.id, event.event_id);
         }
       }
-      // Never the address or the text (rule 11): the drain retries, then dead-letters with an alert.
+      // The event counts as handled only when every message of it is SENT or FAILED: otherwise the
+      // run fails and the queue brings the event back (then dead-letters it, see onDeadLetter).
       if (failed > 0) throw new Error(`${failed} transfer notice(s) not sent`);
+      if (claimedElsewhere || lost > 0) throw new Error('transfer notice claimed by another run');
+    },
+    onDeadLetter: async (event, db) => {
+      const tenantId = event.tenant_id;
+      if (!tenantId) return;
+      const ids = await withPlatform(db, { actorType: 'SYSTEM', actorId: null }, (trx) =>
+        failUnsentNotices(trx, tenantId, event.event_id),
+      );
+      for (const id of ids) noticeFailedAlert(tenantId, id, event.event_id);
     },
   };
 }
