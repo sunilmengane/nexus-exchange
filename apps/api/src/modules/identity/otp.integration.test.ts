@@ -155,6 +155,22 @@ describe('one-time codes (C2-01, BR-SE-02)', () => {
     expect(await verify(challengeId, code, at(7))).toBe('LOCKED');
   });
 
+  it('BR-SE-02 five wrong codes leave the challenge LOCKED in the database, and the right code is then refused', async () => {
+    const account = await newAccount();
+    const { challengeId } = await issue(account, at(0));
+    const code = lastEmailCode();
+    for (let i = 1; i <= 5; i += 1) await verify(challengeId, wrongFor(code), at(i));
+    // Read back from a separate connection: the attempts and the lock were committed.
+    const { rows } = await sql<{ status: string; attempts: number }>`
+      select status, attempts from identity.otp_challenge where id = ${challengeId}`.execute(admin);
+    expect(rows[0]).toEqual({ status: 'LOCKED', attempts: 5 });
+    expect(await verify(challengeId, code, at(6))).toBe('LOCKED');
+    const { rows: audit } = await sql<{ n: number }>`
+      select count(*)::int as n from audit.audit_event
+      where target_id = ${challengeId} and action = 'auth.otp.failed'`.execute(admin);
+    expect(audit[0]?.n).toBeGreaterThanOrEqual(4);
+  });
+
   it('parallel guesses cannot beat the attempt limit', async () => {
     const account = await newAccount();
     const { challengeId } = await issue(account, at(0));
