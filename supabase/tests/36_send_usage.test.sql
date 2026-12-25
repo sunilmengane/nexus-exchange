@@ -13,6 +13,8 @@ insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('b0000000-0000-4000-8000-00000000000b', 'brand-b', 'B', 'B', 'GB');
 
 -- c1 (tenant A) and c2 (tenant B) are one person; c3 (tenant A) has no linked person.
+insert into customer.person_identity (id, name_dob_hash)
+  values ('99000000-0000-4000-8000-000000000001', repeat('a', 64));
 insert into customer.customer (id, tenant_id, type, status, customer_ref, kyc_tier, person_identity_id) values
   ('c0000000-0000-4000-8000-0000000000c1', 'a0000000-0000-4000-8000-00000000000a', 'INDIVIDUAL', 'ACTIVE', 'CUS-36001', 'T1', '99000000-0000-4000-8000-000000000001'),
   ('c0000000-0000-4000-8000-0000000000c2', 'b0000000-0000-4000-8000-00000000000b', 'INDIVIDUAL', 'ACTIVE', 'CUS-36002', 'T1', '99000000-0000-4000-8000-000000000001'),
