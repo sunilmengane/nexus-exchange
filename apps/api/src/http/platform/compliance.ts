@@ -237,7 +237,8 @@ export function registerPlatformComplianceRoutes(
   app: OpenAPIHono<AppEnv>,
   deps?: PlatformRouteDeps,
 ) {
-  app.use('/v1/platform/*', deps ? authenticate(deps.auth) : refuseAll);
+  // Compliance's own paths only: another platform module (reconciliation) authenticates its own.
+  app.use('/v1/platform/compliance/*', deps ? authenticate(deps.auth) : refuseAll);
 
   type Ctx = Context<AppEnv>;
   /** The caller as a platform actor: only platform staff, never a tenant's. */
