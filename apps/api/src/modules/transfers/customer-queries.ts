@@ -20,6 +20,7 @@ import {
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import { sendingProfile } from '../customers';
 import { hasLivePayment, pendingChallenge } from '../payments';
+import { replacedWatchRunning } from '../payouts';
 import type { SettingsService } from '../platform-settings';
 import { quoteLockExpiresAt, quoteTerms } from '../pricing';
 import { pinnedRecipient, type PinnedRecipient } from '../recipients';
@@ -126,6 +127,13 @@ async function actionsFor(
 ): Promise<CustomerTransferView['actions']> {
   // C11-04 (M19, M20): REQUOTE_REQUIRED, AWAITING_TOP_UP, PAYOUT_FAILED and RETURNED offer their
   // 07 §1.1 list as it is; only waiting for payment depends on live checks.
+  // No REFUND while a payout reference replaced after "not found" may still be paid (OQ-88 g, I-3).
+  if (
+    (t.status === 'PAYOUT_FAILED' || t.status === 'RETURNED') &&
+    (await replacedWatchRunning(trx, ctx.tenantId, t.id))
+  ) {
+    return customerActionsFor(t.status).filter((a) => a !== 'REFUND');
+  }
   if (t.status !== 'AWAITING_PAYMENT') return [...customerActionsFor(t.status)];
   const live = await hasLivePayment(trx, ctx.tenantId, t.id);
   const cancel: 'CANCEL'[] = live ? [] : ['CANCEL'];
