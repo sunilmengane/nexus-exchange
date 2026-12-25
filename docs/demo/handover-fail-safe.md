@@ -41,26 +41,30 @@ The full wording is in `docs/specs/21-open-questions.md`. "Blocker" means live u
 
 These must be closed before any live money moves. Each one is repeated under its owner below.
 
-- **I-4 (final review, new): no acquirer settlement sweep.** Nothing moves settled card money from
+- **I-4 (final review, new; OQ-96 (i), (j)): no acquirer settlement sweep.** Nothing moves settled card money from
   `PAYIN_CLEARING` to `SAFEGUARD_BANK`, so reconciliation can count card money twice (once in clearing,
   once on the bank statement). Fixed partly in #149 (Task 10); the sweep itself is not built. Finance and
   Tech lead.
 - **I-3 (final review, new): a refund could double a late payout.** A payout reference replaced after
   "not found" can still be paid for `payout.late_watch_hours`. Fixed in #147: no refund is offered or
-  made while that watch runs (OQ-88 g). Still a blocker: after the watch, only the partner statement
-  shows a late payment, and the 72 h value is a Placeholder.
+  made while that watch runs (OQ-88 g). Still a blocker: a late payment the watch sees is only alerted
+  and not recorded, so once the window ends a refund is offered again even though the old reference was
+  paid (Ops must act inside the window). After the watch, only the partner statement shows a late
+  payment, and the 72 h value is a Placeholder.
 - **OQ-88 (b)** the returned-payout reversal posting needs Finance sign-off; **OQ-88 (n)** the MLRO
   cannot stop a corrected recipient's matched payout (release only).
 - **OQ-86 (d), OQ-88 (f)** no route or screen for the second approver; **OQ-90 (d)** no step-up on MLRO
   decisions; **OQ-91** no payer-name matching; **OQ-87 (b), (c), (d)** card amount, retry and Ops
-  refund of held suspense money; **OQ-79** live payout partner.
+  refund of held suspense money (a frozen transfer's duplicate capture stays there, OQ-87 j);
+  **OQ-87 (a)** Finance sign-off of `UNMATCHED_REFUND_OWED` / `UNMATCHED_REFUND_SETTLED`; **OQ-87 (e)**
+  holiday calendar; **OQ-85** refund posting decisions; **OQ-79** live payout partner.
 - **OQ-75, OQ-76, OQ-77** dead-letter replay, screening and FX booking are still demo slices (status in
   21); **OQ-82** no void at the acquirer; **OQ-83** step-up leftovers; **OQ-84 (4)** no acquirer capture
   time on the card port.
 - **OQ-96** reconciliation v1 (Task 10): clearing suspense to a customer is not built, and the
   single-person suspense override needs Finance's decision.
 - Go-live items: **OQ-74** customers can read audit events, **OQ-99** complaints contact,
-  **OQ-100** receipt gaps, **OQ-101** accessibility tooling, **OQ-103** demo decisions (stray-capture
+  **OQ-98** messaging (live provider must dedupe on `notify-<id>`), **OQ-100** receipt gaps, **OQ-101** accessibility tooling, **OQ-103** demo decisions (stray-capture
   notice).
 
 ### Finance
