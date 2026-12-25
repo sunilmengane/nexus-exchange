@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(16);
+select plan(19);
 
 create temporary table enc as select 'enc:v1:AAAAAAAAAAAAAAAA:BBBBBBBBBBBBBBBBBBBBBB:Q0lQSEVS'::text as v;
 grant select on enc to app_user;
@@ -61,6 +61,28 @@ select throws_ok(
              'e0000000-0000-4000-8000-00000000000a', 'mockfp_aaaaaaaaaaaa') $$,
   '23503', null,
   'an intent cannot use another tenant''s saved card'
+);
+
+-- P6-02: a capture after the attempt was cancelled is recorded (EC-PI-05); nothing else leaves CAPTURED that way.
+update payment.payment_intent set status = 'CANCELLED', version = version + 1
+  where id = 'f0000000-0000-4000-8000-00000000000c';
+select lives_ok(
+  $$ update payment.payment_intent set status = 'CAPTURED', version = version + 1
+     where id = 'f0000000-0000-4000-8000-00000000000c' $$,
+  'P6-02: a capture that arrives after cancel is recorded (CANCELLED to CAPTURED)'
+);
+select throws_ok(
+  $$ update payment.payment_intent set status = 'CANCELLED', version = version + 1
+     where id = 'f0000000-0000-4000-8000-00000000000c' $$,
+  '23514', null,
+  'P6-02: a captured payment cannot go back to cancelled'
+);
+update payment.payment_intent set status = 'REFUND_PENDING', version = version + 1
+  where id = 'f0000000-0000-4000-8000-00000000000c';
+select lives_ok(
+  $$ update payment.payment_intent set status = 'CHARGEBACK_OPEN', version = version + 1
+     where id = 'f0000000-0000-4000-8000-00000000000c' $$,
+  'P6-02: a chargeback while the refund is pending is recorded (REFUND_PENDING to CHARGEBACK_OPEN)'
 );
 
 grant app_user to postgres;

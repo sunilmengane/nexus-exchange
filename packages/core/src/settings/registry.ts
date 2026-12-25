@@ -165,6 +165,8 @@ export const SETTINGS = {
   // 2.12 Card payments (C8-02, EC-PI-08): how long an intent may wait before we ask the acquirer
   'payments.card_unconfirmed_minutes': whole('minutes', 15, { min: 5, max: 120 }),
   'payments.card_unconfirmed_max_hours': whole('int', 24, { min: 1, max: 72 }),
+  // P6-02: money captured that funds nothing is refunded to the payer after this many business days (10 §3 P-12)
+  'payments.unmatched_refund_days': whole('int', 5, { min: 1, max: 30 }),
   // 2.13 Refunds (P6-04): BR-RF-08 second approver above this; OQ-17 fee after FX (Placeholder, OQ-86)
   'refund.maker_checker_threshold_gbp': gbp(100_000n),
   'refund.fee_refund_after_fx': bool(true),
