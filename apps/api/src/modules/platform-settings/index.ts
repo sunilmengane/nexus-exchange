@@ -11,6 +11,7 @@ export {
 } from './settings-service';
 export {
   APPROVAL_KINDS,
+  approvalOpen,
   createApprovalService,
   type ApprovalActor,
   type ApprovalDb,

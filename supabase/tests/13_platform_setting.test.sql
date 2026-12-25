@@ -7,8 +7,8 @@ set local search_path = extensions, public;
 
 select plan(25);
 
-select is((select count(*)::int from platform.setting), 79,
-  'all 79 settings of 25 §2 are seeded (63 + platform.approval_ttl_hours, P21-03 + kyc.kyb_decision_days, C4-13 + the three transfer timeouts, P4-03 + the two step-up settings, P1-03 + two step-up hardening settings + limits.requote_tolerance_bps, payments.card_unconfirmed_minutes and payments.card_unconfirmed_max_hours, C7-09 + refund.maker_checker_threshold_gbp and refund.fee_refund_after_fx, P6-04 + payments.unmatched_refund_days, P6-02 + recon.match_window_business_days, P13-02)');
+select is((select count(*)::int from platform.setting), 84,
+  'all 84 settings of 25 §2 are seeded (63 + platform.approval_ttl_hours, P21-03 + kyc.kyb_decision_days, C4-13 + the three transfer timeouts, P4-03 + the two step-up settings, P1-03 + two step-up hardening settings + limits.requote_tolerance_bps, payments.card_unconfirmed_minutes and payments.card_unconfirmed_max_hours, C7-09 + refund.maker_checker_threshold_gbp and refund.fee_refund_after_fx, P6-04 + payout.call_timeout_seconds and payout.late_watch_hours, P4-04 + payments.unmatched_refund_days, P6-02 + comp.sla_first_line_hours, comp.sla_mlro_hours and comp.screening_replay_minutes, P8-03 + recon.match_window_business_days, P13-02)');
 select is(
   (select value from platform.setting where key = 'security.pwd'), '12'::jsonb,
   'security.pwd is 12 characters'
@@ -20,7 +20,7 @@ select is(
 );
 select is(
   (select array_agg(key order by key) from platform.setting where placeholder),
-  array['kyc.tier1', 'kyc.tier2', 'limits.biz_monthly', 'limits.requote_tolerance_bps', 'limits.wallet_max_t1', 'notify.chat_hours', 'payments.card_unconfirmed_max_hours', 'payments.card_unconfirmed_minutes', 'recon.match_window_business_days', 'refund.fee_refund_after_fx'],
+  array['comp.screening_replay_minutes', 'comp.sla_first_line_hours', 'comp.sla_mlro_hours', 'kyc.tier1', 'kyc.tier2', 'limits.biz_monthly', 'limits.requote_tolerance_bps', 'limits.wallet_max_t1', 'notify.chat_hours', 'payments.card_unconfirmed_max_hours', 'payments.card_unconfirmed_minutes', 'payout.call_timeout_seconds', 'payout.late_watch_hours', 'recon.match_window_business_days', 'refund.fee_refund_after_fx'],
   'the values marked Placeholder in 25 are flagged (BR-ST-07)'
 );
 select is(

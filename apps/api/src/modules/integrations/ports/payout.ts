@@ -22,13 +22,19 @@ export interface PayoutSubmission {
   readonly partnerRef?: string;
 }
 
-export type PayoutStatus = 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'NOT_FOUND';
+/** RETURNED: it was paid, then the recipient's bank sent the money back. */
+export type PayoutStatus = 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'NOT_FOUND' | 'RETURNED';
 
 export interface PayoutPort {
   /** Partner code: stored on the attempt and names its prefund account (PAYOUT_PREFUND). */
   readonly partner: string;
   /** How soon an accepted payout is worth asking about. */
   readonly statusCheckSeconds: number;
+  /**
+   * Set by a partner that does not tell us about returns by itself (no webhook yet): a paid payout
+   * is asked about once more after this many seconds. Absent: returns arrive by webhook.
+   */
+  readonly returnWatchSeconds?: number;
   /** The partner's fee for paying this amount, in the same currency, taken from the prefund. */
   fee(amount: Money): Money;
   /** Throws, or answers UNKNOWN, when the outcome is not known: ask getStatus(), never resubmit. */

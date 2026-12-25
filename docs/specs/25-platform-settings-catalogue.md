@@ -63,6 +63,8 @@
 | `payout.bank` | Bank account payouts | bool | On | Reason + 2nd approver | All corridors | Bank payouts via Paystack (1) / Flutterwave (2) |
 | `payout.mwallet` | Mobile wallet payouts | bool | On | Confirm | GBP to NGN | **Conflict CF-22**: launch rule is bank-only and CBN requires bank account above $200. Default **OFF** in prod until Client/principal confirm (OQ-40) |
 | `payout.cash` | Cash pickup | bool | Off | Planned (not built) | All corridors | Planned |
+| `payout.call_timeout_seconds` | Longest wait for the payout partner before the answer counts as unknown | int (seconds, 5 to 120) | 30 **Placeholder** | Confirm | All tenants | **Added** (P4-04): BR-TR-24, rule 7; invented value (OQ-88). A timeout is never a reason to send again |
+| `payout.late_watch_hours` | How long a payout reference replaced after "not found" is still watched for a late payment | int (hours, 1 to 720) | 72 **Placeholder** | Confirm | All tenants | **Added** (P4-04 review): BR-TR-24, rule 7; invented value (OQ-88 g). A late SUCCEEDED or PENDING answer alerts Ops; nothing is posted or sent |
 
 ### 2.5 Onboarding and ID checks (`kyc`)
 
@@ -169,6 +171,14 @@
 | Key | Setting | Type | Default | Change control | Scope | Spec notes |
 |-----|---------|------|---------|----------------|-------|-----------|
 | `recon.match_window_business_days` | How many business days apart a statement line and a ledger journal may be for a fuzzy match | int (0 to 5) | 1 **Placeholder** | Confirm | Platform | **Added** (P13-02): 10 §7 "amount + date ± 1 business day + counterparty". Weekends and configured bank holidays do not count. Owner by category: Client (Product/Finance). Finance to confirm (OQ-96 a) |
+
+### 2.15 Compliance cases (`comp`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `comp.sla_first_line_hours` | Hours a first-line reviewer has to decide a held transfer before an alert | int (hours, 1 to 168) | 24 **Placeholder** | Confirm | All tenants | **Added** (P8-03): 04b T4-03 names an SLA timer but no value; OQ-90 |
+| `comp.sla_mlro_hours` | Hours the MLRO has to decide a case before an alert | int (hours, 1 to 336) | 72 **Placeholder** | Confirm | All tenants | **Added** (P8-03): OQ-90 |
+| `comp.screening_replay_minutes` | Minutes after a screening was dead-lettered before the system replays it, once | int (minutes, 5 to 1440) | 30 **Placeholder** | Confirm | All tenants | **Added** (P8-03): OQ-75, OQ-90 |
 
 ## 3. Settings that live elsewhere
 - Provider keys, webhooks, sandbox/live, failover order: **S15 Integrations** ([12 §9](12-integrations.md)).

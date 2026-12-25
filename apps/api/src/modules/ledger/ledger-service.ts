@@ -25,6 +25,8 @@ import {
   type LedgerAccountStatus,
   type AccountTemplate,
   type CurrencyCode,
+  type EntrySide,
+  type JournalLine,
   type JournalDraft,
   type LedgerAccountRef,
   type LedgerProblem,
@@ -436,6 +438,45 @@ async function journalByKey<DB>(
     : null;
 }
 
+/**
+ * Platform work only: the entries of one of a tenant's journals, as lines that could be posted again
+ * (10 §1.2: a reversal mirrors them with the sides swapped). Empty when there is no such journal.
+ */
+async function journalEntries<DB>(
+  trx: Transaction<DB>,
+  tenantId: string,
+  journalId: string,
+): Promise<JournalLine[]> {
+  const { rows } = await sql<{
+    account_id: string;
+    code: string;
+    scope: AccountScope;
+    account_tenant_id: string | null;
+    status: LedgerAccountStatus;
+    side: EntrySide;
+    amount_minor: string;
+    currency: string;
+  }>`
+    select account_id, code, scope, account_tenant_id, status, side, amount_minor::text, currency
+    from ledger.journal_entries(${tenantId}::uuid, ${journalId}::uuid)`.execute(trx);
+  return rows.map((r) => {
+    if (!isCurrencyCode(r.currency)) throw new Error(`ledger: unknown currency ${r.currency}`);
+    return {
+      account: {
+        id: r.account_id,
+        code: r.code,
+        currency: r.currency,
+        scope: r.scope,
+        tenantId: r.account_tenant_id,
+        status: r.status,
+      },
+      side: r.side,
+      amountMinor: BigInt(r.amount_minor),
+      currency: r.currency,
+    };
+  });
+}
+
 /** Platform work only: what suspense matches credited to one transfer (counts as received). */
 async function matchedIntoTransfer<DB>(
   trx: Transaction<DB>,
@@ -473,6 +514,7 @@ export const LedgerService = {
   balance,
   referenceTotal,
   journalByKey,
+  journalEntries,
   matchedIntoTransfer,
   refundableMinor,
   post,

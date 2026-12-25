@@ -29,6 +29,10 @@ import { registerStepUpRoutes, type StepUpRouteDeps } from './http/routes/step-u
 import { registerMockCardRoutes, type MockCardRouteDeps } from './http/routes/mock-card';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
 import { registerTenantTransferRoutes } from './http/routes/tenant-transfers';
+import {
+  registerPlatformComplianceRoutes,
+  type PlatformRouteDeps,
+} from './http/platform/compliance';
 import { registerJobRoutes, type WorkerDeps } from './worker/routes';
 
 export interface AppDeps {
@@ -62,6 +66,8 @@ export interface AppDeps {
   authHooks?: AuthHookDeps;
   /** POST /v1/webhooks/{provider} (P6-02); without it every provider is unknown (404). */
   webhooks?: WebhookRouteDeps;
+  /** /v1/platform/compliance/* (P8-03): the MLRO's cases; without it every request is refused with 401. */
+  platform?: PlatformRouteDeps;
   /** /internal/jobs/* (P22-03); left out when the platform pool or job secrets are not configured. */
   worker?: WorkerDeps;
 }
@@ -99,6 +105,7 @@ export function createApp(deps: AppDeps = {}) {
   registerHealthRoutes(app, deps.healthChecks ?? []);
   registerTenantCustomerRoutes(app, deps.tenant);
   registerTenantTransferRoutes(app, deps.tenant);
+  registerPlatformComplianceRoutes(app, deps.platform);
   registerCustomerRecipientRoutes(app, deps.customer);
   registerAddRecipientRoutes(app, deps.customer);
   registerCustomerWalletRoutes(app, deps.wallet);

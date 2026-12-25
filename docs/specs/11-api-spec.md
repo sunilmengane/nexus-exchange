@@ -79,7 +79,8 @@ The OpenAPI 3.1 document `packages/api-contract/openapi.json` is **generated** f
 | POST | `/customer/transfers/{id}/cancel` | |
 | POST | `/customer/transfers/{id}/requote` / `/requote/accept` | REQUOTE_REQUIRED |
 | POST | `/customer/transfers/{id}/refund-choice` | `{ choice: REFUND|TOP_UP|CORRECT_RECIPIENT, recipientId? }` |
-| GET | `/customer/transfers/{id}/receipt.pdf` | |
+| GET | `/customer/transfers/{id}/receipt` | **Added** (C11-03, M16): the receipt data of a delivered transfer (quote snapshot amounts, fee, rate, reference; paid from the ledger); 404 for any other transfer (rule 12) |
+| GET | `/customer/transfers/{id}/receipt.pdf` | Not built yet (OQ-100) |
 | POST | `/customer/transfers/{id}/approve` / `/reject` | Business approver 🔐 |
 | GET | `/customer/approvals` | Pending items for approver |
 | **Payments** | | |

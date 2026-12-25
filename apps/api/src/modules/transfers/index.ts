@@ -14,8 +14,10 @@ export {
 } from './create-transfer';
 export {
   TRANSFER_FILTERS,
+  getCustomerReceipt,
   getCustomerTransfer,
   listCustomerTransfers,
+  type CustomerReceipt,
   type CustomerTransferDetail,
   type TimelineEntry,
   type TransferFilter,
@@ -33,9 +35,16 @@ export {
 } from './on-payment';
 export { screenTransfer, type ScreenTransferDeps, type ScreeningEvent } from './screen-transfer';
 export { releaseHold } from './release-hold';
-export { bookTransferFx, type BookTransferFxDeps, type FxBookingEvent } from './book-transfer-fx';
+export { correctedRecipient, holdDecidable, type CorrectedRecipient } from './corrected-recipient';
+export {
+  FX_REBOOK_EVENT,
+  bookTransferFx,
+  type BookTransferFxDeps,
+  type FxBookingEvent,
+} from './book-transfer-fx';
 export {
   confirmPayout,
+  recordReturn,
   payOutTransfer,
   type PayOutDeps,
   type PayoutEvent,
@@ -47,6 +56,7 @@ export {
   getTenantTransfer,
   listTenantTransfers,
   type TenantTransfer,
+  type TenantAction,
   type TenantTransferDetail,
   type TenantTransferFilter,
   type TenantTransferQuery,
@@ -112,3 +122,33 @@ export {
   type SuspenseTarget,
   type UnmatchedOptions,
 } from './suspense-postings';
+export {
+  NOT_FOUND_AFTER_MS,
+  PAYOUT_CHOICE_NOT_AVAILABLE,
+  applyPayoutNotFound,
+  chooseRefundAfterFailure,
+  correctRecipient,
+  correctionCandidates,
+  requestFxRebook,
+  requestPayoutNotFound,
+  retryPayout,
+  type ApprovalEvent,
+  type CorrectRecipientDeps,
+  type NotFoundDeps,
+  type StaffOpDeps,
+} from './payout-failure';
+export {
+  CASE_DECISIONS,
+  caseActions,
+  decideCase,
+  type CaseActor,
+  type CaseDecision,
+} from './decide-case';
+export { rescreen } from './rescreen';
+export { SCREENING_EVENTS } from './screen-transfer';
+export {
+  openMissingCases,
+  replayDeadScreenings,
+  type ReplayScreeningDeps,
+} from './replay-screening';
+export { transferNoticeFacts, type TransferNoticeFacts } from './notice-facts';

@@ -5,6 +5,7 @@ import { sql, type Transaction } from '@nexus/db';
 
 export interface TransferForPayout {
   readonly status: TransferStatus;
+  readonly customerId: string;
   readonly fundsReceived: boolean;
   readonly quoteId: string;
   readonly recipientVersionId: string;
@@ -22,6 +23,7 @@ export async function transferForPayout(
 ): Promise<TransferForPayout | null> {
   const { rows } = await sql<{
     status: TransferStatus;
+    customer_id: string;
     funded: boolean;
     quote_id: string;
     recipient_version_id: string;
@@ -30,7 +32,7 @@ export async function transferForPayout(
     send_currency: CurrencyCode;
     narration: string;
   }>`
-    select status, funds_received_at is not null as funded, quote_id, recipient_version_id,
+    select status, customer_id, funds_received_at is not null as funded, quote_id, recipient_version_id,
       receive_minor::text as receive, receive_currency, send_currency,
       coalesce(reference_for_recipient, ref) as narration
     from transfer.transfer
@@ -39,6 +41,7 @@ export async function transferForPayout(
   return t
     ? {
         status: t.status,
+        customerId: t.customer_id,
         fundsReceived: t.funded,
         quoteId: t.quote_id,
         recipientVersionId: t.recipient_version_id,

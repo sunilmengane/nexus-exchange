@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(20);
+select plan(21);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -139,6 +139,12 @@ select ok(
 select ok(
   not has_column_privilege('app_platform', 'payment.refund', 'amount_minor', 'update'),
   'what was asked for cannot be changed by the worker'
+);
+
+select ok(
+  has_function_privilege('app_user', 'fx.rebook_possible(uuid, text)', 'execute')
+    and not has_function_privilege('anon', 'fx.rebook_possible(uuid, text)', 'execute'),
+  'P4-04: staff may ask whether the currency can be bought again, nobody else'
 );
 
 select * from finish();

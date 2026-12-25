@@ -4,10 +4,13 @@ import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TransferDetail } from '../../../../lib/api/schemas';
+import { a11yProblems } from '../../../../lib/test/a11y';
 import TrackPage from './page';
 
-const source = vi.hoisted(() => ({ getTransfer: vi.fn() }));
+const source = vi.hoisted(() => ({ getTransfer: vi.fn(), correctionRecipientIds: vi.fn() }));
 vi.mock('../../../../lib/api/transfers-source', () => source);
+const recipients = vi.hoisted(() => ({ listRecipients: vi.fn() }));
+vi.mock('../../../../lib/api/recipients-source', () => recipients);
 const refresh = vi.fn();
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh }),
@@ -37,6 +40,9 @@ function transfer(
     send: { minor: 5000n, currency: 'GBP' },
     receive: { minor: 9800000n, currency: 'NGN' },
     total: { minor: 5240n, currency: 'GBP' },
+    fee: { minor: 240n, currency: 'GBP' },
+    rate: '1937.12',
+    expectedBy: null,
     createdAt: at(0),
     actions: [],
     timeline: labels.map((l, i) => ({ label: l, at: at(i) })),
@@ -55,6 +61,8 @@ const summary = () => stages().map((li) => li.textContent?.replace(/Today.*$/, '
 
 beforeEach(() => {
   refresh.mockReset();
+  source.correctionRecipientIds.mockResolvedValue(null);
+  recipients.listRecipients.mockResolvedValue([]);
 });
 afterEach(() => {
   cleanup();
@@ -231,5 +239,68 @@ describe('tracking page', () => {
     view.rerender(await TrackPage({ params: Promise.resolve({ id: ID }) }));
     act(() => void vi.advanceTimersByTime(30_000));
     expect(refresh).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('tracking rows and the receipt link (C11-02, C11-03)', () => {
+  it('C11-02 shows the fee, the rate and when it is expected while it is on its way', async () => {
+    await show(
+      transfer('paymentReceived', ['waitingForPayment', 'paymentReceived'], {
+        expectedBy: '2026-12-16T10:08:00.000Z',
+      }),
+    );
+    const rows = screen.getByText('Fee', { selector: 'dt' }).closest('dl');
+    expect(rows?.textContent).toContain('£2.40');
+    expect(rows?.textContent).toContain('1 GBP = 1,937.12 NGN');
+    expect(screen.getByText(/Expected by/).textContent).toMatch(
+      /Expected by .*10:08.*we'll tell you/,
+    );
+    expect(screen.queryByRole('link', { name: 'Receipt' })).toBeNull();
+  });
+
+  it('C11-03 a delivered transfer links to its receipt; nothing else does', async () => {
+    await show(transfer('delivered', ['waitingForPayment', 'delivered']));
+    expect(screen.getByRole('link', { name: 'Receipt' }).getAttribute('href')).toBe(
+      `/transfers/${ID}/receipt`,
+    );
+    expect(screen.queryByText(/Expected by/)).toBeNull();
+    cleanup();
+    const { container } = await show(
+      transfer('paymentReceived', ['paymentReceived'], { expectedBy: '2026-12-16T10:08:00.000Z' }),
+    );
+    // a11y (WCAG 2.2 AA, rule 14): the new rows and links keep the page's structure.
+    expect(a11yProblems(container)).toEqual([]);
+    cleanup();
+    await show(transfer('underReview', ['waitingForPayment', 'paymentReceived', 'underReview']));
+    expect(screen.queryByRole('link', { name: 'Receipt' })).toBeNull();
+  });
+});
+
+describe('M20 the recipients offered after a failed payout', () => {
+  const saved = (id: string, name: string) => ({
+    id,
+    name,
+    country: 'NG',
+    bankName: 'GTBank',
+    accountLast4: '6785',
+    relationship: 'FAMILY' as const,
+    customerStatus: { label: 'verified', tone: 'success' as const, canSend: true },
+  });
+  it('C11-04 lists only the recipients the API says can take this payout (not the one that failed)', async () => {
+    const pinned = saved('11111111-1c1d-4c55-9a43-0f6a2b1f1c01', 'Mama Adebayo');
+    const usable = saved('22222222-1c1d-4c55-9a43-0f6a2b1f1c02', 'Ada Okafor');
+    const wallet = saved('33333333-1c1d-4c55-9a43-0f6a2b1f1c03', 'Bola Wallet');
+    recipients.listRecipients.mockResolvedValue([pinned, usable, wallet]);
+    source.correctionRecipientIds.mockResolvedValue([usable.id]);
+    await show(
+      transfer('actionNeeded', ['waitingForPayment'], {
+        actions: ['CORRECT_RECIPIENT', 'REFUND'],
+      }),
+    );
+    expect(source.correctionRecipientIds).toHaveBeenCalledWith(ID);
+    await userEvent.setup().click(screen.getByRole('button', { name: /Fix the account details/ }));
+    expect(screen.getByRole('button', { name: /Ada Okafor/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Mama Adebayo/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Bola Wallet/ })).toBeNull();
   });
 });

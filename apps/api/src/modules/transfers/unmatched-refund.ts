@@ -11,6 +11,8 @@
 //      once, under the intent lock (as the callback). Refused for certain -> Ops is alerted with the
 //      next attempt number; a person decides.
 // A chargeback opened before step 1 (CHARGEBACK_OPEN) means nothing is sent: Ops is alerted.
+// Nothing is refunded while the transfer is FROZEN (Ops decides) or ON_HOLD (looked at again hourly):
+// BR-RF-06, OQ-87 (j).
 // Only a capture that belongs to the transfer's own customer is refunded here. Every message is a
 // queued, delayed pgmq message (rule 6), the first one due when the holding period ends.
 import { RefundRejection, addBusinessDays } from '@nexus/core';
@@ -38,6 +40,8 @@ const POLL_SECONDS = [60, 120, 300, 600, 1800, 3600] as const;
 export const UNMATCHED_ESCALATE_AFTER_CHECKS = 4;
 /** Hourly checks stop here (72 h); the refund stays owed for Ops. */
 export const UNMATCHED_STOP_AFTER_CHECKS = 78;
+/** BR-RF-06: while the transfer is ON_HOLD, the scheduled refund is looked at again this often. */
+export const UNMATCHED_HELD_RECHECK_SECONDS = 3600;
 const nextCheckSeconds = (checks: number): number =>
   POLL_SECONDS[Math.min(checks, POLL_SECONDS.length - 1)] as number;
 
@@ -198,7 +202,7 @@ export async function refundUnmatched(
   const raw = event.payload['checks'];
   const checks = typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 ? raw : null;
 
-  const next = await deps.transaction((trx) => prepare(trx, ctx, intentId, checks));
+  const next = await deps.transaction((trx) => prepare(trx, ctx, intentId, checks, event.payload));
   if (next.kind === 'DONE') return;
 
   if (next.kind === 'CALL') {
@@ -267,14 +271,19 @@ async function prepare(
   ctx: TenantContext,
   intentId: string,
   checks: number | null,
+  payload: Readonly<Record<string, unknown>> = {},
 ): Promise<Next> {
   const { tenantId } = ctx;
   // Lock order as the payment booking (on-payment.ts): the transfer first, then the intent. One run
   // at a time per intent, and a booking or a match cannot slip in between.
   const known = await paymentFacts(trx, tenantId, intentId);
   if (!known || known.purpose !== 'TRANSFER') return { kind: 'DONE' };
-  const tLock = await sql<{ customer_id: string; payment_intent_id: string | null }>`
-    select customer_id, payment_intent_id from transfer.transfer
+  const tLock = await sql<{
+    customer_id: string;
+    payment_intent_id: string | null;
+    status: string;
+  }>`
+    select customer_id, payment_intent_id, status from transfer.transfer
     where id = ${known.purposeId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
   const transfer = tLock.rows[0];
   await lockIntentRow(trx, tenantId, intentId);
@@ -320,6 +329,19 @@ async function prepare(
   }
   // The money funds the transfer after all (booked meanwhile): nothing to refund.
   if (transfer.payment_intent_id === intentId) return { kind: 'DONE' };
+  // BR-RF-06 (OQ-87 j): no refund of any money tied to a frozen transfer. It stays in suspense and
+  // a person decides; nothing is queued again. The status is read under the transfer lock above.
+  if (transfer.status === 'FROZEN') {
+    alert('unmatched_refund.transfer_frozen', tenantId, intentId, { needsOps: true });
+    return { kind: 'DONE' };
+  }
+  // Held: wait for the decision and look again hourly. Released (or rejected and refunded), the
+  // refund goes out at the next look; frozen meanwhile, the check above stops it.
+  if (transfer.status === 'ON_HOLD') {
+    if (payload['held'] !== true) alert('unmatched_refund.transfer_on_hold', tenantId, intentId);
+    await send(trx, tenantId, intentId, { held: true }, UNMATCHED_HELD_RECHECK_SECONDS);
+    return { kind: 'DONE' };
+  }
   if ((await unmatchedLeft(trx, tenantId, intentId)) <= 0n) return { kind: 'DONE' }; // matched
   const source = await sourcePayment(trx, tenantId, intentId);
   if (!source?.providerPaymentId) {

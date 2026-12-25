@@ -65,6 +65,7 @@ async function ownRequoteRow(
   ctx: TenantContext,
   id: string,
   lock: boolean,
+  states: readonly TransferStatus[] = ['REQUOTE_REQUIRED'],
 ): Promise<Row> {
   const { rows } = await sql<Row>`
     select id, status, quote_id, send_minor::text as send_minor, send_currency,
@@ -77,7 +78,7 @@ async function ownRequoteRow(
   const t = rows[0];
   if (!t) throw new AppError('NOT_FOUND');
   // Fixed text: the customer is not told more about a state than they should know (rule 12).
-  if (t.status !== 'REQUOTE_REQUIRED') {
+  if (!states.includes(t.status)) {
     throw new AppError('INVALID_STATE_TRANSITION', { detail: 'there is no new rate to answer' });
   }
   return t;
@@ -177,11 +178,14 @@ export async function acceptRequote(
   });
 }
 
-/** POST /requote/refund: the customer chose their money back (07 §2 customerChoseRefund). */
+/**
+ * POST /requote/refund: the customer chose their money back (07 §1.2 customerChoseRefund), after a
+ * new rate or, C11-04, after paying less than the total (AWAITING_TOP_UP, BR-TR-13).
+ */
 export async function chooseRequoteRefund(ctx: TenantContext, id: string, run: Run): Promise<void> {
   if (!ctx.customerId) throw new AppError('FORBIDDEN');
   await run(async (trx) => {
-    await ownRequoteRow(trx, ctx, id, true);
+    await ownRequoteRow(trx, ctx, id, true, ['REQUOTE_REQUIRED', 'AWAITING_TOP_UP']);
     const moved = await advanceTransfer(
       trx,
       ctx,

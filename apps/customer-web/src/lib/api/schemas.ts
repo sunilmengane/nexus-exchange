@@ -127,7 +127,28 @@ export const customerTransferSchema = z.object({
 /** GET /v1/customer/transfers/{id}: the transfer, what was paid and its history (rule 12). */
 export const transferDetailSchema = customerTransferSchema.extend({
   total: moneySchema,
+  /** C11-02 tracking rows, from the quote snapshot (BR-TX-01). */
+  fee: moneySchema,
+  rate: rateSchema,
+  /** When it should arrive, while on its way; null otherwise (M15 "Expected by"). */
+  expectedBy: isoInstant.nullable(),
   timeline: z.array(z.object({ label: z.string(), at: isoInstant })),
+});
+
+/** GET /v1/customer/transfers/{id}/receipt (C11-03, M16, BR-TX-02): delivered transfers only. */
+export const receiptSchema = z.object({
+  id: z.uuid(),
+  ref: customerTransferSchema.shape.ref,
+  recipient: customerTransferSchema.shape.recipient,
+  send: moneySchema,
+  fee: moneySchema,
+  total: moneySchema,
+  /** What the ledger holds as paid in. */
+  paid: moneySchema,
+  rate: rateSchema,
+  receive: moneySchema,
+  payInMethod: z.enum(['OPEN_BANKING', 'CARD', 'WALLET']),
+  deliveredAt: isoInstant,
 });
 
 export const pageSchema = <T extends z.ZodType>(item: T) =>
@@ -163,6 +184,8 @@ export const corridorSchema = z.object({
 export const tenantConfigSchema = z.object({
   brandName: z.string().min(1),
   principalDisclosure: z.string().min(1),
+  /** BR-TX-02: the receipt names where to complain (tenant config, OQ-99). */
+  complaintsContact: z.string().min(1),
 });
 
 /** POST /v1/customer/transfers body (11 §3.2), subset used by W02. */
@@ -188,6 +211,7 @@ export type Recipient = z.infer<typeof recipientSchema>;
 export type Quote = z.infer<typeof quoteSchema>;
 export type CustomerTransfer = z.infer<typeof customerTransferSchema>;
 export type TransferDetail = z.infer<typeof transferDetailSchema>;
+export type Receipt = z.infer<typeof receiptSchema>;
 export type TransferAction = CustomerTransfer['actions'][number];
 export type Purpose = z.infer<typeof purposeSchema>;
 export type PayInMethod = z.infer<typeof payInMethodSchema>;

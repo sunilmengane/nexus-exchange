@@ -265,6 +265,10 @@ async function seed(admin: Kysely<unknown>) {
       // (mocks/screening.ts) and the mock name enquiry cannot return that name, so the demo's held
       // transfer uses this recipient, saved as verified. FAKE name and account number.
       [4, 'Test', 'Sanction', '058', 'GTBank', '0001234515', 'OTHER', false],
+      // P22-05 scene 3: the mock payout partner refuses any account ending 0013 (invalid account,
+      // OQ-102), so a transfer to this recipient fails at the bank and the customer can correct it
+      // or take a refund. FAKE name and account number (a valid GTBank NUBAN).
+      [5, 'Bola', 'Adebayo', '058', 'GTBank', '1000040013', 'FAMILY', false],
     ] as const;
     for (const [
       n,
