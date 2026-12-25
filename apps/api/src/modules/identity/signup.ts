@@ -283,6 +283,8 @@ export async function verifySignupCode(
 ): Promise<SignupProgress> {
   const tenantId = await tenantOf(deps.db, host);
   const ctx = system(tenantId);
+  // The outcome leaves withTenant before any refusal is thrown: a wrong try, the lock and their
+  // audit rows must commit (verifyOtp's contract), or codes could be guessed without limit.
   const result = await withTenant(deps.db, ctx, async (trx) => {
     if (!UUID.test(input.signupId)) return { outcome: 'WRONG' as const };
     const accountId = input.signupId;

@@ -267,6 +267,28 @@ describe('POST /v1/me/signup (C2-01)', () => {
     expect(((await b.json()) as { code: string }).code).toBe('CODE_INVALID');
   });
 
+  it('BR-SE-02 five wrong codes through the route leave the challenge LOCKED in the database, and the right code is then refused', async () => {
+    const email = mail('brute');
+    const res = await post('/v1/me/signup', form(email));
+    const { signupId } = (await res.json()) as { signupId: string };
+    const right = codeFrom(lastEmailTo(email)?.text);
+    const wrong = right === '000000' ? '111111' : '000000';
+    for (let i = 1; i <= 5; i += 1) {
+      expect(
+        (await post('/v1/me/verify-otp', { signupId, channel: 'EMAIL', code: wrong })).status,
+      ).toBe(422);
+    }
+    // The 422 answers came after the commit: the attempts and the lock are in the database.
+    const { rows } = await sql<{ status: string; attempts: number }>`
+      select status, attempts from identity.otp_challenge
+      where account_id = ${signupId} and channel = 'EMAIL' and purpose = 'SIGNUP'`.execute(admin);
+    expect(rows).toEqual([{ status: 'LOCKED', attempts: 5 }]);
+    const after = await post('/v1/me/verify-otp', { signupId, channel: 'EMAIL', code: right });
+    expect(after.status).toBe(422);
+    expect(((await after.json()) as { code: string }).code).toBe('CODE_LOCKED');
+    expect((await accountsFor(email))[0]?.status).toBe('INVITED');
+  });
+
   it('BR-SE-02 a resend within 60 s is refused; resending an unknown sign-up looks the same as success', async () => {
     const email = mail('resend');
     const res = await post('/v1/me/signup', form(email));
