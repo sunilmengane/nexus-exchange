@@ -11,11 +11,13 @@ import {
   createdTransferSchema,
   customerTransferSchema,
   pageSchema,
+  receiptSchema,
   transferDetailSchema,
   type CreatedTransfer,
   type CreateTransferRequest,
   type CustomerTransfer,
   type Page,
+  type Receipt,
   type TransferDetail,
 } from './schemas';
 
@@ -65,6 +67,16 @@ export async function getTransfer(id: string): Promise<TransferDetail | null> {
   if (res.status === 401) redirect('/login?ended=1');
   if (!res.ok) throw await refused(res);
   return transferDetailSchema.parse(await res.json());
+}
+
+/** C11-03: the receipt; null unless the transfer is this customer's and delivered (rule 12). */
+export async function getReceipt(id: string): Promise<Receipt | null> {
+  if (!process.env.NEXUS_API_URL) return getCustomerApi().getReceipt(id);
+  const res = await callApi(`/v1/customer/transfers/${encodeURIComponent(id)}/receipt`);
+  if (res.status === 404) return null;
+  if (res.status === 401) redirect('/login?ended=1');
+  if (!res.ok) throw await refused(res);
+  return receiptSchema.parse(await res.json());
 }
 
 const correctionIdsSchema = z.object({ data: z.array(z.object({ id: z.uuid() })) });

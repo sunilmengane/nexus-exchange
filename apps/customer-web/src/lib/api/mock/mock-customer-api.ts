@@ -4,6 +4,7 @@
 // money-moving POSTs honour Idempotency-Key (rule 5). State lives in memory per instance.
 import {
   convertFloor,
+  customerActionsFor,
   customerRecipientView,
   customerStatusView,
   toDecimalString,
@@ -19,6 +20,7 @@ import {
   pageSchema,
   profileSchema,
   quoteSchema,
+  receiptSchema,
   recipientSchema,
   tenantConfigSchema,
   transferDetailSchema,
@@ -122,7 +124,7 @@ export function createMockCustomerApi(options: { now?: () => Date } = {}): Custo
       send: moneyToWire(r.send),
       receive: moneyToWire(r.receive),
       createdAt: r.createdAt.toISOString(),
-      actions: fx.CUSTOMER_ACTIONS[r.status] ?? [],
+      actions: [...customerActionsFor(r.status)],
     };
   }
 
@@ -214,7 +216,33 @@ export function createMockCustomerApi(options: { now?: () => Date } = {}): Custo
           minor: record.send.minor + BigInt(fx.SAMPLE_FEE_GBP_MINOR),
           currency: 'GBP',
         }),
+        fee: moneyToWire({ minor: BigInt(fx.SAMPLE_FEE_GBP_MINOR), currency: 'GBP' }),
+        rate: fx.SAMPLE_RATE_GBP_NGN,
+        expectedBy: null,
         timeline: [{ label: t.customerStatus.label, at: t.createdAt }],
+      });
+    },
+
+    async getReceipt(id) {
+      const record = records.find((r) => r.id === id);
+      if (record?.status !== 'COMPLETED') return null;
+      const t = serialise(record);
+      const total = moneyToWire({
+        minor: record.send.minor + BigInt(fx.SAMPLE_FEE_GBP_MINOR),
+        currency: 'GBP',
+      });
+      return receiptSchema.parse({
+        id: t.id,
+        ref: t.ref,
+        recipient: t.recipient,
+        send: t.send,
+        fee: moneyToWire({ minor: BigInt(fx.SAMPLE_FEE_GBP_MINOR), currency: 'GBP' }),
+        total,
+        paid: total,
+        rate: fx.SAMPLE_RATE_GBP_NGN,
+        receive: t.receive,
+        payInMethod: 'OPEN_BANKING',
+        deliveredAt: t.createdAt,
       });
     },
 
@@ -282,7 +310,7 @@ export function createMockCustomerApi(options: { now?: () => Date } = {}): Custo
     async cancelTransfer(id) {
       const record = records.find((r) => r.id === id);
       if (!record) throw new ApiError('NOT_FOUND', 404, 'Transfer not found');
-      if (!(fx.CUSTOMER_ACTIONS[record.status] ?? []).includes('CANCEL')) {
+      if (!customerActionsFor(record.status).includes('CANCEL')) {
         throw new ApiError('ACTION_NOT_ALLOWED', 409, 'This transfer can no longer be cancelled');
       }
       record.status = 'CANCELLED';

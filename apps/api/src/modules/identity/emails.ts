@@ -69,3 +69,20 @@ export async function maskedAccountContact(
     lastLoginAt: row.last_login_at,
   };
 }
+
+/**
+ * P12-01 · Where to send one person a message about their own transfer: the account's email and
+ * phone (E.164), or null when the account is not active (a deactivated person is not written to,
+ * as with the auth codes). Inside the caller's transaction. Never logged, never shown to others.
+ */
+export async function accountContactForMessage(
+  trx: Transaction<unknown>,
+  accountId: string,
+): Promise<{ email: string; phone: string | null } | null> {
+  const { rows } = await sql<{ email_ci: string; phone_e164: string | null; status: string }>`
+    select email_ci, phone_e164, status from identity.user_account where id = ${accountId}`.execute(
+    trx,
+  );
+  const row = rows[0];
+  return row?.status === 'ACTIVE' ? { email: row.email_ci, phone: row.phone_e164 } : null;
+}

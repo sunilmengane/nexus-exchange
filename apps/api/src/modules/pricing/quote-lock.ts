@@ -139,3 +139,40 @@ export function currentCustomerRate(basis: RepriceBasis, rates: FxRates, now: Da
     tenantMarginBps: basis.tenantMarginBps,
   });
 }
+
+/** C11-02, C11-03 · What the customer was quoted (BR-TX-01, BR-TX-02): the snapshot's fee and rate. */
+export interface QuoteTerms {
+  readonly feeMinor: bigint;
+  readonly totalMinor: bigint;
+  /** Rc, the rate the customer got (NUMERIC as text, rule 1). */
+  readonly customerRate: string;
+  /** The corridor's latest delivery time after the money arrived (pricing.corridor.delivery_rules). */
+  readonly latestMinutes: number | null;
+}
+
+/** The quote snapshot of a transfer (the customer's own under RLS; workers pass the tenant). */
+export async function quoteTerms(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  quoteId: string,
+): Promise<QuoteTerms | null> {
+  const { rows } = await sql<{
+    fee: string;
+    total: string;
+    rate: string;
+    latest: number | string | null;
+  }>`
+    select q.fee_minor::text as fee, q.total_minor::text as total,
+           q.customer_rate::text as rate, c.delivery_rules->>'latestMinutes' as latest
+    from pricing.quote q join pricing.corridor c on c.id = q.corridor_id
+    where q.id = ${quoteId}::uuid and q.tenant_id = ${tenantId}::uuid`.execute(trx);
+  const q = rows[0];
+  if (!q) return null;
+  const latest = q.latest === null ? null : Number(q.latest);
+  return {
+    feeMinor: BigInt(q.fee),
+    totalMinor: BigInt(q.total),
+    customerRate: q.rate,
+    latestMinutes: latest !== null && Number.isInteger(latest) && latest > 0 ? latest : null,
+  };
+}

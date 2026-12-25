@@ -1,13 +1,20 @@
 // story: P22-03-T2, C8-02 · The consumer registry: every queue consumer the worker runs. Each
 // consumer is added with the story that needs it, together with its jobs.event_route rows
 // (migration).
-import type { CurrencyCode } from '@nexus/core';
+import {
+  TRANSFER_NOTICE_EVENTS,
+  transferNotice,
+  type CurrencyCode,
+  type NoticeChannel,
+} from '@nexus/core';
 import { sql, type Kysely, type Transaction } from '@nexus/db';
 import { withPlatform } from '@nexus/db/platform';
 import { randomUUID } from 'node:crypto';
 import {
   PROVIDER_EVENT_RECEIVED,
   cardPort,
+  messagingPorts,
+  type MessagingPorts,
   fxRatePort,
   fxTradePort,
   payoutPort,
@@ -42,7 +49,17 @@ import {
   type PayOutDeps,
   type PayoutPollRef,
   type RefundJobDeps,
+  transferNoticeFacts,
 } from '../modules/transfers';
+import { accountContactForMessage } from '../modules/identity';
+import { tenantBrandName } from '../modules/tenancy';
+import {
+  failUnsentNotices,
+  markNoticeFailed,
+  markNoticeSent,
+  queueTransferNotices,
+  type PendingNotice,
+} from '../modules/notifications';
 import { envKeyProvider, tenantKeyring, type TenantKeyring } from '../security';
 import { onTimer, TIMER_EVENT } from '../modules/jobs';
 import {
@@ -58,7 +75,7 @@ import {
   readSetting,
   type SettingsService,
 } from '../modules/platform-settings';
-import type { Consumer, HandleConsumer, RunConsumer } from './drain';
+import { MAX_READS, type Consumer, type HandleConsumer, type RunConsumer } from './drain';
 
 /**
  * A card payment funds (or releases) its transfer. A capture after the quote lock is priced from
@@ -473,6 +490,141 @@ export function refundCallbackConsumer(deps: RefundConsumerDeps): RunConsumer {
   };
 }
 
+/**
+ * P12-01 · 17 §1: the customer is told about their transfer (payment received, taking longer, action
+ * needed, failed at the bank, refund started and done, delivered). One transaction records the
+ * messages (once per event, channel and person) and claims them for this run (a lease, so an
+ * overlapping run sends nothing); then each is sent under its own reference and marked sent. A
+ * failed send fails the run, so the message comes back and only what was not sent is sent again; the
+ * last attempt the queue allows marks it FAILED with an alert. "Taking longer" is re-checked when it
+ * goes out: a transfer no longer on its way (delivered, refunded) is not told it is late.
+ */
+/** A message provider call gives up after this long, well inside the claim (rule 6). */
+export const NOTICE_SEND_TIMEOUT_MS = 30_000;
+
+/** A provider call that has not answered in `ms` counts as failed (it is retried under the same
+ *  reference, which the provider can dedupe). */
+function sendWithin<T>(call: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('NOTICE_SEND_TIMEOUT')), ms);
+    call.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error('NOTICE_SEND_FAILED'));
+      },
+    );
+  });
+}
+
+function noticeFailedAlert(tenantId: string, messageId: string, eventId: string): void {
+  // Ids only, never the address or the text (rule 11).
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      msg: 'customer message not sent',
+      alert: 'notify.failed',
+      tenantId,
+      messageId,
+      eventId,
+    }),
+  );
+}
+
+export function transferNoticeConsumer(deps: {
+  messaging: () => MessagingPorts;
+  sendTimeoutMs?: number;
+}): RunConsumer {
+  const timeoutMs = deps.sendTimeoutMs ?? NOTICE_SEND_TIMEOUT_MS;
+  return {
+    name: 'transfer.notify',
+    queue: 'q_notifications',
+    eventTypes: TRANSFER_NOTICE_EVENTS,
+    run: async (event, db) => {
+      const kind = transferNotice(event.event_type, event.payload);
+      const tenantId = event.tenant_id;
+      if (!kind || !tenantId) return;
+      const tx = <T>(fn: (trx: Transaction<unknown>) => Promise<T>) =>
+        withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn);
+      const nothing = { pending: [] as PendingNotice[], claimedElsewhere: false };
+      const { pending, claimedElsewhere } = await tx(async (trx) => {
+        const facts = await transferNoticeFacts(trx, tenantId, event.aggregate_id);
+        if (!facts) return nothing;
+        if (kind === 'takingLonger' && !facts.onItsWay) return nothing;
+        const person = await accountContactForMessage(trx, facts.accountId);
+        const brand = await tenantBrandName(trx, tenantId);
+        if (!person || !brand) return nothing; // nobody active to tell: nothing is recorded
+        const channelsOn: Record<NoticeChannel, boolean> = {
+          EMAIL: await readSetting(trx, 'notify.email'),
+          SMS: await readSetting(trx, 'notify.sms'),
+        };
+        return queueTransferNotices(trx, {
+          tenantId,
+          transferId: event.aggregate_id,
+          eventId: event.event_id,
+          kind,
+          brand,
+          ref: facts.ref,
+          total: facts.total,
+          receive: facts.receive,
+          person: { accountId: facts.accountId, ...person },
+          channelsOn,
+        });
+      });
+      const ports = pending.length > 0 ? deps.messaging() : null;
+      let failed = 0;
+      let lost = 0;
+      for (const notice of pending) {
+        if (!ports) break;
+        let sent: Awaited<ReturnType<typeof ports.email.send>>;
+        try {
+          sent = await sendWithin(
+            notice.channel === 'EMAIL'
+              ? ports.email.send(notice.message)
+              : ports.sms.send(notice.message),
+            timeoutMs,
+          );
+        } catch (error) {
+          failed += 1;
+          // The error class (or our timeout code) only: a provider's text can carry the address.
+          const label =
+            error instanceof Error
+              ? error.message === 'NOTICE_SEND_TIMEOUT'
+                ? 'NOTICE_SEND_TIMEOUT'
+                : error.name
+              : typeof error;
+          const final = await tx((trx) => markNoticeFailed(trx, notice, label, MAX_READS));
+          if (final) noticeFailedAlert(tenantId, notice.id, event.event_id);
+          continue;
+        }
+        // Outside the send's try: once the provider has the message, a failure to record it must not
+        // count as a failed send. The row stays SENDING until its claim runs out; the next run then
+        // sends it again under the same notify-<id> reference, which a live provider must dedupe on
+        // (OQ-98).
+        const marked = await tx((trx) => markNoticeSent(trx, notice, sent.providerMessageId)).catch(
+          () => false,
+        );
+        if (!marked) lost += 1; // overran the claim, or the record failed: the event comes back
+      }
+      // The event counts as handled only when every message of it is SENT or FAILED: otherwise the
+      // run fails and the queue brings the event back (then dead-letters it, see onDeadLetter).
+      if (failed > 0) throw new Error(`${failed} transfer notice(s) not sent`);
+      if (claimedElsewhere || lost > 0) throw new Error('transfer notice claimed by another run');
+    },
+    onDeadLetter: async (event, db) => {
+      const tenantId = event.tenant_id;
+      if (!tenantId) return;
+      const ids = await withPlatform(db, { actorType: 'SYSTEM', actorId: null }, (trx) =>
+        failUnsentNotices(trx, tenantId, event.event_id),
+      );
+      for (const id of ids) noticeFailedAlert(tenantId, id, event.event_id);
+    },
+  };
+}
+
 // The mock trade book lives as long as the worker instance.
 let workerTrades: FxTradePort | undefined;
 
@@ -505,6 +657,14 @@ const refundDeps: RefundConsumerDeps = {
   rates: () => (workerRates ??= fxRatePort(process.env.CONNECTOR_MODE)),
 };
 
+// One messaging adapter pair for the worker (mock: the outbox files of MOCK_OUTBOX_DIR).
+let workerMessaging: MessagingPorts | undefined;
+const messagingFromEnv = () =>
+  (workerMessaging ??= messagingPorts(
+    process.env.CONNECTOR_MODE,
+    process.env.MOCK_OUTBOX_DIR || undefined,
+  ));
+
 export const consumers: readonly Consumer[] = [
   paymentConsumer({ rates: () => (workerRates ??= fxRatePort(process.env.CONNECTOR_MODE)) }),
   cardCheckSchedulerConsumer(),
@@ -531,4 +691,5 @@ export const consumers: readonly Consumer[] = [
   refundExecuteConsumer(refundDeps),
   refundCallbackConsumer(refundDeps),
   unmatchedRefundConsumer({ card: cardFromEnv }),
+  transferNoticeConsumer({ messaging: messagingFromEnv }),
 ];

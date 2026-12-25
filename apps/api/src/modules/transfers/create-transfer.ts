@@ -9,10 +9,12 @@
 // Paying (pay-in) is the next step; the payment timeout is set from the create event (P4-03).
 import {
   AppError,
+  customerActionsFor,
   customerStatusView,
   transferReference,
   transferTransition,
   type CustomerStatusView,
+  type CustomerTransferAction,
   type Money,
   type TransferStatus,
 } from '@nexus/core';
@@ -46,15 +48,7 @@ const PAY_IN_SETTING = {
   WALLET: 'payin.walletpay',
 } as const;
 
-export type CustomerAction = 'PAY' | 'CANCEL' | 'ACCEPT_REQUOTE' | 'REFUND' | 'CORRECT_RECIPIENT';
-
-/** The 07 §1.2 moves a customer may start from each state (11 §5 Transfer.actions). */
-const CUSTOMER_ACTIONS: Partial<Record<TransferStatus, readonly CustomerAction[]>> = {
-  AWAITING_PAYMENT: ['PAY', 'CANCEL'],
-  REQUOTE_REQUIRED: ['ACCEPT_REQUOTE', 'REFUND'],
-  PAYOUT_FAILED: ['CORRECT_RECIPIENT', 'REFUND'],
-  RETURNED: ['CORRECT_RECIPIENT', 'REFUND'],
-};
+export type CustomerAction = CustomerTransferAction;
 
 /** Transfers in these states no longer count towards the 30-day allowance. */
 const NOT_COUNTED: readonly TransferStatus[] = ['CANCELLED', 'EXPIRED', 'REFUNDED'];
@@ -287,7 +281,7 @@ export async function createTransfer(
       send: json(snapshot.send),
       receive: json(snapshot.receive),
       createdAt: now.toISOString(),
-      actions: [...(CUSTOMER_ACTIONS[move.to] ?? [])],
+      actions: [...customerActionsFor(move.to)],
       quote,
       lockExpiresAt: snapshot.expiresAt.toISOString(),
     };
@@ -363,7 +357,7 @@ export async function cancelTransfer(
       send: { amountMinor: t.send_minor, currency: t.send_currency },
       receive: { amountMinor: t.receive_minor, currency: t.receive_currency },
       createdAt: t.created_at.toISOString(),
-      actions: [...(CUSTOMER_ACTIONS[move.to] ?? [])],
+      actions: [...customerActionsFor(move.to)],
     };
   });
 }
