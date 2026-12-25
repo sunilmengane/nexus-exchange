@@ -182,6 +182,16 @@ test('@journey d. a held transfer becomes a case; the MLRO rejects it; the custo
   // "Refund in progress" and "Refunded".
   await waitUntilRefunded(page, id);
   await saysNothingOfCompliance(page);
+  // Rule 12 (final review I-1): the history reads like a support cancel. "Processing", then the
+  // refund; never "Cancelled" before it.
+  const history = page.getByRole('list', { name: 'History' });
+  await expect(history.getByText('Refund in progress')).toBeVisible(WAIT);
+  await expect(history.getByText('Cancelled')).toHaveCount(0);
+  const labels = await history
+    .getByRole('listitem')
+    .locator('span.font-semibold')
+    .allTextContents();
+  expect(labels.slice(-3)).toEqual(['Processing', 'Refund in progress', 'Refunded']);
   const events = journalEvents(id);
   expect(events).not.toContain('PAYOUT_COMPLETED');
   expect(events.filter((e) => e === 'REFUND_SETTLED')).toHaveLength(1);

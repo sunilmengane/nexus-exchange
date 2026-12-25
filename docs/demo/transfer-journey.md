@@ -213,7 +213,8 @@ payment asks for the emailed code (**step-up**), as in scene 1: after **Pay Â£â€
    sanctions list: the transfer must not be paid.` and click **Reject and refund**. The case closes as
    **Rejected**. (No emailed code yet: OQ-90 d.)
 3. **Customer window:** **Refund in progress**, then about a minute later **Refunded**. The page never
-   says rejected, sanctions, compliance or case: only "Under review", then the refund. *Say: "The
+   says rejected, sanctions, compliance or case: only "Under review", then the refund. Its history
+   reads "Processing", "Refund in progress", "Refunded", like any cancel by support: never "Cancelled". *Say: "The
    customer is never told why (rule 12): telling him could tip off a criminal."*
 
 **Remaining limits and go-live blockers (scene 3).** Say these if asked; the full list, by owner, is in
