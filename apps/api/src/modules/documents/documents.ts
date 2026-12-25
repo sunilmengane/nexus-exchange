@@ -259,6 +259,7 @@ interface CurrentVersion {
   current_version: number;
   storage_path: string;
   size_bytes: number;
+  mime: string;
 }
 
 async function current(
@@ -269,7 +270,7 @@ async function current(
 ): Promise<CurrentVersion> {
   const { rows } = await sql<CurrentVersion>`
     select d.status, d.version as doc_version, v.id as version_id, d.current_version, v.storage_path,
-           v.size_bytes
+           v.size_bytes, v.mime
     from document.document d
     join document.document_version v on v.document_id = d.id and v.version = d.current_version
     where d.id = ${documentId} and d.owner_type = ${ownerType} and d.owner_id = ${ownerId}
@@ -364,4 +365,27 @@ export async function completeUpload(
     });
     return status;
   });
+}
+
+/**
+ * P9-01 · A file the API fetched itself (the ID provider's images), after recordUpload has recorded
+ * its document and version: the bytes go into `quarantine` and the document is completed like any
+ * upload (scan, then `documents`). Safe to call again after a crash: a document already past
+ * UPLOADED is only completed (or reported) again, never written twice.
+ */
+export async function storeFetchedFile(
+  storage: ObjectStoragePort,
+  scanner: MalwareScanPort,
+  ctx: TenantContext,
+  meta: AuditRequestMeta,
+  owner: { ownerType: OwnerType; ownerId: string },
+  documentId: string,
+  body: Uint8Array,
+  run: Run,
+): Promise<DocumentStatus> {
+  const before = await run((trx) => current(trx, owner.ownerType, owner.ownerId, documentId));
+  if (before.status === 'UPLOADED') {
+    await storage.put({ bucket: 'quarantine', path: before.storage_path, mime: before.mime, body });
+  }
+  return completeUpload(storage, scanner, ctx, meta, owner, documentId, run);
 }

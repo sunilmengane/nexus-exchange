@@ -100,3 +100,23 @@ export type {
 export { accountsPort } from './accounts';
 export { MOCK_ACCOUNTS_PROVIDER, mockAccounts, type MockAccounts } from './mocks/mock-accounts';
 export type { AccountTransaction, AccountsPort } from './ports/accounts';
+export { kycPort, type KycPortConfig } from './kyc';
+export {
+  MOCK_KYC_PROVIDER,
+  isMockKyc,
+  mockKyc,
+  signMockKycWebhook,
+  type MockKycPort,
+  type SignedKycWebhook,
+} from './mocks/mock-kyc';
+export {
+  KYC_LEVEL_BASIC,
+  KycWebhookSignatureError,
+  type KycAnswer,
+  type KycCreateApplicantRequest,
+  type KycDocumentImage,
+  type KycEvent,
+  type KycEventType,
+  type KycPort,
+  type KycResult,
+} from './ports/kyc';

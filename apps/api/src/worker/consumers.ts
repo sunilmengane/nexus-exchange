@@ -13,6 +13,11 @@ import { randomUUID } from 'node:crypto';
 import {
   PROVIDER_EVENT_RECEIVED,
   cardPort,
+  documentPorts,
+  kycPort,
+  MOCK_KYC_PROVIDER,
+  type DocumentPorts,
+  type KycPort,
   messagingPorts,
   type MessagingPorts,
   fxRatePort,
@@ -75,6 +80,7 @@ import {
   readSetting,
   type SettingsService,
 } from '../modules/platform-settings';
+import { copyApplicantDocuments, onKycEvent, type KycDecide } from '../modules/kyc';
 import { MAX_READS, type Consumer, type HandleConsumer, type RunConsumer } from './drain';
 
 /**
@@ -158,6 +164,38 @@ export function cardWebhookConsumer(deps: { card: () => CardPort }): RunConsumer
         },
         event,
       ),
+  };
+}
+
+/**
+ * P9-01: a verified ID provider webhook, stored once by the intake, is applied to its applicant
+ * (onKycEvent, one transaction), then the provider's images are copied into our documents. A failed
+ * copy fails the run, so the message comes back and only what is missing is copied.
+ */
+export function kycWebhookConsumer(deps: {
+  /** The provider whose events these are (known before any adapter is built). */
+  provider: string;
+  kyc: () => KycPort;
+  documents: () => DocumentPorts;
+  decide?: KycDecide;
+}): RunConsumer {
+  return {
+    name: 'kyc.webhook',
+    queue: 'q_payment_events',
+    eventTypes: [PROVIDER_EVENT_RECEIVED],
+    run: async (event, db) => {
+      if (event.payload['provider'] !== deps.provider) return;
+      const kyc = deps.kyc();
+      const transaction = <T>(fn: (trx: Transaction<unknown>) => Promise<T>) =>
+        withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn);
+      const { copy } = await onKycEvent(
+        { provider: kyc.provider, transaction, ...(deps.decide ? { decide: deps.decide } : {}) },
+        event,
+      );
+      if (!copy) return;
+      const { storage, scan } = deps.documents();
+      await copyApplicantDocuments({ kyc, storage, scan, transaction }, copy);
+    },
   };
 }
 
@@ -665,6 +703,21 @@ const messagingFromEnv = () =>
     process.env.MOCK_OUTBOX_DIR || undefined,
   ));
 
+// One ID provider adapter and one document store for the worker (mock: the same local webhook
+// secret as the API, and the files of MOCK_STORAGE_DIR).
+let workerKyc: KycPort | undefined;
+const kycFromEnv = () =>
+  (workerKyc ??= kycPort(process.env.CONNECTOR_MODE, {
+    mockWebhookSecret: process.env.MOCK_KYC_WEBHOOK_SECRET,
+  }));
+let workerDocuments: DocumentPorts | undefined;
+const documentsFromEnv = () =>
+  (workerDocuments ??= documentPorts(
+    process.env.CONNECTOR_MODE,
+    process.env.API_PUBLIC_URL || 'http://localhost:3002',
+    process.env.MOCK_STORAGE_DIR || undefined,
+  ));
+
 export const consumers: readonly Consumer[] = [
   paymentConsumer({ rates: () => (workerRates ??= fxRatePort(process.env.CONNECTOR_MODE)) }),
   cardCheckSchedulerConsumer(),
@@ -692,4 +745,5 @@ export const consumers: readonly Consumer[] = [
   refundCallbackConsumer(refundDeps),
   unmatchedRefundConsumer({ card: cardFromEnv }),
   transferNoticeConsumer({ messaging: messagingFromEnv }),
+  kycWebhookConsumer({ provider: MOCK_KYC_PROVIDER, kyc: kycFromEnv, documents: documentsFromEnv }),
 ];
