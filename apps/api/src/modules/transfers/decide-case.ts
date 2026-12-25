@@ -10,7 +10,8 @@
 // A corrected recipient's match (BR-TR-25, OQ-88 n: the case names the recipient version; the
 // transfer waits at FX_BOOKED) is the MLRO's, and only RELEASE decides it: its check is decided and
 // the worker is asked to pay, once. 07 has no reject or freeze move from FX_BOOKED, so those are
-// refused (a refund goes through the refund route: cancelBySupport).
+// refused. There is no refund or cancel for it yet either: until 07 gains a move for this case
+// (OQ-88 n, a go-live blocker), the MLRO can release it or leave the money held at FX_BOOKED.
 // The reason goes to the case, the case event and the audit events only: never to the transfer or
 // its history, which a customer's RLS can read (rule 12). The MLRO's moves are audited in the
 // platform log only, so the tenant's audit trail never shows a reject, a freeze or FROZEN.

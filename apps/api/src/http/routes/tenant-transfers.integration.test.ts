@@ -498,7 +498,8 @@ describe('search and damaged data (T3-01 review)', () => {
     (
       await sql<{ after: unknown; actor_id: string }>`
         select after, actor_id from audit.audit_event
-        where action = 'transfer.search' and actor_id = ${SUPPORT_A.account}`.execute(admin)
+        where action = 'transfer.search' and actor_id = ${SUPPORT_A.account}
+        order by id`.execute(admin)
     ).rows;
 
   it('a search is audited once with its result count and no query text; a plain list is not', async () => {
