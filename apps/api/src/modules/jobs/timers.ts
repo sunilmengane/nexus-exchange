@@ -111,6 +111,68 @@ const eventTenant = (event: unknown): string | null =>
 
 const QUEUE_NAME = /^q_[a-z0-9_]+$/;
 
+/** A dead-lettered message, as other modules may see it: ids, never the payload (rule 13). */
+export interface DeadMessageRef {
+  readonly messageId: number;
+  readonly tenantId: string;
+  readonly aggregateId: string;
+}
+
+/**
+ * The dead-lettered messages of one queue and some event types that have been dead for at least
+ * `minutes`, oldest first (OQ-75: the compliance replay sweep). Read-only; the caller replays one
+ * with requeueDeadMessage().
+ */
+export async function deadMessagesDue(
+  trx: Transaction<unknown>,
+  query: {
+    readonly queue: string;
+    readonly eventTypes: readonly string[];
+    readonly minutes: number;
+    readonly limit: number;
+  },
+): Promise<DeadMessageRef[]> {
+  const { rows } = await sql<{
+    msg_id: string;
+    tenant_id: string | null;
+    aggregate_id: string | null;
+  }>`
+    select msg_id::text, message->'event'->>'tenant_id' as tenant_id,
+           message->'event'->>'aggregate_id' as aggregate_id
+    from pgmq.q_q_dead
+    where message->>'queue' = ${query.queue}
+      and message->'event'->>'event_type' = any(${[...query.eventTypes]}::text[])
+      and enqueued_at <= now() - make_interval(mins => ${query.minutes})
+    order by msg_id limit ${query.limit}`.execute(trx);
+  return rows.flatMap((r) =>
+    r.tenant_id && r.aggregate_id
+      ? [{ messageId: Number(r.msg_id), tenantId: r.tenant_id, aggregateId: r.aggregate_id }]
+      : [],
+  );
+}
+
+/**
+ * Takes one message out of q_dead and sends it, untouched, to the queue it came from: the delete
+ * and the send are in the caller's transaction, so two callers cannot both find it and a failed
+ * send puts it back. Throws NOT_FOUND (not there) or INVALID_STATE_TRANSITION (not replayable).
+ */
+export async function requeueDeadMessage(
+  trx: Transaction<unknown>,
+  messageId: number,
+): Promise<{ queue: string; event: unknown }> {
+  const taken = await sql<{ message: DeadMessage }>`
+    delete from pgmq.q_q_dead where msg_id = ${messageId}::bigint returning message`.execute(trx);
+  const dead = taken.rows[0]?.message;
+  if (!dead) throw new AppError('NOT_FOUND');
+  const queue = dead.queue;
+  if (typeof queue !== 'string' || !QUEUE_NAME.test(queue) || queue === 'q_dead' || !dead.event) {
+    // Rolls the delete back: the message stays where Ops can see it.
+    throw new AppError('INVALID_STATE_TRANSITION', { detail: 'this message cannot be replayed' });
+  }
+  await sql`select pgmq.send(${queue}, ${JSON.stringify(dead.event)}::jsonb)`.execute(trx);
+  return { queue, event: dead.event };
+}
+
 /**
  * OQ-75: moves one message from q_dead back to the queue it came from, once. The delete of the
  * dead message and the send are one transaction: two Ops people replaying at once cannot both
@@ -132,16 +194,7 @@ export async function replayDeadLetter(
   if (!Number.isSafeInteger(messageId) || messageId <= 0) throw new AppError('NOT_FOUND');
 
   await withPlatform(db, { actorType: 'PLATFORM_STAFF', actorId: ctx.actorId }, async (trx) => {
-    const taken = await sql<{ message: DeadMessage }>`
-      delete from pgmq.q_q_dead where msg_id = ${messageId}::bigint returning message`.execute(trx);
-    const dead = taken.rows[0]?.message;
-    if (!dead) throw new AppError('NOT_FOUND');
-    const queue = dead.queue;
-    if (typeof queue !== 'string' || !QUEUE_NAME.test(queue) || queue === 'q_dead' || !dead.event) {
-      // Rolls the delete back: the message stays where Ops can see it.
-      throw new AppError('INVALID_STATE_TRANSITION', { detail: 'this message cannot be replayed' });
-    }
-    await sql`select pgmq.send(${queue}, ${JSON.stringify(dead.event)}::jsonb)`.execute(trx);
+    const { queue, event } = await requeueDeadMessage(trx, messageId);
     await recordPlatformAudit(
       trx as Transaction<AuditDb>,
       { actorType: 'PLATFORM_STAFF', actorId: ctx.actorId },
@@ -154,7 +207,7 @@ export async function replayDeadLetter(
         action: 'jobs.dead_letter_replay',
         targetType: 'dead_letter',
         targetId: String(messageId),
-        after: { queue, tenantId: eventTenant(dead.event) },
+        after: { queue, tenantId: eventTenant(event) },
         reason: why,
       },
     );

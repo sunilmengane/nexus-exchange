@@ -163,6 +163,14 @@
 | `refund.maker_checker_threshold_gbp` | A refund above this needs a second approver | money (GBP) | £1,000.00 | Reason + 2nd approver | All tenants | **Added** (P6-04): BR-RF-08. Any other currency is always treated as above it (no rate source in the refund path) |
 | `refund.fee_refund_after_fx` | A customer-side refund after the currency was bought also refunds the fee | bool | On **Placeholder** | Reason + 2nd approver | All tenants | **Added** (P6-04): BR-RF-02, BR-RF-05, OQ-17 (stated default: fee refunded); Finance to confirm (OQ-86) |
 
+### 2.15 Compliance cases (`comp`)
+
+| Key | Setting | Type | Default | Change control | Scope | Spec notes |
+|-----|---------|------|---------|----------------|-------|-----------|
+| `comp.sla_first_line_hours` | Hours a first-line reviewer has to decide a held transfer before an alert | int (hours, 1 to 168) | 24 **Placeholder** | Confirm | All tenants | **Added** (P8-03): 04b T4-03 names an SLA timer but no value; OQ-90 |
+| `comp.sla_mlro_hours` | Hours the MLRO has to decide a case before an alert | int (hours, 1 to 336) | 72 **Placeholder** | Confirm | All tenants | **Added** (P8-03): OQ-90 |
+| `comp.screening_replay_minutes` | Minutes after a screening was dead-lettered before the system replays it, once | int (minutes, 5 to 1440) | 30 **Placeholder** | Confirm | All tenants | **Added** (P8-03): OQ-75, OQ-90 |
+
 ## 3. Settings that live elsewhere
 - Provider keys, webhooks, sandbox/live, failover order: **S15 Integrations** ([12 §9](12-integrations.md)).
 - Corridor-level overrides (quote lock, margin floor/cap, limits, delivery times): **S07/S08**.

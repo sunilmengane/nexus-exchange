@@ -17,7 +17,7 @@ import {
   releaseHold,
   startRefund,
 } from '../../modules/transfers';
-import { screeningDecidable } from '../../modules/compliance';
+import { firstLineCaseOpen, screeningDecidable } from '../../modules/compliance';
 import { tenantComplianceMode } from '../../modules/tenancy';
 import { requirePermission, tenantContextOf } from '../auth';
 import type { AppEnv } from '../context';
@@ -392,9 +392,13 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
         actor.permissions.has(REFUND_PERMISSION),
       );
       // Offer RELEASE only for a hold a person can decide (complete, undecided match; BR-TR-20).
+      // ... and only while its case is with the first line (an escalated case is the MLRO's, P8-03).
       if (
         found?.actions.includes('RELEASE') &&
-        !(await screeningDecidable(trx, ctx.tenantId, id))
+        !(
+          (await screeningDecidable(trx, ctx.tenantId, id)) &&
+          (await firstLineCaseOpen(trx, ctx.tenantId, id))
+        )
       ) {
         found.actions = found.actions.filter((a) => a !== 'RELEASE');
       }
@@ -443,14 +447,17 @@ export function registerTenantTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: Te
             const keys = await deps.keyring.forTenant(trx, ctx.tenantId);
             // Own tenant only (RLS and the tenant filter): another tenant's id is a plain 404.
             if (!(await getTenantTransfer(trx, keys, ctx, id))) throw new AppError('NOT_FOUND');
-            if (!(await screeningDecidable(trx, ctx.tenantId, id))) {
+            if (
+              !(await screeningDecidable(trx, ctx.tenantId, id)) ||
+              !(await firstLineCaseOpen(trx, ctx.tenantId, id))
+            ) {
               throw new AppError('INVALID_STATE_TRANSITION');
             }
             // Everything is checked: spend the step-up token (rolled back with the rest on any failure).
             await check(trx);
             // Checks the staff actor and reason, decides the screening match, moves the transfer and
             // writes the history, the outbox event the worker continues from, and the audit event.
-            await releaseHold(trx, ctx, id, reason);
+            await releaseHold(trx, { ...ctx, permissions: actor.permissions }, id, reason);
             return getTenantTransfer(
               trx,
               keys,

@@ -259,6 +259,8 @@ afterAll(async () => {
   for (const table of [
     'identity.step_up_challenge',
     'payout.payout_attempt',
+    'compliance.case_event',
+    'compliance.case',
     'compliance.transfer_check',
     'transfer.transfer_status_history',
     'transfer.transfer',
@@ -633,6 +635,10 @@ describe('POST /v1/tenant/transfers/{id}/release (T3-03)', () => {
       await sql`update compliance.transfer_check set decided_by = ${ADMIN_A.account},
                 decision_reason = 'Earlier decision' where transfer_id = ${id}`.execute(admin);
     }
+    // P8-03: a hold is a case; the first line has it.
+    await sql`insert into compliance.case (tenant_id, transfer_id, transfer_ref, source, level, sla_due_at)
+              values (${TENANT_A}, ${id}, ${refs[id] ?? ''}, 'SCREENING_HIT', 'FIRST_LINE',
+                now() + interval '24 hours')`.execute(admin);
     return id;
   }
   const rawRelease = (

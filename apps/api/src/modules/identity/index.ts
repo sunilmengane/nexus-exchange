@@ -23,3 +23,4 @@ export {
   type StepUpSummary,
   type VerifyOutcome,
 } from './step-up';
+export { platformStaffHolds } from './platform-staff';
