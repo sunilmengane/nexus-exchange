@@ -46,7 +46,9 @@ const TABLE: ReadonlyArray<readonly [string, readonly S[], readonly S[]]> = [
   ['refunded', ['REFUND_PENDING'], ['REFUNDED']],
   // A refund the provider rejected: back to paid, Ops decides what next (BR-RF-06).
   ['refundRejected', ['REFUND_PENDING'], PAID],
-  ['chargebackOpened', [...PAID, 'REFUNDED'], ['CHARGEBACK_OPEN']],
+  // P6-02: a chargeback can also arrive while our refund of an unmatched capture is pending; it is
+  // recorded, and the refund then never goes out (the payer would be paid back twice).
+  ['chargebackOpened', [...PAID, 'REFUND_PENDING', 'REFUNDED'], ['CHARGEBACK_OPEN']],
   ['chargebackWon', ['CHARGEBACK_OPEN'], ['CHARGEBACK_WON']],
   ['chargebackLost', ['CHARGEBACK_OPEN'], ['CHARGEBACK_LOST']],
 ];

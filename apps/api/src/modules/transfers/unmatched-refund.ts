@@ -8,7 +8,9 @@
 //   2. the acquirer, outside any transaction, with the deterministic reference RF-U-{intentId}.
 //   3. one transaction: the answer. Accepted or no answer -> a poll message asks the acquirer by OUR
 //      reference (CardPort.getRefund); settled -> Dr REFUND_PAYABLE / Cr where the money came in,
-//      once. Refused for certain -> Ops is alerted with the next attempt number; a person decides.
+//      once, under the intent lock (as the callback). Refused for certain -> Ops is alerted with the
+//      next attempt number; a person decides.
+// A chargeback opened before step 1 (CHARGEBACK_OPEN) means nothing is sent: Ops is alerted.
 // Only a capture that belongs to the transfer's own customer is refunded here. Every message is a
 // queued, delayed pgmq message (rule 6), the first one due when the holding period ends.
 import { RefundRejection, addBusinessDays } from '@nexus/core';
@@ -95,7 +97,21 @@ export async function scheduleUnmatchedRefund(
   await send(trx, tenantId, intentId, {}, (due.getTime() - now.getTime()) / 1000);
 }
 
-/** The refund was paid: the payable is cleared and the intent is REFUNDED. Once; a repeat is a no-op. */
+/** One settle at a time per intent: the callback and the poll take the same row lock first. */
+async function lockIntentRow(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  intentId: string,
+): Promise<void> {
+  await sql`select 1 from payment.payment_intent
+    where id = ${intentId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
+}
+
+/**
+ * The refund was paid: the payable is cleared and the intent is REFUNDED. Once; a repeat is a no-op.
+ * The caller holds the intent lock (lockIntentRow). A chargeback opened after our refund went out
+ * leaves the intent CHARGEBACK_OPEN: the payer may be paid back twice, so Ops hears of it.
+ */
 async function settleUnmatched(
   trx: Transaction<unknown>,
   ctx: TenantContext,
@@ -103,6 +119,10 @@ async function settleUnmatched(
 ): Promise<void> {
   await postUnmatchedRefundSettled(trx, ctx, intentId);
   await markIntentRefunded(trx, ctx, intentId);
+  const intent = await paymentFacts(trx, ctx.tenantId, intentId);
+  if (intent?.status === 'CHARGEBACK_OPEN') {
+    alert('unmatched_refund.chargeback_after_refund', ctx.tenantId, intentId, { needsOps: true });
+  }
 }
 
 /**
@@ -119,8 +139,7 @@ export async function applyUnmatchedRefundCallback(
   const tenantId = await intentTenant(trx, intentId);
   if (!tenantId) return;
   const ctx = SYSTEM(tenantId);
-  await sql`select 1 from payment.payment_intent
-    where id = ${intentId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
+  await lockIntentRow(trx, tenantId, intentId);
   const intent = await paymentFacts(trx, tenantId, intentId);
   const posted = await LedgerService.journalByKey(
     trx,
@@ -132,8 +151,12 @@ export async function applyUnmatchedRefundCallback(
   }
   if (await LedgerService.journalByKey(trx, tenantId, `UNMATCHED_REFUND_SETTLED:${intentId}`))
     return;
+  // No amount to compare: nothing is settled on its word; the poll asks the acquirer and settles.
+  if (!amount) {
+    return alert('unmatched_refund.callback_no_amount', tenantId, intentId, { needsOps: true });
+  }
   const owed = await owedOn(trx, tenantId, intentId, intent.amount.currency);
-  if (amount && (amount.minor !== owed || amount.currency !== intent.amount.currency)) {
+  if (amount.minor !== owed || amount.currency !== intent.amount.currency) {
     return alert('unmatched_refund.callback_amount_mismatch', tenantId, intentId, {
       needsOps: true,
     });
@@ -217,6 +240,8 @@ export async function refundUnmatched(
   }
   await deps.transaction(async (trx) => {
     if (answer === 'SETTLED') {
+      // The same lock as the callback: whichever settles second finds it settled.
+      await lockIntentRow(trx, tenantId, intentId);
       await settleUnmatched(trx, ctx, intentId);
       return;
     }
@@ -252,8 +277,7 @@ async function prepare(
     select customer_id, payment_intent_id from transfer.transfer
     where id = ${known.purposeId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
   const transfer = tLock.rows[0];
-  await sql`select 1 from payment.payment_intent
-    where id = ${intentId}::uuid and tenant_id = ${tenantId}::uuid for update`.execute(trx);
+  await lockIntentRow(trx, tenantId, intentId);
   const intent = await paymentFacts(trx, tenantId, intentId);
   if (!intent) return { kind: 'DONE' };
 
@@ -275,6 +299,12 @@ async function prepare(
   if (checks !== null) return { kind: 'DONE' };
 
   // First run: everything is checked again under the lock.
+  // The payer's bank charged it back while the refund waited: the money is going back that way, so
+  // a refund as well would pay the payer twice. Nothing is sent; Ops reconciles the suspense money.
+  if (intent.status === 'CHARGEBACK_OPEN') {
+    alert('unmatched_refund.chargeback_open', tenantId, intentId, { needsOps: true });
+    return { kind: 'DONE' };
+  }
   if (
     intent.status !== 'CAPTURED' &&
     intent.status !== 'SETTLED' &&

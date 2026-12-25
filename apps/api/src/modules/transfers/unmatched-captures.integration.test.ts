@@ -11,7 +11,8 @@ import { encryptField, ensureTenantDataKey, envKeyProvider, tenantKeyring } from
 import type { CardPort, CardRefundLookup, CardRefundRequest } from '../integrations';
 import { onPaymentEvent, type PaymentEvent } from './on-payment';
 import { postUnmatchedFunds } from './suspense-postings';
-import { hasLivePayment, cancelOpenPayments } from '../payments';
+import { applyCardEvent, hasLivePayment, cancelOpenPayments } from '../payments';
+import { onTransferTimer } from './transfer-timer';
 import { refundCallbackConsumer } from '../../worker/consumers';
 import {
   applyUnmatchedRefundCallback,
@@ -71,17 +72,25 @@ const card = {
 const deps: UnmatchedRefundDeps = { card, transaction: run };
 
 /** A transfer waiting for payment, with its locked quote. */
-async function created(status = 'AWAITING_PAYMENT'): Promise<string> {
-  const quote = randomUUID();
+async function created(
+  status = 'AWAITING_PAYMENT',
+  opts: { lockEnded?: boolean; quote?: string } = {},
+): Promise<string> {
+  const quote = opts.quote ?? randomUUID();
+  // A lock that has ended: locked 16 minutes ago for 15 minutes.
+  const lockedAt = opts.lockEnded ? sql`now() - interval '16 minutes'` : sql`now()`;
+  const lockEnds = opts.lockEnded
+    ? sql`now() - interval '1 minute'`
+    : sql`now() + interval '15 minutes'`;
   const id = randomUUID();
   await sql`insert into pricing.quote (id, tenant_id, customer_id, corridor_id, type, send_minor,
       send_currency, receive_minor, receive_currency, mode, provider_rate, customer_rate,
       client_margin_bps, tenant_margin_bps, mid_stale, client_fee_minor, cost_recovery_minor,
       tenant_fee_minor, fee_minor, total_minor, tenant_fx_revenue_minor, client_fx_revenue_minor,
-      client_fee_share_minor, base_pricing_id, locked_at, expires_at)
+      client_fee_share_minor, base_pricing_id, locked_at, expires_at, created_at)
     values (${quote}, ${T}, ${C}, ${CORRIDOR}, 'LOCKED', 50000, 'GBP', 98800000, 'NGN', 'SEND',
       1994, 1976, 50, 40, true, 300, 200, 0, 300, 50300, 201, 251, 100, ${PRICING},
-      now(), now() + interval '15 minutes')`.execute(admin);
+      ${lockedAt}, ${lockEnds}, ${lockedAt})`.execute(admin);
   const ref = `NX-261216-${Array.from({ length: 6 }, () => '0123456789'[randomInt(10)]).join('')}`;
   await sql`insert into transfer.transfer (id, tenant_id, customer_id, ref, corridor_id, status,
       last_event, quote_id, purpose, send_minor, send_currency, fee_minor, total_minor,
@@ -500,7 +509,10 @@ describe('the unmatched refund job (rule 7)', () => {
     const intent = await stray();
     await sql`select 1`.execute(admin);
     const { matchSuspense } = await import('./suspense-postings');
+    expect(await intentStatus(intent)).toBe('REFUND_PENDING');
     await run((trx) => matchSuspense(trx, system, intent, { kind: 'WALLET', customerId: C }));
+    // No longer on its way back to the payer: refundRejected, back to where it was (CAPTURED).
+    expect(await intentStatus(intent)).toBe('CAPTURED');
     await job(intent);
     expect(acquirer.refunds).toEqual([]);
     expect(await journalCount(intent, 'UNMATCHED_REFUND_OWED')).toBe('0');
@@ -592,5 +604,133 @@ describe('the transfer does not hang on money that is in suspense (I3), and the 
     );
     expect(alertNames()).toContain('unmatched_refund.callback_amount_mismatch');
     expect(await journalCount(intent, 'UNMATCHED_REFUND_SETTLED')).toBe('0');
+  });
+
+  it('an RF-U- callback with no amount alerts and settles nothing; the poll settles it', async () => {
+    const id = await created();
+    await sql`update transfer.transfer set status = 'CANCELLED', last_event = 'cancel',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+    const intent = await captured(id);
+    await capture(intent);
+    await job(intent);
+    await run((trx) => applyUnmatchedRefundCallback(trx, `RF-U-${intent}`));
+    expect(logs()).toContainEqual(
+      expect.objectContaining({ alert: 'unmatched_refund.callback_no_amount', needsOps: true }),
+    );
+    expect(await journalCount(intent, 'UNMATCHED_REFUND_SETTLED')).toBe('0');
+    expect(await intentStatus(intent)).toBe('REFUND_PENDING');
+    acquirer.lookup = 'SETTLED';
+    await job(intent, { checks: 0 });
+    expect(await journalCount(intent, 'UNMATCHED_REFUND_SETTLED')).toBe('1');
+    expect(await intentStatus(intent)).toBe('REFUNDED');
+    await everyJournalBalances();
+  });
+
+  it('the poll settles under the intent lock: a callback settling at the same moment is waited for, never doubled', async () => {
+    const id = await created();
+    await sql`update transfer.transfer set status = 'CANCELLED', last_event = 'cancel',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+    const intent = await captured(id);
+    await capture(intent);
+    await job(intent);
+    acquirer.lookup = 'SETTLED';
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let callbackDone!: () => void;
+    const settledInCallback = new Promise<void>((r) => (callbackDone = r));
+    // The callback settles and holds its transaction open; the poll arrives meanwhile.
+    const callback = run(async (trx) => {
+      await applyUnmatchedRefundCallback(trx, `RF-U-${intent}`, { minor: 50300n, currency: 'GBP' });
+      callbackDone();
+      await gate;
+    });
+    await settledInCallback;
+    const poll = job(intent, { checks: 0 });
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+    await callback;
+    await expect(poll).resolves.toBeUndefined();
+    expect(await journalCount(intent, 'UNMATCHED_REFUND_SETTLED')).toBe('1');
+    expect(await intentStatus(intent)).toBe('REFUNDED');
+    await everyJournalBalances();
+  });
+});
+
+describe('a chargeback while the unmatched refund waits (review round 2, I1)', () => {
+  it('EC-PI-05 a chargeback that arrives before the refund job runs means no refund is sent', async () => {
+    const id = await created();
+    await sql`update transfer.transfer set status = 'CANCELLED', last_event = 'cancel',
+      version = version + 1 where id = ${id}::uuid`.execute(admin);
+    const intent = await captured(id);
+    await capture(intent);
+    expect(await intentStatus(intent)).toBe('REFUND_PENDING');
+    // The payer's bank charges it back: the money is going back that way already.
+    const result = await run((trx) =>
+      applyCardEvent(trx, system, 'mock-card', {
+        type: 'payment.chargeback',
+        eventId: randomUUID(),
+        providerPaymentId: `pp-${intent}`,
+        reference: intent,
+        amount: { minor: TOTAL, currency: 'GBP' },
+        reasonCode: '10.4',
+      }),
+    );
+    expect(result).toBe('APPLIED');
+    expect(await intentStatus(intent)).toBe('CHARGEBACK_OPEN');
+    await job(intent);
+    expect(acquirer.refunds).toEqual([]);
+    expect(await journalCount(intent, 'UNMATCHED_REFUND_OWED')).toBe('0');
+    expect(logs()).toContainEqual(
+      expect.objectContaining({ alert: 'unmatched_refund.chargeback_open', needsOps: true }),
+    );
+    expect(await suspenseLeft(intent)).toBe(50300n);
+    await everyJournalBalances();
+  });
+});
+
+describe('the payment timer fires between a capture and its handling (review round 2, I2)', () => {
+  const timer = (transferId: string) =>
+    run((trx) =>
+      onTransferTimer(trx, {
+        tenantId: T,
+        transferId,
+        kind: 'PAYMENT_TIMEOUT',
+        status: 'AWAITING_PAYMENT',
+        attempt: 0,
+      }),
+    );
+  const timers = async (transferId: string) =>
+    (
+      await sql<{ n: number }>`select count(*)::int as n from pgmq.q_q_transfer_steps
+        where message->>'aggregate_id' = ${transferId}
+          and message->>'event_type' = 'transfer.timer'`.execute(admin)
+    ).rows[0]?.n;
+
+  it('a wrong-amount capture seen by the timer before it is handled: the timer comes back, and the handling expires the transfer', async () => {
+    const quote = randomUUID();
+    const id = await created('AWAITING_PAYMENT', { lockEnded: true, quote });
+    const intent = await captured(id, { amount: TOTAL - 1n });
+    // The timer sees money taken and does not expire the transfer; it checks again later.
+    await timer(id);
+    expect(await transfer(id)).toMatchObject({ status: 'AWAITING_PAYMENT' });
+    expect(await timers(id)).toBe(1);
+    // The payment consumer handles the capture: refunded, and the transfer it never funded expires.
+    await capture(intent);
+    expect(await intentStatus(intent)).toBe('REFUND_PENDING');
+    expect(await transfer(id)).toMatchObject({ status: 'EXPIRED' });
+    const q = await sql<{ status: string }>`
+      select status from pricing.quote where id = ${quote}::uuid`.execute(admin);
+    expect(q.rows[0]?.status).toBe('EXPIRED');
+    // The timer's later check finds nothing to do.
+    await timer(id);
+    expect(await transfer(id)).toMatchObject({ status: 'EXPIRED' });
+    await everyJournalBalances();
+  });
+
+  it('the handling leaves a transfer whose lock has not ended waiting for payment', async () => {
+    const id = await created();
+    const intent = await captured(id, { amount: TOTAL - 1n });
+    await capture(intent);
+    expect(await transfer(id)).toMatchObject({ status: 'AWAITING_PAYMENT', version: 0 });
   });
 });

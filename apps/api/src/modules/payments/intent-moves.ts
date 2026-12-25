@@ -120,3 +120,24 @@ export async function markIntentRefunded(
   if (!intent || intent.status !== 'REFUND_PENDING') return;
   await moveIntent(trx, ctx, intent, 'refunded', 'REFUNDED');
 }
+
+/**
+ * P6-02: unmatched money that was on its way back was matched by Ops instead (matchSuspense): the
+ * refund is withdrawn, REFUND_PENDING back to where the intent was before (CAPTURED or SETTLED, the
+ * `refundRejected` event). Any other state is left alone; a repeat is a no-op.
+ */
+export async function markIntentRefundWithdrawn(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  intentId: string,
+): Promise<void> {
+  const intent = await lockIntent(trx, intentId);
+  if (!intent || intent.status !== 'REFUND_PENDING') return;
+  const { rows } = await sql<{ from_status: string | null }>`
+    select from_status from payment.payment_intent_status_history
+    where payment_intent_id = ${intentId}::uuid and tenant_id = ${ctx.tenantId}::uuid
+      and to_status = 'REFUND_PENDING'
+    order by id desc limit 1`.execute(trx);
+  const back = rows[0]?.from_status === 'SETTLED' ? 'SETTLED' : 'CAPTURED';
+  await moveIntent(trx, ctx, intent, 'refundRejected', back);
+}

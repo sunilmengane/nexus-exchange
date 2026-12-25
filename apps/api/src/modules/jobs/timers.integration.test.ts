@@ -272,6 +272,41 @@ describe('transfer timers (P4-03)', () => {
     await work();
     expect((await transfer(id))?.status).toBe('AWAITING_PAYMENT');
     expect(await intents(id)).toEqual(['CAPTURED']);
+    // P6-02: the timer comes back later, in case that payment turns out not to fund the transfer.
+    const again = await sql<{ payload: Record<string, unknown> }>`
+      select message->'payload' as payload from pgmq.q_q_transfer_steps
+      where message->>'aggregate_id' = ${id} and message->>'event_type' = 'transfer.timer'
+        and read_ct = 0`.execute(admin);
+    expect(again.rows.map((r) => r.payload)).toEqual([
+      { kind: 'PAYMENT_TIMEOUT', status: 'AWAITING_PAYMENT', attempt: 1 },
+    ]);
+  });
+
+  it('P6-02 a payment timer that keeps finding an unapplied payment stops coming back and alerts Ops', async () => {
+    const { id } = await newTransfer();
+    await pay(id, '4242424242424242');
+    const errors = vi.mocked(console.error);
+    errors.mockClear();
+    await withPlatform(platform, SYSTEM, (trx) =>
+      scheduleTimer(trx, {
+        transferId: id,
+        tenantId: T,
+        kind: 'PAYMENT_TIMEOUT',
+        runAt: new Date(Date.now() - 1000),
+        status: 'AWAITING_PAYMENT',
+        attempt: 12,
+      }),
+    );
+    await work();
+    expect((await transfer(id))?.status).toBe('AWAITING_PAYMENT');
+    const pending = await sql<{ n: number }>`
+      select count(*)::int as n from pgmq.q_q_transfer_steps
+      where message->>'aggregate_id' = ${id} and message->>'event_type' = 'transfer.timer'
+        and read_ct = 0`.execute(admin);
+    expect(pending.rows[0]?.n).toBe(0);
+    expect(errors.mock.calls.map((c) => JSON.parse(String(c[0]))['alert'])).toContain(
+      'transfer.payment_timeout_stuck',
+    );
   });
 
   it('a timer message delivered twice moves the transfer once', async () => {

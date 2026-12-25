@@ -31,7 +31,7 @@ export {
   type CardWebhookDeps,
   type ProviderEventMessage,
 } from './card-webhook';
-export { markIntentRefunded, markIntentRefunding } from './intent-moves';
+export { markIntentRefundWithdrawn, markIntentRefunded, markIntentRefunding } from './intent-moves';
 export { cancelOpenPayments, type CancelledPayments } from './cancel-payments';
 export {
   attachApproval,

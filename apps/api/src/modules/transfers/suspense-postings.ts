@@ -8,7 +8,7 @@ import { LedgerRejection, RefundRejection, type CurrencyCode } from '@nexus/core
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import { customerInTenant } from '../customers';
 import { LedgerService } from '../ledger';
-import { paymentFacts } from '../payments';
+import { markIntentRefundWithdrawn, paymentFacts } from '../payments';
 
 /** 10 §2: the ledger's provider code, e.g. mock-card -> MOCK_CARD. */
 const providerCode = (provider: string) => provider.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
@@ -200,7 +200,7 @@ export async function matchSuspense(
       customerId: target.customerId,
     });
   }
-  return LedgerService.postPlatform(trx, {
+  const journalId = await LedgerService.postPlatform(trx, {
     idempotencyKey: key,
     eventType: 'SUSPENSE_MATCHED',
     tenantId,
@@ -211,6 +211,9 @@ export async function matchSuspense(
       { account: to, side: 'CREDIT', amountMinor: left, currency },
     ],
   });
+  // P6-02: matched, so no longer on its way back to the payer (REFUND_PENDING -> CAPTURED/SETTLED).
+  await markIntentRefundWithdrawn(trx, ctx, intentId);
+  return journalId;
 }
 
 /** What suspense still holds for an intent (credits less debits). Platform work, same transaction. */

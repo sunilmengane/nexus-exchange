@@ -36,10 +36,20 @@ describe('payment intent state machine (07 §2)', () => {
     expect(canTransitionPaymentIntent('REFUND_PENDING', 'refundRejected', 'CAPTURED')).toBe(true);
   });
 
+  it('P6-02 a chargeback while a refund is pending opens the chargeback (the refund must not go out too)', () => {
+    expect(
+      canTransitionPaymentIntent('REFUND_PENDING', 'chargebackOpened', 'CHARGEBACK_OPEN'),
+    ).toBe(true);
+    expect(providerEventOutcome('REFUND_PENDING', 'chargebackOpened', 'CHARGEBACK_OPEN')).toBe(
+      'APPLY',
+    );
+  });
+
   it('lists each (from, to) pair once for the database guard', () => {
     const keys = PAYMENT_INTENT_MOVES.map(([f, t]) => `${f}>${t}`);
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys).toContain('CREATED>CAPTURED');
+    expect(keys).toContain('REFUND_PENDING>CHARGEBACK_OPEN');
   });
 });
 

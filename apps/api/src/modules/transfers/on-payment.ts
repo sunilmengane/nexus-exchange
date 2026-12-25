@@ -31,7 +31,7 @@ import {
   type PaymentFacts,
 } from '../payments';
 import { readSetting } from '../platform-settings';
-import { currentCustomerRate, quoteLockExpiresAt, repriceBasis } from '../pricing';
+import { currentCustomerRate, quoteLockExpiresAt, releaseQuote, repriceBasis } from '../pricing';
 import { advanceTransfer } from './advance';
 import { postUnmatchedFunds } from './suspense-postings';
 import { scheduleUnmatchedRefund } from './unmatched-refund';
@@ -82,9 +82,10 @@ async function holdUnmatched(
   ctx: TenantContext,
   intent: PaymentFacts,
   name: string,
-  transferId: string,
+  transfer: TransferRow,
   opts: { refund: boolean },
 ): Promise<void> {
+  const transferId = transfer.id;
   alert(name, ctx.tenantId, intent.id, transferId, opts.refund ? {} : { needsOps: true });
   if (intent.status !== 'CAPTURED' && intent.status !== 'SETTLED') return;
   const already = await LedgerService.journalByKey(
@@ -109,6 +110,34 @@ async function holdUnmatched(
   await markIntentRefunding(trx, ctx, intent.id);
   const days = await readSetting(trx, 'payments.unmatched_refund_days');
   await scheduleUnmatchedRefund(trx, ctx.tenantId, intent.id, days);
+  await expireIfUnpaid(trx, ctx, transfer);
+}
+
+/**
+ * The payment timer may have fired while this capture was CAPTURED but not yet handled: it saw money
+ * taken and did not expire the transfer (transfer-timer.ts). Now that the money is on its way back,
+ * a transfer still waiting for payment whose lock has ended, with no other live payment, expires
+ * here, as the timer would have done (paymentTimeout, then the quote is released). The transfer row
+ * is locked by the caller.
+ */
+async function expireIfUnpaid(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  transfer: TransferRow,
+): Promise<void> {
+  if (transfer.status !== 'AWAITING_PAYMENT') return;
+  const lockEnds = await quoteLockExpiresAt(trx, ctx.tenantId, transfer.quote_id);
+  if (lockEnds && lockEnds > new Date()) return;
+  if (await hasLivePayment(trx, ctx.tenantId, transfer.id)) return;
+  const moved = await advanceTransfer(
+    trx,
+    ctx,
+    transfer.id,
+    'paymentTimeout',
+    'EXPIRED',
+    'No payment within the time allowed',
+  );
+  if (moved) await releaseQuote(trx, ctx.tenantId, transfer.quote_id);
 }
 
 /** 10 §2: the ledger's provider code, e.g. mock-card -> MOCK_CARD. */
@@ -154,7 +183,7 @@ async function captured(
   late: LateSettlement | undefined,
 ): Promise<void> {
   const { id, status } = transfer;
-  const stray = (name: string) => holdUnmatched(trx, ctx, intent, name, id, { refund: true });
+  const stray = (name: string) => holdUnmatched(trx, ctx, intent, name, transfer, { refund: true });
   if (status === 'CANCELLED' || status === 'EXPIRED') return stray('transfer.payment_after_cancel');
   // We had cancelled or expired this attempt before the acquirer captured it (OQ-82): it never
   // funds the transfer, even one still waiting for payment; the customer pays again if they want.
@@ -261,7 +290,7 @@ export async function onPaymentEvent(
     if (event.event_type !== 'payment.captured') {
       return alert('transfer.payment_mismatch', tenantId, intentId, transfer.id);
     }
-    return holdUnmatched(trx, ctx, intent, 'transfer.payment_mismatch', transfer.id, {
+    return holdUnmatched(trx, ctx, intent, 'transfer.payment_mismatch', transfer, {
       refund: false,
     });
   }
