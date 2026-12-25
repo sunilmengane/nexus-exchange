@@ -13,7 +13,8 @@ import {
   TransactionsTable,
   staffStatusText,
 } from '../../../../components/transactions/transactions-table';
-import { BACKGROUND_COOKIE, PanelRefresh } from '../../../../components/transactions/panel-refresh';
+import { PanelRefresh } from '../../../../components/transactions/panel-refresh';
+import { BACKGROUND_COOKIE } from '../../../../components/transactions/panel-refresh-cookie';
 import { TransferDetail } from '../../../../components/transactions/transfer-detail';
 import { TransferDrawer } from '../../../../components/transactions/transfer-drawer';
 import type { TransferFilter } from '../../../../lib/api/tenant-api';
