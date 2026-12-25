@@ -326,6 +326,21 @@ const app = createApp({
           },
           ...(switches ? { switches } : {}),
         },
+        // C9-05, C12-01: monthly statements from the ledger, with the month's transfers.
+        ...(settings
+          ? {
+              statements: {
+                db,
+                auth: {
+                  verifyToken:
+                    verifyToken ?? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL }),
+                  resolveActor: databaseActorResolver(db),
+                },
+                keyring,
+                settings,
+              },
+            }
+          : {}),
       }
     : {}),
   ...(db && verifyToken ? quotesOrNothing(db, { verifyToken }) : {}),
