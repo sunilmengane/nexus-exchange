@@ -16,6 +16,24 @@ export interface AttemptRecord {
   readonly pendingSince: Date | null;
 }
 
+/**
+ * OQ-88 g, final review I-3: whether a reference of the transfer replaced after "not found" is still
+ * watched for a late payment (payout.late_watch_hours). No refund goes out meanwhile: a late payment
+ * and a refund would pay twice. Asked through a database function because customers cannot read
+ * payout attempts (rule 12); it answers for the session's own tenant only.
+ */
+export async function replacedWatchRunning(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  transferId: string,
+): Promise<boolean> {
+  const { rows } = await sql<{ running: boolean }>`
+    select payout.replaced_watch_running(${tenantId}::uuid, ${transferId}::uuid) as running`.execute(
+    trx,
+  );
+  return rows[0]?.running !== false;
+}
+
 export async function transferAttempts(
   trx: Transaction<unknown>,
   tenantId: string,

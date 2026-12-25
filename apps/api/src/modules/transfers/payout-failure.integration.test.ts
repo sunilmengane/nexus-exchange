@@ -56,6 +56,7 @@ import {
   cancelForRefund,
   decideCase,
   getTenantTransfer,
+  isRefundBlocked,
   openMissingCases,
   chooseRefundAfterFailure,
   correctRecipient,
@@ -67,6 +68,14 @@ import {
   startRefund,
 } from './index';
 import { executeRefund } from './refund-job';
+import { getCustomerTransfer } from './customer-queries';
+
+const REFUND_PENDING_FACTS = {
+  status: 'REFUND_PENDING',
+  fx_booked_at: new Date(),
+  pay_in_method: 'WALLET',
+  payment_intent_id: null,
+} as const;
 
 function env(name: string): string {
   const value = process.env[name];
@@ -1397,6 +1406,47 @@ describe('BR-TR-24 a payout nobody can say anything about', () => {
       expect(
         (await polls(id)).filter((p) => p.message.payload['kind'] === 'LATE_WATCH'),
       ).toHaveLength(1);
+    });
+
+    it('I-3 while the replaced attempt is still watched the money cannot go back: no REFUND, the choice and the guard refuse (OQ-88 g)', async () => {
+      const id = await unknownFor(3);
+      const { approvalId } = await ask(id);
+      await decide(approvalId, checker);
+      await drainApproval(id, { ...accepting(), getStatus: async () => 'NOT_FOUND' as const });
+      // The resend under the new reference is refused for certain: every attempt is FAILED.
+      await payoutConsumer(
+        deps(recording({ submit: async () => ({ status: 'REJECTED' as const }) })),
+      ).run(await queued(id, 'transfer.partner_says_not_found'), platform);
+      expect(await status(id)).toBe('PAYOUT_FAILED');
+      expect((await attempts(id)).map((a) => a.status)).toEqual(['FAILED', 'FAILED']);
+
+      const view = () =>
+        getCustomerTransfer(
+          { settings: { get: async () => 72 } as never, cardAvailable: false },
+          customerCtx,
+          id,
+          (fn) => asCustomer(async (trx) => fn(trx, await keyring.forTenant(trx, T))),
+        );
+      // PO-{id}-1 may still be paid late: REFUND is not offered, and choosing it is refused.
+      expect((await view()).actions).toEqual(['CORRECT_RECIPIENT']);
+      expect(await code(chooseRefundAfterFailure(customerCtx, id, (fn) => asCustomer(fn)))).toBe(
+        'INVALID_STATE_TRANSITION',
+      );
+      expect(await status(id)).toBe('PAYOUT_FAILED');
+      // The guard says no as well, for staff and the system.
+      expect(isRefundBlocked(REFUND_PENDING_FACTS, ['FAILED', 'FAILED'], 'STAFF', 1n, true)).toBe(
+        true,
+      );
+      expect(isRefundBlocked(REFUND_PENDING_FACTS, ['FAILED', 'FAILED'], 'STAFF', 1n, false)).toBe(
+        false,
+      );
+
+      // Once payout.late_watch_hours (72) have passed since it was closed, the money may go back.
+      await sql`update payout.payout_attempt set confirmed_at = now() - interval '73 hours'
+        where transfer_id = ${id}::uuid and attempt_no = 1`.execute(admin);
+      expect((await view()).actions).toEqual(['CORRECT_RECIPIENT', 'REFUND']);
+      await chooseRefundAfterFailure(customerCtx, id, (fn) => asCustomer(fn));
+      expect(await status(id)).toBe('REFUND_PENDING');
     });
 
     it('replayed applyPayoutNotFound does nothing twice', async () => {
