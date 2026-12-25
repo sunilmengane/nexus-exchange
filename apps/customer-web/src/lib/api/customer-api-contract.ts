@@ -11,6 +11,7 @@ import type {
   Page,
   Profile,
   Quote,
+  Receipt,
   Recipient,
   TenantConfig,
   TransferDetail,
@@ -66,6 +67,8 @@ export interface CustomerApi {
   }): Promise<Page<CustomerTransfer>>;
   /** GET /v1/customer/transfers/{id}; null when there is no such transfer of theirs. */
   getTransfer(id: string): Promise<TransferDetail | null>;
+  /** GET /v1/customer/transfers/{id}/receipt; null unless it is theirs and delivered (C11-03). */
+  getReceipt(id: string): Promise<Receipt | null>;
   /** POST /v1/customer/quotes/indicative (not locked, BR-QT-01) */
   createIndicativeQuote(input: { send: Money; to: CurrencyCode }): Promise<Quote>;
   /**

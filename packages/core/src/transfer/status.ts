@@ -107,3 +107,49 @@ export function isTransferStatus(value: string): value is TransferStatus {
 export function customerStatusView(status: TransferStatus): CustomerStatusView {
   return CUSTOMER_VIEW[status];
 }
+
+/** What a customer can be offered on a transfer (11 §5 `actions`); the API's enum. */
+export const CUSTOMER_TRANSFER_ACTIONS = [
+  'PAY',
+  'CANCEL',
+  'ACCEPT_REQUOTE',
+  'REFUND',
+  'CORRECT_RECIPIENT',
+] as const;
+
+export type CustomerTransferAction = (typeof CUSTOMER_TRANSFER_ACTIONS)[number];
+
+// C11-04 · 07 §1.2: the moves a customer may start from each state, at most. The API offers a subset
+// after its live checks (a live payment, the lock, switches). Every state has a list, empty where the
+// customer has nothing to do. AWAITING_TOP_UP offers the refund only: paying the rest needs the
+// manual bank-transfer pay-in, which is not built (OQ-97). ON_HOLD, FROZEN and REJECTED offer nothing
+// (rule 12): like any other state where we are working, nothing tells a review apart.
+const ACTIONS: Readonly<Record<TransferStatus, readonly CustomerTransferAction[]>> = {
+  DRAFT: [],
+  PENDING_APPROVAL: [],
+  AWAITING_PAYMENT: ['PAY', 'CANCEL'],
+  PAYMENT_PROCESSING: [],
+  AWAITING_TOP_UP: ['REFUND'],
+  REQUOTE_REQUIRED: ['ACCEPT_REQUOTE', 'REFUND'],
+  FUNDS_RECEIVED: [],
+  SCREENING: [],
+  ON_HOLD: [],
+  READY_FOR_FX: [],
+  FX_BOOKED: [],
+  AWAITING_LIQUIDITY: [],
+  PAYOUT_SUBMITTED: [],
+  PAYOUT_PENDING_CONFIRMATION: [],
+  COMPLETED: [],
+  PAYOUT_FAILED: ['CORRECT_RECIPIENT', 'REFUND'],
+  RETURNED: ['CORRECT_RECIPIENT', 'REFUND'],
+  REFUND_PENDING: [],
+  REFUNDED: [],
+  CANCELLED: [],
+  EXPIRED: [],
+  REJECTED: [],
+  FROZEN: [],
+};
+
+export function customerActionsFor(status: TransferStatus): readonly CustomerTransferAction[] {
+  return ACTIONS[status];
+}

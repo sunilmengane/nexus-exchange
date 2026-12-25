@@ -120,6 +120,7 @@ describe('OpenAPI contract (P19-02)', () => {
       '/v1/customer/quotes/indicative',
       '/v1/customer/transfers',
       '/v1/customer/transfers/{id}',
+      '/v1/customer/transfers/{id}/receipt',
       '/v1/customer/transfers/{id}/cancel',
       '/v1/customer/transfers/{id}/payment',
       '/v1/customer/transfers/{id}/requote',

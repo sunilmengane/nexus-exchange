@@ -3,6 +3,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TransferDetail } from '../../lib/api/schemas';
+import { a11yProblems } from '../../lib/test/a11y';
 import { TransferActions } from './transfer-actions';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
@@ -23,6 +24,14 @@ describe('TransferActions', () => {
   it('C11-04 a requote (ACCEPT_REQUOTE, REFUND) links to the new-rate screen', () => {
     render(<TransferActions transfer={transfer(['ACCEPT_REQUOTE', 'REFUND'])} />);
     expect(screen.getByRole('link', { name: 'Review the new rate' })).toBeTruthy();
+  });
+
+  it('C11-04 a short payment (REFUND only) offers the refund here, not the new-rate screen', () => {
+    const { container } = render(<TransferActions transfer={transfer(['REFUND'])} />);
+    expect(a11yProblems(container)).toEqual([]);
+    expect(screen.queryByRole('link', { name: 'Review the new rate' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Refund me' })).toBeTruthy();
+    expect(screen.getByText(/less than the total/)).toBeTruthy();
   });
 
   it('C11-04 a failed payout (CORRECT_RECIPIENT, REFUND) does not offer the new-rate screen: M20 answers it', () => {

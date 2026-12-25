@@ -4,7 +4,7 @@
 // 30-day limit, idempotent replay, cancel. Uses a USD → NGN corridor of its own (rates stubbed).
 import { createDatabase, sql, type Kysely } from '@nexus/db';
 import type { Money } from '@nexus/core';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
 import { mockCard, mockCardTokenise, type CardPort } from '../../modules/integrations';
@@ -1483,5 +1483,149 @@ describe('POST /v1/customer/transfers/{id}/refund-choice (C11-04, M20)', () => {
     const fresh = ((await res.json()) as { id: string }).id;
     const refused = await choose(tunde, fresh, { choice: 'REFUND' });
     expect([refused.status, await codeOf(refused)]).toEqual([409, 'INVALID_STATE_TRANSITION']);
+  });
+});
+
+describe('tracking rows and the receipt (C11-02, C11-03, M15, M16)', () => {
+  const ada = PEOPLE.ada[0];
+  const get = (who: string, path: string) =>
+    app.request(path, { headers: { authorization: `Bearer x.${who}.y` } });
+
+  /** Ada's $20 card transfer, moved by the admin to `to` (the database guard checks each step). */
+  async function adaTransfer(steps: [string, string][]): Promise<string> {
+    const res = await post(
+      ada,
+      '/v1/customer/transfers',
+      order(await indicative('2000', ada), { recipientId: AUNTY, payInMethod: 'CARD' }),
+      key(),
+    );
+    const id = ((await res.json()) as { id: string }).id;
+    for (const [event, to] of steps) {
+      await sql`update transfer.transfer set status = ${to}, last_event = ${event},
+                  version = version + 1,
+                  funds_received_at = case when ${to} = 'FUNDS_RECEIVED' then now()
+                    else funds_received_at end,
+                  completed_at = case when ${to} = 'COMPLETED' then now() else completed_at end
+                where id = ${id}::uuid`.execute(admin);
+    }
+    return id;
+  }
+  const paid: [string, string][] = [
+    ['payInInitiated', 'PAYMENT_PROCESSING'],
+    ['fundsSettled', 'FUNDS_RECEIVED'],
+    ['startScreening', 'SCREENING'],
+  ];
+  const delivered: [string, string][] = [
+    ...paid,
+    ['screeningClear', 'READY_FOR_FX'],
+    ['fxBooked', 'FX_BOOKED'],
+    ['submitPayout', 'PAYOUT_SUBMITTED'],
+    ['payoutSucceeded', 'COMPLETED'],
+  ];
+
+  it('C11-02 the tracking page gets the fee, the rate and when it is expected', async () => {
+    const id = await adaTransfer(paid);
+    const res = await get(ada, `/v1/customer/transfers/${id}`);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ fee: { amountMinor: '300', currency: 'USD' }, rate: '1486.41' });
+    // The corridor's latest delivery is 30 minutes after the money arrived.
+    const due = new Date(String(body['expectedBy'])).getTime() - Date.now();
+    expect(due).toBeGreaterThan(28 * 60_000);
+    expect(due).toBeLessThanOrEqual(30 * 60_000);
+    // Held: the same row, nothing tells a review apart (rule 12); delivered: no longer expected.
+    await sql`update transfer.transfer set status = 'ON_HOLD', last_event = 'screeningHit',
+                version = version + 1 where id = ${id}::uuid`.execute(admin);
+    const held = (await (await get(ada, `/v1/customer/transfers/${id}`)).json()) as typeof body;
+    expect(held['expectedBy']).toBe(body['expectedBy']);
+    const done = await adaTransfer(delivered);
+    const after = (await (await get(ada, `/v1/customer/transfers/${done}`)).json()) as typeof body;
+    expect(after['expectedBy']).toBeNull();
+  });
+
+  it('BR-TX-02 the receipt shows amounts, fee, rate and reference from the quote snapshot', async () => {
+    const id = await adaTransfer(delivered);
+    // The transfer row's own copy says otherwise: the receipt must not read it.
+    await admin.transaction().execute(async (trx) => {
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`update transfer.transfer set fee_minor = 301, total_minor = send_minor + 301,
+                  customer_rate = 1 where id = ${id}::uuid`.execute(trx);
+    });
+    // What the ledger holds as paid in (P-01).
+    await sql`select ledger.post_platform_journal(jsonb_build_object(
+        'idempotencyKey', ${`PAYIN_SETTLED:${id}`}::text, 'eventType', 'PAYIN_SETTLED',
+        'referenceType', 'transfer', 'referenceId', ${id}::text, 'tenantId', ${TENANT}::text,
+        'lines', jsonb_build_array(
+          jsonb_build_object('accountId', (select id from ledger.ensure_platform_account('SAFEGUARD_BANK', 'USD')),
+            'side', 'DEBIT', 'amountMinor', '2300', 'currency', 'USD'),
+          jsonb_build_object('accountId', (select id from ledger.ensure_platform_account('TRANSFER_PAYABLE', 'USD', ${TENANT}::uuid)),
+            'side', 'CREDIT', 'amountMinor', '2300', 'currency', 'USD'))))`.execute(admin);
+    const res = await get(ada, `/v1/customer/transfers/${id}/receipt`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    const { rows } = await sql<{ ref: string }>`
+      select ref from transfer.transfer where id = ${id}::uuid`.execute(admin);
+    expect(body).toMatchObject({
+      id,
+      ref: rows[0]?.ref,
+      send: { amountMinor: '2000', currency: 'USD' },
+      fee: { amountMinor: '300', currency: 'USD' },
+      total: { amountMinor: '2300', currency: 'USD' },
+      paid: { amountMinor: '2300', currency: 'USD' },
+      rate: '1486.41',
+      receive: { amountMinor: '2972820', currency: 'NGN' },
+      payInMethod: 'CARD',
+      recipient: { name: 'Aunty Adebayo', bankName: 'GTBank', accountLast4: '3445' },
+      deliveredAt: expect.any(String),
+    });
+    expect(JSON.stringify(body)).not.toMatch(/0112233445|COMPLETED|status/);
+  });
+
+  it('Review-5 no receipt for a held, rejected, frozen or unfinished transfer, nor for anyone else', async () => {
+    const held = await adaTransfer([...paid, ['screeningHit', 'ON_HOLD']]);
+    const frozen = await adaTransfer([...paid, ['screeningHit', 'ON_HOLD'], ['freeze', 'FROZEN']]);
+    const rejected = await adaTransfer([
+      ...paid,
+      ['screeningHit', 'ON_HOLD'],
+      ['reject', 'REJECTED'],
+    ]);
+    const waiting = await adaTransfer([]);
+    const answers = new Set<string>();
+    // The answer without its requestId, which differs on every call.
+    const answer = async (res: Response) => {
+      const body = (await res.json()) as Record<string, unknown>;
+      delete body.requestId;
+      return `${res.status} ${JSON.stringify(body)}`;
+    };
+    for (const id of [held, frozen, rejected, waiting]) {
+      answers.add(await answer(await get(ada, `/v1/customer/transfers/${id}/receipt`)));
+    }
+    // One and the same answer, as for a transfer that does not exist.
+    answers.add(await answer(await get(ada, `/v1/customer/transfers/${randomUUID()}/receipt`)));
+    expect(answers.size).toBe(1);
+    expect([...answers][0]).toMatch(/^404 /);
+    expect([...answers][0]).not.toMatch(/review|complian|hold|frozen|reject/i);
+    const done = await adaTransfer(delivered);
+    expect((await get(PEOPLE.tunde[0], `/v1/customer/transfers/${done}/receipt`)).status).toBe(404);
+    expect((await get(PEOPLE.zed[0], `/v1/customer/transfers/${done}/receipt`)).status).toBe(404);
+  });
+
+  it('C11-04 a short payment offers the refund, and taking it starts the refund', async () => {
+    const id = await adaTransfer([
+      ['payInInitiated', 'PAYMENT_PROCESSING'],
+      ['fundsShort', 'AWAITING_TOP_UP'],
+    ]);
+    const before = (await (await get(ada, `/v1/customer/transfers/${id}`)).json()) as {
+      actions: string[];
+      customerStatus: { label: string };
+    };
+    expect(before).toMatchObject({
+      actions: ['REFUND'],
+      customerStatus: { label: 'actionNeeded' },
+    });
+    const res = await post(ada, `/v1/customer/transfers/${id}/requote/refund`, undefined, key());
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { customerStatus: { label: string } }).customerStatus.label).toBe(
+      'refundInProgress',
+    );
   });
 });

@@ -1,13 +1,20 @@
 // story: P22-03-T2, C8-02 · The consumer registry: every queue consumer the worker runs. Each
 // consumer is added with the story that needs it, together with its jobs.event_route rows
 // (migration).
-import type { CurrencyCode } from '@nexus/core';
+import {
+  TRANSFER_NOTICE_EVENTS,
+  transferNotice,
+  type CurrencyCode,
+  type NoticeChannel,
+} from '@nexus/core';
 import { sql, type Kysely, type Transaction } from '@nexus/db';
 import { withPlatform } from '@nexus/db/platform';
 import { randomUUID } from 'node:crypto';
 import {
   PROVIDER_EVENT_RECEIVED,
   cardPort,
+  messagingPorts,
+  type MessagingPorts,
   fxRatePort,
   fxTradePort,
   payoutPort,
@@ -42,7 +49,16 @@ import {
   type PayOutDeps,
   type PayoutPollRef,
   type RefundJobDeps,
+  transferNoticeFacts,
 } from '../modules/transfers';
+import { accountContactForMessage } from '../modules/identity';
+import { tenantBrandName } from '../modules/tenancy';
+import {
+  markNoticeFailed,
+  markNoticeSent,
+  queueTransferNotices,
+  type PendingNotice,
+} from '../modules/notifications';
 import { envKeyProvider, tenantKeyring, type TenantKeyring } from '../security';
 import { onTimer, TIMER_EVENT } from '../modules/jobs';
 import {
@@ -473,6 +489,69 @@ export function refundCallbackConsumer(deps: RefundConsumerDeps): RunConsumer {
   };
 }
 
+/**
+ * P12-01 · 17 §1: the customer is told about their transfer (payment received, taking longer, action
+ * needed, failed at the bank, refund started and done, delivered). One transaction records the
+ * messages (once per event, channel and person) and commits; then each is sent under its own
+ * reference and marked sent. A failed send fails the run, so the message comes back and only what
+ * was not sent is sent again.
+ */
+export function transferNoticeConsumer(deps: { messaging: () => MessagingPorts }): RunConsumer {
+  return {
+    name: 'transfer.notify',
+    queue: 'q_notifications',
+    eventTypes: TRANSFER_NOTICE_EVENTS,
+    run: async (event, db) => {
+      const kind = transferNotice(event.event_type, event.payload);
+      const tenantId = event.tenant_id;
+      if (!kind || !tenantId) return;
+      const tx = <T>(fn: (trx: Transaction<unknown>) => Promise<T>) =>
+        withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn);
+      const pending = await tx(async (trx): Promise<PendingNotice[]> => {
+        const facts = await transferNoticeFacts(trx, tenantId, event.aggregate_id);
+        if (!facts) return [];
+        const person = await accountContactForMessage(trx, facts.accountId);
+        const brand = await tenantBrandName(trx, tenantId);
+        if (!person || !brand) return []; // nobody active to tell: nothing is recorded
+        const channelsOn: Record<NoticeChannel, boolean> = {
+          EMAIL: await readSetting(trx, 'notify.email'),
+          SMS: await readSetting(trx, 'notify.sms'),
+        };
+        return queueTransferNotices(trx, {
+          tenantId,
+          transferId: event.aggregate_id,
+          eventId: event.event_id,
+          kind,
+          brand,
+          ref: facts.ref,
+          total: facts.total,
+          receive: facts.receive,
+          person: { accountId: facts.accountId, ...person },
+          channelsOn,
+        });
+      });
+      if (pending.length === 0) return;
+      const ports = deps.messaging();
+      let failed = 0;
+      for (const notice of pending) {
+        try {
+          const sent =
+            notice.channel === 'EMAIL'
+              ? await ports.email.send(notice.message)
+              : await ports.sms.send(notice.message);
+          await tx((trx) => markNoticeSent(trx, notice.id, sent.providerMessageId));
+        } catch (error) {
+          failed += 1;
+          const label = error instanceof Error ? error.name : typeof error;
+          await tx((trx) => markNoticeFailed(trx, notice.id, label));
+        }
+      }
+      // Never the address or the text (rule 11): the drain retries, then dead-letters with an alert.
+      if (failed > 0) throw new Error(`${failed} transfer notice(s) not sent`);
+    },
+  };
+}
+
 // The mock trade book lives as long as the worker instance.
 let workerTrades: FxTradePort | undefined;
 
@@ -505,6 +584,14 @@ const refundDeps: RefundConsumerDeps = {
   rates: () => (workerRates ??= fxRatePort(process.env.CONNECTOR_MODE)),
 };
 
+// One messaging adapter pair for the worker (mock: the outbox files of MOCK_OUTBOX_DIR).
+let workerMessaging: MessagingPorts | undefined;
+const messagingFromEnv = () =>
+  (workerMessaging ??= messagingPorts(
+    process.env.CONNECTOR_MODE,
+    process.env.MOCK_OUTBOX_DIR || undefined,
+  ));
+
 export const consumers: readonly Consumer[] = [
   paymentConsumer({ rates: () => (workerRates ??= fxRatePort(process.env.CONNECTOR_MODE)) }),
   cardCheckSchedulerConsumer(),
@@ -531,4 +618,5 @@ export const consumers: readonly Consumer[] = [
   refundExecuteConsumer(refundDeps),
   refundCallbackConsumer(refundDeps),
   unmatchedRefundConsumer({ card: cardFromEnv }),
+  transferNoticeConsumer({ messaging: messagingFromEnv }),
 ];

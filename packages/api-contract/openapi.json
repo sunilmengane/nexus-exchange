@@ -2350,6 +2350,35 @@
                 ],
                 "description": "What the customer pays: amount plus fee."
               },
+              "fee": {
+                "type": "object",
+                "properties": {
+                  "amountMinor": {
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  "currency": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "amountMinor",
+                  "currency"
+                ],
+                "description": "The fee, from the quote snapshot (BR-TX-01)."
+              },
+              "rate": {
+                "type": "string",
+                "description": "Receive units for one send unit, for display."
+              },
+              "expectedBy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When it should arrive, while on its way and still ahead (C11-02, M15)."
+              },
               "timeline": {
                 "type": "array",
                 "items": {
@@ -2391,9 +2420,162 @@
             },
             "required": [
               "total",
+              "fee",
+              "rate",
+              "expectedBy",
               "timeline"
             ]
           }
+        ]
+      },
+      "CustomerTransferReceipt": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "recipient": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "country": {
+                "type": "string"
+              },
+              "bankName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "accountLast4": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "country",
+              "bankName",
+              "accountLast4"
+            ]
+          },
+          "send": {
+            "type": "object",
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              "currency": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ]
+          },
+          "fee": {
+            "type": "object",
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              "currency": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ]
+          },
+          "total": {
+            "type": "object",
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              "currency": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ]
+          },
+          "paid": {
+            "type": "object",
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              "currency": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ],
+            "description": "Paid in for this transfer, from the ledger."
+          },
+          "rate": {
+            "type": "string"
+          },
+          "receive": {
+            "type": "object",
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              "currency": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ]
+          },
+          "payInMethod": {
+            "type": "string",
+            "enum": [
+              "OPEN_BANKING",
+              "CARD",
+              "WALLET"
+            ]
+          },
+          "deliveredAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "recipient",
+          "send",
+          "fee",
+          "total",
+          "paid",
+          "rate",
+          "receive",
+          "payInMethod",
+          "deliveredAt"
         ]
       },
       "CreatedTransfer": {
@@ -7025,6 +7207,72 @@
         }
       }
     },
+    "/v1/customer/transfers/{id}/receipt": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "The receipt of a delivered transfer (C11-03, M16)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The receipt: quote snapshot amounts and what the ledger holds as paid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerTransferReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No receipt: not delivered, unknown, or another customer’s (nothing leaks)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/customer/transfers/{id}/cancel": {
       "post": {
         "tags": [
@@ -7464,7 +7712,7 @@
         "tags": [
           "customer"
         ],
-        "summary": "Choose a refund instead of the new rate (C11-04, M19)",
+        "summary": "Choose a refund instead of the new rate, or of topping up (C11-04, M19)",
         "security": [
           {
             "bearer": []

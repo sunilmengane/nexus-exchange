@@ -12,7 +12,7 @@ import { scheduleTimer, type TimerMessage } from '../jobs';
 import { advanceTransfer } from './advance';
 
 /** States in which a funded transfer is still on its way (the "taking longer" notice applies). */
-const IN_FLIGHT: readonly TransferStatus[] = [
+export const IN_FLIGHT: readonly TransferStatus[] = [
   'FUNDS_RECEIVED',
   'SCREENING',
   'ON_HOLD',

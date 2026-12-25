@@ -7,7 +7,9 @@
 import {
   AppError,
   TRANSFER_STATUSES,
+  customerActionsFor,
   customerStatusView,
+  rateDisplay,
   toDecimalString,
   type CustomerStatusLabel,
   type CustomerStatusView,
@@ -18,10 +20,11 @@ import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import { sendingProfile } from '../customers';
 import { hasLivePayment, pendingChallenge } from '../payments';
 import type { SettingsService } from '../platform-settings';
-import { quoteLockExpiresAt } from '../pricing';
+import { quoteLockExpiresAt, quoteTerms } from '../pricing';
 import { pinnedRecipient, type PinnedRecipient } from '../recipients';
 import type { TenantKeys } from '../../security';
 import type { CustomerTransferView } from './create-transfer';
+import { IN_FLIGHT } from './transfer-timer';
 
 export const TRANSFER_FILTERS = ['ALL', 'IN_PROGRESS', 'NEEDS_YOU', 'DONE'] as const;
 export type TransferFilter = (typeof TRANSFER_FILTERS)[number];
@@ -47,10 +50,37 @@ export interface TimelineEntry {
   readonly at: string;
 }
 
+type MoneyJson = { readonly amountMinor: string; readonly currency: string };
+
 export interface CustomerTransferDetail extends CustomerTransferView {
   /** What the customer pays: amount sent plus fee (the Pay by card link shows it). */
-  readonly total: { readonly amountMinor: string; readonly currency: string };
+  readonly total: MoneyJson;
+  /** C11-02 tracking rows, from the quote snapshot (BR-TX-01): the fee and the rate. */
+  readonly fee: MoneyJson;
+  readonly rate: string;
+  /**
+   * When it should arrive: funds received plus the corridor's latest delivery time, while it is on
+   * its way and that time is still ahead; null otherwise. The same for every state on the way
+   * (rule 12: a review is not told apart).
+   */
+  readonly expectedBy: string | null;
   readonly timeline: TimelineEntry[];
+}
+
+/** C11-03 · M16 · BR-TX-02: the receipt of a delivered transfer. */
+export interface CustomerReceipt {
+  readonly id: string;
+  readonly ref: string;
+  readonly recipient: PinnedRecipient;
+  readonly send: MoneyJson;
+  readonly fee: MoneyJson;
+  readonly total: MoneyJson;
+  /** What the ledger holds as paid in for it (P-01, P-02, P-12 matched). */
+  readonly paid: MoneyJson;
+  readonly rate: string;
+  readonly receive: MoneyJson;
+  readonly payInMethod: string;
+  readonly deliveredAt: string;
 }
 
 type Run = <T>(fn: (trx: Transaction<unknown>, keys: TenantKeys) => Promise<T>) => Promise<T>;
@@ -67,6 +97,8 @@ interface Row {
   receive_minor: string;
   receive_currency: Money['currency'];
   recipient_version_id: string;
+  funds_received_at: Date | null;
+  completed_at: Date | null;
   created_at: Date;
 }
 
@@ -83,7 +115,7 @@ const own = (ctx: TenantContext) =>
 
 const columns = sql`id, ref, status, quote_id, pay_in_method, send_minor::text as send_minor,
   send_currency, total_minor::text as total_minor, receive_minor::text as receive_minor, receive_currency, recipient_version_id,
-  created_at`;
+  funds_received_at, completed_at, created_at`;
 
 /** The 07 §1.2 moves the server would accept now: the same checks as pay and cancel. */
 async function actionsFor(
@@ -92,12 +124,9 @@ async function actionsFor(
   deps: TransferReadDeps,
   t: Row,
 ): Promise<CustomerTransferView['actions']> {
-  // BR-TR-12: the money has arrived and the rate moved; the customer chooses (C11-04).
-  if (t.status === 'REQUOTE_REQUIRED') return ['ACCEPT_REQUOTE', 'REFUND'];
-  // BR-TR-25, BR-TR-26: a payout that failed or came back: fix the recipient, or take the money back.
-  if (t.status === 'PAYOUT_FAILED' || t.status === 'RETURNED')
-    return ['CORRECT_RECIPIENT', 'REFUND'];
-  if (t.status !== 'AWAITING_PAYMENT') return [];
+  // C11-04 (M19, M20): REQUOTE_REQUIRED, AWAITING_TOP_UP, PAYOUT_FAILED and RETURNED offer their
+  // 07 §1.1 list as it is; only waiting for payment depends on live checks.
+  if (t.status !== 'AWAITING_PAYMENT') return [...customerActionsFor(t.status)];
   const live = await hasLivePayment(trx, ctx.tenantId, t.id);
   const cancel: 'CANCEL'[] = live ? [] : ['CANCEL'];
   // A live payment can only be paid by going back to its open 3-D Secure page.
@@ -230,10 +259,62 @@ export async function getCustomerTransfer(
       select to_status, at from transfer.transfer_status_history
       where transfer_id = ${t.id} and tenant_id = ${ctx.tenantId}::uuid order by id`.execute(trx);
     const recipient = await recipientReader(trx, keys)(t.recipient_version_id);
+    const terms = await quoteTerms(trx, ctx.tenantId, t.quote_id);
+    if (!terms) throw new AppError('INTERNAL_ERROR');
+    const now = deps.now?.() ?? new Date();
+    const due =
+      IN_FLIGHT.includes(t.status) && t.funds_received_at && terms.latestMinutes
+        ? new Date(t.funds_received_at.getTime() + terms.latestMinutes * 60_000)
+        : null;
     return {
       ...(await view(trx, ctx, deps, t, recipient)),
       total: { amountMinor: t.total_minor, currency: t.send_currency },
+      fee: { amountMinor: terms.feeMinor.toString(), currency: t.send_currency },
+      rate: rateDisplay(terms.customerRate, t.receive_currency),
+      expectedBy: due && due > now ? due.toISOString() : null,
       timeline: timelineOf(customerStatusView(t.status).label, history.rows),
+    };
+  });
+}
+
+/**
+ * GET /v1/customer/transfers/{id}/receipt (C11-03, M16). Only a delivered transfer of the customer's
+ * own has one; any other (another customer's, one on its way, held, cancelled or refunded) is
+ * NOT_FOUND, so a receipt never tells one state from another (rule 12). Amounts, fee and rate come
+ * from the quote snapshot, what was paid from the ledger (BR-TX-02); nothing from compliance.
+ */
+export async function getCustomerReceipt(
+  ctx: TenantContext,
+  id: string,
+  run: Run,
+): Promise<CustomerReceipt> {
+  if (!ctx.customerId) throw new AppError('FORBIDDEN');
+  return run(async (trx, keys) => {
+    const { rows } = await sql<Row>`
+      select ${columns} from transfer.transfer
+      where id = ${id}::uuid and ${own(ctx)} and status = 'COMPLETED'`.execute(trx);
+    const t = rows[0];
+    if (!t?.completed_at) throw new AppError('NOT_FOUND');
+    const terms = await quoteTerms(trx, ctx.tenantId, t.quote_id);
+    const paid = await sql<{ minor: string | null }>`
+      select transfer.customer_paid_minor(${t.id}::uuid)::text as minor`.execute(trx);
+    if (!terms) throw new AppError('INTERNAL_ERROR');
+    const money = (minor: bigint | string) => ({
+      amountMinor: minor.toString(),
+      currency: t.send_currency,
+    });
+    return {
+      id: t.id,
+      ref: t.ref,
+      recipient: await recipientReader(trx, keys)(t.recipient_version_id),
+      send: money(t.send_minor),
+      fee: money(terms.feeMinor),
+      total: money(terms.totalMinor),
+      paid: money(paid.rows[0]?.minor ?? '0'),
+      rate: rateDisplay(terms.customerRate, t.receive_currency),
+      receive: { amountMinor: t.receive_minor, currency: t.receive_currency },
+      payInMethod: t.pay_in_method,
+      deliveredAt: t.completed_at.toISOString(),
     };
   });
 }

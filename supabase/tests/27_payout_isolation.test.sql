@@ -98,8 +98,9 @@ select ok(
     'transfer.recipient_corrected', 'transfer.partner_says_not_found',
     'transfer.liquidity_restored', 'transfer.fx_rebook_requested',
     'transfer.payout_retry_requested'))
-    and not exists (select from jobs.event_route where event_type = 'transfer.payout_returned'),
-  'P4-04: the new payout events reach the transfer steps queue; a return, which no job consumes, does not'
+    and not exists (select from jobs.event_route where event_type = 'transfer.payout_returned'
+                    and queue <> 'q_notifications'),
+  'P4-04: the new payout events reach the transfer steps queue; a return only tells the customer (P12-01)'
 );
 
 select * from finish();

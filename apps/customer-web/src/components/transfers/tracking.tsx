@@ -1,10 +1,11 @@
-// story: C11-02, C14-01 · screens M15, M16 (docs/mockups/screens/M15-track.png, M16-delivered.png)
-// One transfer: what the recipient gets, the stages of the delivery and, once delivered, what was
-// sent and paid. Customer labels only (rule 12). The receipt document is C11-03.
-import { formatMoney } from '@nexus/core';
-import { t, type MessageKey } from '@nexus/i18n';
+// story: C11-02, C11-03, C14-01 · screens M15, M16 (docs/mockups/screens/M15-track.png, M16-delivered.png)
+// One transfer: what the recipient gets, when it is expected, the stages of the delivery and what
+// was sent, the fee and the rate (BR-TX-01). Customer labels only (rule 12). Once delivered it links
+// to the receipt (C11-03, M16).
+import { formatMoney, formatRate } from '@nexus/core';
+import { formatDateTime, t, type MessageKey } from '@nexus/i18n';
 import { Button, Card, cn, MoneyText, StatusChip } from '@nexus/ui';
-import { Check } from 'lucide-react';
+import { Check, FileText } from 'lucide-react';
 import NextLink from 'next/link';
 import type { ReactNode } from 'react';
 import type { TransferDetail } from '../../lib/api/schemas';
@@ -81,6 +82,11 @@ export function Tracking({ transfer, now }: { transfer: TransferDetail; now: Dat
               style={{ width: `${(done * 100) / stages.length}%` }}
             />
           </div>
+        ) : null}
+        {transfer.expectedBy ? (
+          <p className="text-muted-foreground mt-2 text-[13px]">
+            {t('track.expectedBy', { time: formatDateTime(transfer.expectedBy) })}
+          </p>
         ) : null}
         {!customerStatus.terminal ? (
           <p className="text-muted-foreground mt-2 text-[13px]">{t('track.updating')}</p>
@@ -173,6 +179,16 @@ export function Tracking({ transfer, now }: { transfer: TransferDetail; now: Dat
           <Row label={t('transfer.column.youSent')}>
             <MoneyText minor={transfer.send.minor} currency={transfer.send.currency} />
           </Row>
+          <Row label={t('quote.fee')}>
+            <MoneyText minor={transfer.fee.minor} currency={transfer.fee.currency} />
+          </Row>
+          <Row label={t('quote.rate')}>
+            {t('quote.rateLine', {
+              from: transfer.send.currency,
+              rate: formatRate(transfer.rate, transfer.rate.split('.')[1]?.length ?? 0),
+              to: transfer.receive.currency,
+            })}
+          </Row>
           <Row label={t('transfer.column.reference')}>{transfer.ref}</Row>
           <Row label={t(totalKey)}>
             <MoneyText minor={transfer.total.minor} currency={transfer.total.currency} />
@@ -182,9 +198,17 @@ export function Tracking({ transfer, now }: { transfer: TransferDetail; now: Dat
 
       <TransferActions transfer={transfer} />
       {delivered ? (
-        <Button asChild size="lg">
-          <NextLink href="/send">{t('track.sendAgain')}</NextLink>
-        </Button>
+        <>
+          <Button asChild variant="outline" size="lg">
+            <NextLink href={`/transfers/${transfer.id}/receipt`}>
+              <FileText className="size-4" aria-hidden="true" />
+              {t('track.receipt')}
+            </NextLink>
+          </Button>
+          <Button asChild size="lg">
+            <NextLink href="/send">{t('track.sendAgain')}</NextLink>
+          </Button>
+        </>
       ) : null}
     </div>
   );

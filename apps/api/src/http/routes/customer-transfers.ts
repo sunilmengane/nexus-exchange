@@ -3,7 +3,12 @@
 // The customer confirms Send money: the quote is locked and the transfer created, waiting for
 // payment; they pay by debit card (POST /{id}/payment, C8-02) or cancel before paying. Customers only; Idempotency-Key required on create (BR-TR-04,
 // rule 5). They list and open their own transfers (C11-01). Without its dependencies (unit tests, contract generation) every request is refused with 401.
-import { AppError, CUSTOMER_STATUS_LABELS, formatMoney } from '@nexus/core';
+import {
+  AppError,
+  CUSTOMER_STATUS_LABELS,
+  CUSTOMER_TRANSFER_ACTIONS,
+  formatMoney,
+} from '@nexus/core';
 import { withTenant, type Kysely, type TenantContext, type Transaction } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
@@ -22,6 +27,7 @@ import {
   correctRecipient,
   correctionCandidates,
   createTransfer,
+  getCustomerReceipt,
   getCustomerTransfer,
   listCustomerTransfers,
   offerRequote,
@@ -82,7 +88,7 @@ const transferSchema = z
     send: moneySchema,
     receive: moneySchema,
     createdAt: z.iso.datetime(),
-    actions: z.array(z.enum(['PAY', 'CANCEL', 'ACCEPT_REQUOTE', 'REFUND', 'CORRECT_RECIPIENT'])),
+    actions: z.array(z.enum(CUSTOMER_TRANSFER_ACTIONS)),
   })
   .openapi('CustomerTransfer');
 
@@ -97,11 +103,32 @@ const pageSchema = z
 const detailSchema = transferSchema
   .extend({
     total: moneySchema.openapi({ description: 'What the customer pays: amount plus fee.' }),
+    fee: moneySchema.openapi({ description: 'The fee, from the quote snapshot (BR-TX-01).' }),
+    rate: z.string().openapi({ description: 'Receive units for one send unit, for display.' }),
+    expectedBy: z.iso.datetime().nullable().openapi({
+      description: 'When it should arrive, while on its way and still ahead (C11-02, M15).',
+    }),
     timeline: z
       .array(z.object({ label: z.enum(CUSTOMER_STATUS_LABELS), at: z.iso.datetime() }))
       .openapi({ description: 'Customer status labels, oldest first (rule 12).' }),
   })
   .openapi('CustomerTransferDetail');
+
+const receiptSchema = z
+  .object({
+    id: z.uuid(),
+    ref: z.string(),
+    recipient: transferSchema.shape.recipient,
+    send: moneySchema,
+    fee: moneySchema,
+    total: moneySchema,
+    paid: moneySchema.openapi({ description: 'Paid in for this transfer, from the ledger.' }),
+    rate: z.string(),
+    receive: moneySchema,
+    payInMethod: z.enum(PAY_IN_METHODS),
+    deliveredAt: z.iso.datetime(),
+  })
+  .openapi('CustomerTransferReceipt');
 
 const listQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
@@ -160,6 +187,8 @@ const problems = (map: Record<number, string>) =>
       { description, content: { 'application/problem+json': { schema: problemSchema } } },
     ]),
   );
+
+type PayInMethodName = (typeof PAY_IN_METHODS)[number];
 
 const refuseAll: MiddlewareHandler<AppEnv> = async () => {
   throw new AppError('UNAUTHENTICATED');
@@ -261,6 +290,36 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
       run(deps, ctx),
     );
     return c.json(transfer, 200);
+  });
+
+  // C11-03, M16 (BR-TX-02): the receipt of a delivered transfer; any other is 404 (rule 12).
+  const receiptRoute = createRoute({
+    method: 'get',
+    path: '/v1/customer/transfers/{id}/receipt',
+    tags: ['customer'],
+    summary: 'The receipt of a delivered transfer (C11-03, M16)',
+    security: [{ bearer: [] }],
+    middleware: [requireCustomer()] as const,
+    request: { params: z.object({ id: z.uuid() }) },
+    responses: {
+      200: {
+        description: 'The receipt: quote snapshot amounts and what the ledger holds as paid',
+        content: { 'application/json': { schema: receiptSchema } },
+      },
+      ...problems({
+        401: 'Not signed in',
+        403: 'Not a customer',
+        404: 'No receipt: not delivered, unknown, or another customer’s (nothing leaks)',
+      }),
+    },
+  });
+
+  app.openapi(receiptRoute, async (c) => {
+    const actor = c.get('actor');
+    if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
+    const ctx = tenantContextOf(actor);
+    const receipt = await getCustomerReceipt(ctx, c.req.valid('param').id, run(deps, ctx));
+    return c.json({ ...receipt, payInMethod: receipt.payInMethod as PayInMethodName }, 200);
   });
 
   const createRouteDef = createRoute({
@@ -512,7 +571,7 @@ export function registerCustomerTransferRoutes(app: OpenAPIHono<AppEnv>, deps?: 
     method: 'post',
     path: '/v1/customer/transfers/{id}/requote/refund',
     tags: ['customer'],
-    summary: 'Choose a refund instead of the new rate (C11-04, M19)',
+    summary: 'Choose a refund instead of the new rate, or of topping up (C11-04, M19)',
     security: [{ bearer: [] }],
     middleware: [requireCustomer(), idem] as const,
     request: {

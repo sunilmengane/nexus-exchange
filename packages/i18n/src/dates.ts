@@ -62,6 +62,17 @@ export function formatMonthYear(iso: string): string {
   }).format(new Date(iso));
 }
 
+/** "16 Dec, 14:06": an exact moment (C11-02 expected by, C11-03 receipt). */
+export function formatDateTime(iso: string): string {
+  return new Intl.DateTimeFormat(LOCALE, {
+    timeZone: ZONE,
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(iso));
+}
+
 /** "4 Sep 2025" */
 export function formatShortDate(iso: string): string {
   return new Intl.DateTimeFormat(LOCALE, {

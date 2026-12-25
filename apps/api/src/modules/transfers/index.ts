@@ -14,8 +14,10 @@ export {
 } from './create-transfer';
 export {
   TRANSFER_FILTERS,
+  getCustomerReceipt,
   getCustomerTransfer,
   listCustomerTransfers,
+  type CustomerReceipt,
   type CustomerTransferDetail,
   type TimelineEntry,
   type TransferFilter,
@@ -149,3 +151,4 @@ export {
   replayDeadScreenings,
   type ReplayScreeningDeps,
 } from './replay-screening';
+export { transferNoticeFacts, type TransferNoticeFacts } from './notice-facts';
