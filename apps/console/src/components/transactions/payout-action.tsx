@@ -12,9 +12,7 @@ import { Alert, Button, Card, FieldError, FieldHint, Input, Label } from '@nexus
 import { StepUpForm, type StepUpResult } from '@nexus/web-auth/step-up';
 import { startTransition, useActionState, useEffect, useId, useState } from 'react';
 
-/** The `actions` entries this form serves, as the API names them. */
-export const PAYOUT_ACTION_KINDS = ['RETRY_PAYOUT', 'REBOOK_FX', 'PAYOUT_NOT_FOUND'] as const;
-export type PayoutActionKind = (typeof PAYOUT_ACTION_KINDS)[number];
+import type { PayoutActionKind } from './payout-action-kinds';
 
 export interface PayoutActionState {
   /** True once the API accepted the action. */
