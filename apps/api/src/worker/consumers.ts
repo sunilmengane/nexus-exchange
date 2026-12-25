@@ -579,15 +579,14 @@ export function transferNoticeConsumer(deps: {
       let lost = 0;
       for (const notice of pending) {
         if (!ports) break;
+        let sent: Awaited<ReturnType<typeof ports.email.send>>;
         try {
-          const sent = await sendWithin(
+          sent = await sendWithin(
             notice.channel === 'EMAIL'
               ? ports.email.send(notice.message)
               : ports.sms.send(notice.message),
             timeoutMs,
           );
-          const marked = await tx((trx) => markNoticeSent(trx, notice, sent.providerMessageId));
-          if (!marked) lost += 1; // the call overran the claim: the run that holds it marks it
         } catch (error) {
           failed += 1;
           // The error class (or our timeout code) only: a provider's text can carry the address.
@@ -599,7 +598,16 @@ export function transferNoticeConsumer(deps: {
               : typeof error;
           const final = await tx((trx) => markNoticeFailed(trx, notice, label, MAX_READS));
           if (final) noticeFailedAlert(tenantId, notice.id, event.event_id);
+          continue;
         }
+        // Outside the send's try: once the provider has the message, a failure to record it must not
+        // count as a failed send. The row stays SENDING until its claim runs out; the next run then
+        // sends it again under the same notify-<id> reference, which a live provider must dedupe on
+        // (OQ-98).
+        const marked = await tx((trx) => markNoticeSent(trx, notice, sent.providerMessageId)).catch(
+          () => false,
+        );
+        if (!marked) lost += 1; // overran the claim, or the record failed: the event comes back
       }
       // The event counts as handled only when every message of it is SENT or FAILED: otherwise the
       // run fails and the queue brings the event back (then dead-letters it, see onDeadLetter).
