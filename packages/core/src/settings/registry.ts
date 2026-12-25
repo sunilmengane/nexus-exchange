@@ -152,6 +152,7 @@ export const SETTINGS = {
   // Placeholders (OQ-140).
   'security.signup_per_ip_hour': whole('int', 10, { min: 3, max: 100 }),
   'security.signup_per_email_hour': whole('int', 5, { min: 2, max: 20 }),
+  'security.signup_pending_hours': whole('int', 24, { min: 1, max: 168 }),
   // 2.8 Notifications
   'notify.email': bool(true),
   'notify.sms': bool(true),

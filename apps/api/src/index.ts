@@ -25,7 +25,7 @@ import {
   screeningPort,
 } from './modules/integrations';
 import type { InviteDeps } from './modules/customers';
-import { createStepUp } from './modules/identity';
+import { createStepUp, deriveKey } from './modules/identity';
 import { createIdempotencyStore, type IdempotencyDb } from './modules/jobs';
 import {
   ALL_ENTITLED,
@@ -178,6 +178,8 @@ function signupOrNothing(database: NonNullable<typeof db>) {
   ) {
     return {};
   }
+  // OQ-147: a short secret stops the API at start-up rather than weakening every code.
+  if (env.OTP_CODE_KEY.length < 32) throw new Error('OTP_CODE_KEY must be at least 32 characters');
   try {
     const messaging = messagingPorts(env.CONNECTOR_MODE, env.MOCK_OUTBOX_DIR || undefined);
     return {
@@ -185,7 +187,9 @@ function signupOrNothing(database: NonNullable<typeof db>) {
         db: database,
         aliasKey: env.LOGIN_ALIAS_KEY,
         platformDomain: env.PLATFORM_DOMAIN,
-        codeKey: env.OTP_CODE_KEY,
+        // OQ-147: separate keys per use; deriveKey refuses a secret under 32 characters.
+        codeKey: deriveKey(env.OTP_CODE_KEY, 'otp-code'),
+        emailHashKey: deriveKey(env.OTP_CODE_KEY, 'signup-email-hash'),
         email: messaging.email,
         sms: messaging.sms,
         breached: breachedPasswordPort(env.CONNECTOR_MODE),
@@ -311,6 +315,8 @@ function accountsOrNothing() {
 
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
+  // OQ-148: the customer website's shared secret for X-Client-IP.
+  ...(env.BFF_SHARED_SECRET ? { bffSecret: env.BFF_SHARED_SECRET } : {}),
   healthChecks: db ? [databaseHealthCheck(db)] : [],
   ...(db && env.SUPABASE_URL && keyring
     ? {

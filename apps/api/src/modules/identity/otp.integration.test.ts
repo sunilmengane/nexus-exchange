@@ -165,10 +165,18 @@ describe('one-time codes (C2-01, BR-SE-02)', () => {
       select status, attempts from identity.otp_challenge where id = ${challengeId}`.execute(admin);
     expect(rows[0]).toEqual({ status: 'LOCKED', attempts: 5 });
     expect(await verify(challengeId, code, at(6))).toBe('LOCKED');
-    const { rows: audit } = await sql<{ n: number }>`
-      select count(*)::int as n from audit.audit_event
-      where target_id = ${challengeId} and action = 'auth.otp.failed'`.execute(admin);
-    expect(audit[0]?.n).toBeGreaterThanOrEqual(4);
+    // Every wrong try left its audit row; the answer refused after the lock writes none.
+    const { rows: audit } = await sql<{ action: string; attempts: number | null }>`
+      select action, (after->>'attempts')::int as attempts from audit.audit_event
+      where target_id = ${challengeId} order by id`.execute(admin);
+    expect(audit).toEqual([
+      { action: 'auth.otp.issued', attempts: null },
+      { action: 'auth.otp.failed', attempts: 1 },
+      { action: 'auth.otp.failed', attempts: 2 },
+      { action: 'auth.otp.failed', attempts: 3 },
+      { action: 'auth.otp.failed', attempts: 4 },
+      { action: 'auth.otp.locked', attempts: 5 },
+    ]);
   });
 
   it('parallel guesses cannot beat the attempt limit', async () => {

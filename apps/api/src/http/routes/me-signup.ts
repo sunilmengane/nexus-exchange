@@ -165,6 +165,7 @@ export function registerSignupRoutes(app: OpenAPIHono<AppEnv>, deps?: SignupRout
     const meta = c.get('ctx');
     const result = await verifySignupCode(
       d,
+      hooks,
       c.req.valid('json'),
       hostOf(c.req.valid('header')['x-tenant-host'], c.req.header('host')),
       { requestId: meta.requestId, ip: meta.ip, userAgent: meta.userAgent },

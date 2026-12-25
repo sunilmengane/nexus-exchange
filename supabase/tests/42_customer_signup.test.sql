@@ -1,11 +1,12 @@
--- C2-01, C2-02 · OQ-104, OQ-105, OQ-140 · CLAUDE.md rules 3, 4, 11: only the API acting for a sign-up
--- (SYSTEM) creates and activates customer accounts, in its own tenant; activation needs both codes;
--- sign-up attempts and customer status history are isolated per tenant and hidden from customers.
+-- C2-01, C2-02 · OQ-104, OQ-105, OQ-140, OQ-145, OQ-146 · CLAUDE.md rules 3, 4, 11, 12: only the API
+-- acting for a sign-up (SYSTEM) creates and activates customer accounts, in its own tenant; activation
+-- needs a pending real sign-up with both codes; sign-ups, attempts and customer status history are
+-- isolated per tenant and hidden from customers; tenant code cannot read a status reason back.
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(17);
+select plan(24);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -31,6 +32,8 @@ select is((select value from platform.setting where key = 'security.signup_per_i
   'ten sign-up attempts per IP an hour');
 select is((select value from platform.setting where key = 'security.signup_per_email_hour'), '5'::jsonb,
   'five per email an hour');
+select is((select value from platform.setting where key = 'security.signup_pending_hours'), '24'::jsonb,
+  'an unfinished sign-up stays open 24 hours (Placeholder)');
 select ok(
   (select placeholder from platform.setting where key = 'security.signup_per_ip_hour')
   and (select placeholder from platform.setting where key = 'security.signup_per_email_hour'),
@@ -60,6 +63,7 @@ select throws_ok(
 select is_empty($$ select 1 from customer.customer_status_history $$,
   'a customer never reads status history (rule 12)');
 select is_empty($$ select 1 from identity.signup_attempt $$, 'nor sign-up attempts');
+select is_empty($$ select 1 from identity.signup $$, 'nor sign-ups');
 
 -- The API for a sign-up at tenant A.
 select set_config('app.actor_type', 'SYSTEM', true);
@@ -81,28 +85,64 @@ select throws_ok(
        'a1@test.invalid', null) $$,
   '23505', null, 'one account per tenant and email'
 );
+insert into identity.signup (id, tenant_id, decoy, email_ci, phone_e164, customer_type,
+    residence_country, marketing_consent, legal_document_ids, auth_user_id, expires_at)
+values
+  ('d0000000-0000-4000-8000-0000000000a1', 'a0000000-0000-4000-8000-00000000000a', false,
+   'a1@test.invalid', '+447700900123', 'INDIVIDUAL', 'GB', false, '{}',
+   'e0000000-0000-4000-8000-0000000000a1', now() + interval '1 day'),
+  ('d0000000-0000-4000-8000-0000000000a2', 'a0000000-0000-4000-8000-00000000000a', true,
+   null, null, null, null, null, null, null, now() + interval '1 day');
+select throws_ok(
+  $$ insert into identity.signup (id, tenant_id, decoy, expires_at)
+     values (gen_random_uuid(), 'a0000000-0000-4000-8000-00000000000a', false, now()) $$,
+  '23514', null, 'a real sign-up carries everything the account is made from'
+);
 select is(
-  identity.activate_customer_account('f0000000-0000-4000-8000-0000000000a1', 0), null,
+  identity.activate_customer_account('f0000000-0000-4000-8000-0000000000a1', 0,
+    'd0000000-0000-4000-8000-0000000000a1'), null,
   'no activation before both codes are verified'
 );
-insert into identity.otp_challenge (tenant_id, account_id, channel, purpose, code_hash, expires_at,
+insert into identity.otp_challenge (tenant_id, signup_id, channel, purpose, code_hash, expires_at,
     status, verified_at)
 values
-  ('a0000000-0000-4000-8000-00000000000a', 'f0000000-0000-4000-8000-0000000000a1', 'EMAIL', 'SIGNUP',
+  ('a0000000-0000-4000-8000-00000000000a', 'd0000000-0000-4000-8000-0000000000a1', 'EMAIL', 'SIGNUP',
    repeat('a', 64), now() + interval '10 min', 'VERIFIED', now()),
-  ('a0000000-0000-4000-8000-00000000000a', 'f0000000-0000-4000-8000-0000000000a1', 'SMS', 'SIGNUP',
-   repeat('b', 64), now() + interval '10 min', 'VERIFIED', now());
+  ('a0000000-0000-4000-8000-00000000000a', 'd0000000-0000-4000-8000-0000000000a1', 'SMS', 'SIGNUP',
+   repeat('b', 64), now() + interval '10 min', 'VERIFIED', now()),
+  ('a0000000-0000-4000-8000-00000000000a', 'd0000000-0000-4000-8000-0000000000a2', 'EMAIL', 'SIGNUP',
+   repeat('c', 64), now() + interval '10 min', 'VERIFIED', now()),
+  ('a0000000-0000-4000-8000-00000000000a', 'd0000000-0000-4000-8000-0000000000a2', 'SMS', 'SIGNUP',
+   repeat('d', 64), now() + interval '10 min', 'VERIFIED', now());
+select throws_ok(
+  $$ insert into identity.otp_challenge (tenant_id, account_id, signup_id, channel, purpose, code_hash,
+       expires_at)
+     values ('a0000000-0000-4000-8000-00000000000a', 'f0000000-0000-4000-8000-0000000000a1',
+       'd0000000-0000-4000-8000-0000000000a1', 'EMAIL', 'SIGNUP', repeat('e', 64), now()) $$,
+  '23514', null, 'a code belongs to an account or to a sign-up, never both'
+);
 select is(
-  identity.activate_customer_account('f0000000-0000-4000-8000-0000000000a1', 7), null,
+  identity.activate_customer_account('f0000000-0000-4000-8000-0000000000a1', 0,
+    'd0000000-0000-4000-8000-0000000000a2'), null,
+  'a decoy sign-up activates nothing'
+);
+select is(
+  identity.activate_customer_account('f0000000-0000-4000-8000-0000000000a1', 7,
+    'd0000000-0000-4000-8000-0000000000a1'), null,
   'a stale version activates nothing'
 );
 select is(
-  identity.activate_customer_account('f0000000-0000-4000-8000-0000000000a1', 0), 1,
+  identity.activate_customer_account('f0000000-0000-4000-8000-0000000000a1', 0,
+    'd0000000-0000-4000-8000-0000000000a1'), 1,
   'both codes verified: INVITED -> ACTIVE, version 1'
 );
 select is(
   (select count(*)::int from customer.customer_status_history), 1,
   'the API sees its tenant''s status history only'
+);
+select throws_ok(
+  $$ select reason from customer.customer_status_history $$,
+  '42501', null, 'tenant code cannot read a status reason back (rule 12, OQ-146)'
 );
 
 -- Tenant B sees only its own attempts.
@@ -110,6 +150,7 @@ select set_config('app.tenant_id', 'b0000000-0000-4000-8000-00000000000b', true)
 select is(
   (select count(*)::int from identity.signup_attempt), 1, 'sign-up attempts are per tenant'
 );
+select is_empty($$ select 1 from identity.signup $$, 'and so are sign-ups');
 reset role;
 select ok(
   not has_table_privilege('app_user', 'identity.user_account', 'INSERT'),
