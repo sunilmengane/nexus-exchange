@@ -49,6 +49,10 @@ export interface MockKycWire {
   readonly eventId: string;
   readonly applicantId: string;
   readonly externalUserId: string;
+  /** The review (one attempt) this event reports; a resend keeps it. */
+  readonly reviewId: string;
+  /** When the provider made the event, in epoch milliseconds. */
+  readonly createdAtMs: number;
   readonly reviewResult?: { readonly reviewAnswer: string; readonly rejectLabels: string[] };
 }
 
@@ -96,9 +100,14 @@ export interface MockKycOptions {
 export interface MockKycPort extends KycPort {
   /**
    * The provider finishes its checks: the signed webhook it sends. `attempt` tells a retry (a new
-   * provider event) from a resend of the same one.
+   * provider review) from the same one; `delivery` resends the same review as a new event.
    */
-  complete(providerApplicantId: string, externalRef: string, attempt?: string): SignedKycWebhook;
+  complete(
+    providerApplicantId: string,
+    externalRef: string,
+    attempt?: string,
+    delivery?: string,
+  ): SignedKycWebhook;
 }
 
 export function mockKyc(opts: MockKycOptions): MockKycPort {
@@ -162,18 +171,21 @@ export function mockKyc(opts: MockKycOptions): MockKycPort {
       ];
     },
 
-    complete(providerApplicantId, externalRef, attempt = '1') {
+    complete(providerApplicantId, externalRef, attempt = '1', delivery = '1') {
       const s = scenarioOfApplicant(providerApplicantId);
       completed.add(providerApplicantId);
       const result = resultOf(s);
       const type = s === 'a' ? 'applicantOnHold' : 'applicantReviewed';
+      const resend = delivery === '1' ? '' : `:${delivery}`;
       return signMockKycWebhook(
         opts.webhookSecret,
         {
           type,
-          eventId: `mockkycevt_${sha(`${providerApplicantId}:${type}:${attempt}`, 24)}`,
+          eventId: `mockkycevt_${sha(`${providerApplicantId}:${type}:${attempt}${resend}`, 24)}`,
           applicantId: providerApplicantId,
           externalUserId: externalRef,
+          reviewId: `mockkycrev_${sha(`${providerApplicantId}:${attempt}`, 24)}`,
+          createdAtMs: nowMs(),
           reviewResult: {
             reviewAnswer: s === 'a' ? 'AMBER' : result.answer,
             rejectLabels: result.labels,
@@ -212,11 +224,15 @@ export function mockKyc(opts: MockKycOptions): MockKycPort {
             : wire.reviewResult?.reviewAnswer === 'GREEN'
               ? 'GREEN'
               : 'RED';
+      const createdAtMs = Number(wire.createdAtMs);
       return {
         type,
         eventId: String(wire.eventId),
         providerApplicantId: String(wire.applicantId),
         externalRef: String(wire.externalUserId),
+        reviewId: String(wire.reviewId ?? ''),
+        // An event without a valid time is unreadable to the consumer (it is never decided on).
+        occurredAt: Number.isFinite(createdAtMs) ? new Date(createdAtMs).toISOString() : '',
         answer,
         labels: (wire.reviewResult?.rejectLabels ?? []).map(String),
       };

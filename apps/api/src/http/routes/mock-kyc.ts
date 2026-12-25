@@ -1,6 +1,6 @@
 // story: P9-01 · 12 §6 ("mock state controllable via /v1/internal/mocks/*, Dev/UAT only") · EC-ST-14
 // The mock ID provider finishing its checks, for local development and E2E:
-//   POST /v1/internal/mocks/kyc/complete  { providerApplicantId, externalRef, attempt? }
+//   POST /v1/internal/mocks/kyc/complete  { providerApplicantId, externalRef, attempt?, delivery? }
 // It sends the provider's signed webhook through our own intake: the signature is verified by the
 // port, the event stored once and announced (rule 5), and the worker applies it, exactly as a real
 // provider's webhook. Registered only with the mock KYC port (CONNECTOR_MODE=mock), which production
@@ -26,6 +26,11 @@ const completeBody = z.object({
     .string()
     .regex(/^[0-9]{1,4}$/)
     .optional(),
+  // A resend of the same review as a new provider event.
+  delivery: z
+    .string()
+    .regex(/^[0-9]{1,4}$/)
+    .optional(),
 });
 
 export function registerMockKycRoutes(app: Hono<AppEnv>, deps: MockKycRouteDeps) {
@@ -39,6 +44,7 @@ export function registerMockKycRoutes(app: Hono<AppEnv>, deps: MockKycRouteDeps)
         parsed.data.providerApplicantId,
         parsed.data.externalRef,
         parsed.data.attempt,
+        parsed.data.delivery,
       );
     } catch {
       throw new AppError('NOT_FOUND');
