@@ -2,6 +2,7 @@
 export {
   applicantFor,
   lockApplicant,
+  mockCompletionTarget,
   moveApplicant,
   registerWithProvider,
   startApplicant,

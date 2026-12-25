@@ -37,7 +37,7 @@ async function accessToken(): Promise<string | null> {
 export async function callApi(
   path: string,
   init: {
-    method?: 'GET' | 'POST' | 'DELETE';
+    method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
     body?: unknown;
     idempotencyKey?: string;
     /** P1-03: the token from a completed step-up, for a 🔐 call. */

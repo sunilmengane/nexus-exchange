@@ -93,6 +93,13 @@ describe('mock KYC provider (12 §6)', () => {
     const token = await port.sdkToken(providerApplicantId, KYC_LEVEL_BASIC);
     expect(token.token).toMatch(/^mocksdk_/);
     expect(token.expiresAt.getTime()).toBe(NOW + 10 * 60 * 1000);
+    // C3-01: the mock SDK page finishes the check with its token, which names the applicant.
+    expect(port.applicantOfSdkToken(token.token)).toBe(providerApplicantId);
+    expect(port.applicantOfSdkToken(`${token.token.slice(0, -2)}xx`)).toBeNull();
+    const other = mockKyc({ webhookSecret: 'another-local-secret-0123', now: () => NOW });
+    expect(other.applicantOfSdkToken(token.token)).toBeNull();
+    const later = mockKyc({ webhookSecret: SECRET, now: () => NOW + 11 * 60 * 1000 });
+    expect(later.applicantOfSdkToken(token.token)).toBeNull();
     const images = await port.getDocuments(providerApplicantId);
     expect(images.map((i) => [i.kind, i.mime])).toEqual([
       ['ID_DOCUMENT', 'image/png'],

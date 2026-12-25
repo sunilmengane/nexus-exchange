@@ -41,6 +41,10 @@ export type KycStepKey = 'personal' | 'address' | 'purpose';
 
 export interface KycOverview {
   readonly status: CustomerKycStatus;
+  /** C3-01: the personal ID check is this customer's next thing to do (the website sends them to it). */
+  readonly required: boolean;
+  /** The customer may send money (ACTIVE); otherwise Send is closed (M07). */
+  readonly canSend: boolean;
   readonly steps: { key: KycStepKey | 'identity'; done: boolean }[];
   /** Information requests (C3-04) arrive with Task 10. */
   readonly tasks: { id: string; kind: string }[];
@@ -79,14 +83,22 @@ export async function kycOverview(
 ): Promise<KycOverview> {
   const applicant = await applicantFor(trx, ctx, customerId);
   const saved = await kycProfile(trx, keys, customerId);
+  const facts = await customerKycFacts(trx, customerId);
+  if (!facts) throw new AppError('NOT_FOUND');
   const retry = await retryPending(trx, applicant);
-  // Only the status reaches the customer; the result only tells a pending retry apart.
-  const status = customerKycStatus(
-    applicant && { status: applicant.status, result: retry ? 'RED' : null },
-  );
+  // Only the status reaches the customer; the result only tells a pending retry apart. A customer
+  // verified before this wizard existed (no applicant, already ACTIVE) is APPROVED.
+  const status =
+    !applicant && facts.status === 'ACTIVE'
+      ? 'APPROVED'
+      : customerKycStatus(applicant && { status: applicant.status, result: retry ? 'RED' : null });
   const later = status !== 'NOT_STARTED' && status !== 'IN_PROGRESS' && status !== 'RETRY';
   return {
     status,
+    required:
+      facts.type === 'INDIVIDUAL' &&
+      (facts.status === 'REGISTERED' || facts.status === 'KYC_IN_PROGRESS'),
+    canSend: facts.status === 'ACTIVE',
     steps: [
       { key: 'personal', done: saved.personal !== null },
       { key: 'address', done: saved.address !== null },

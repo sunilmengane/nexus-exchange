@@ -68,6 +68,8 @@ const overviewSchema = z
       'UNDER_REVIEW',
       'REJECTED',
     ]),
+    required: z.boolean(),
+    canSend: z.boolean(),
     steps: z.array(
       z.object({ key: z.enum(['personal', 'address', 'purpose', 'identity']), done: z.boolean() }),
     ),

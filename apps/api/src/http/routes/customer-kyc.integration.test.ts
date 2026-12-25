@@ -222,6 +222,7 @@ beforeAll(async () => {
             cross join (values (${TENANT_A}::uuid), (${TENANT_B}::uuid)) t(id)
             where c.source_country = 'GB' and c.status = 'ACTIVE'`.execute(admin);
   app = createApp({
+    mockKyc: { platformDb: platform, kyc: port },
     customer: {
       db,
       keyring,
@@ -467,6 +468,38 @@ describe('C3-01 KYC wizard API', () => {
       await messages(sql`o.aggregate_type = 'customer' and o.aggregate_id = ${p.customer}`)
     ).map((m) => m.event_type);
     expect(events).toEqual(rows.map((r) => r.event));
+  });
+
+  it('C3-01 the website is told whether the ID check comes next and whether Send is open', async () => {
+    const p = await newPerson();
+    expect(await overview(p)).toMatchObject({
+      status: 'NOT_STARTED',
+      required: true,
+      canSend: false,
+    });
+    // Verified before the wizard existed: no applicant, already ACTIVE.
+    await sql`update customer.customer set status = 'ACTIVE' where id = ${p.customer}`.execute(
+      admin,
+    );
+    expect(await overview(p)).toMatchObject({ status: 'APPROVED', required: false, canSend: true });
+  });
+
+  it('C3-01 the mock SDK page finishes the check with its SDK token (mock mode only)', async () => {
+    const p = await newPerson();
+    await call(p, 'PUT', '/v1/customer/kyc/steps/personal', personal('Green'));
+    const { token } = (await (await call(p, 'POST', '/v1/customer/kyc/sdk-token')).json()) as {
+      token: string;
+    };
+    const done = (body: unknown) =>
+      app.request('/v1/internal/mocks/kyc/complete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    expect((await done({ token: `${token}x` })).status).toBe(404);
+    const res = await done({ token });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: 1, duplicates: 0 });
   });
 
   it('401 without a token; the steps refuse a submitted customer', async () => {

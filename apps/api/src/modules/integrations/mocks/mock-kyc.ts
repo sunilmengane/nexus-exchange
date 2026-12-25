@@ -99,12 +99,16 @@ export interface MockKycPort extends KycPort {
    * provider event) from a resend of the same one.
    */
   complete(providerApplicantId: string, externalRef: string, attempt?: string): SignedKycWebhook;
+  /** C3-01: the applicant an SDK token of this mock was given for, or null (forged or expired). */
+  applicantOfSdkToken(token: string): string | null;
 }
 
 export function mockKyc(opts: MockKycOptions): MockKycPort {
   const completed = new Set<string>();
   const nowMs = () => opts.now?.() ?? Date.now();
   const nowSeconds = () => Math.floor(nowMs() / 1000);
+  const tokenMac = (body: string) =>
+    createHmac('sha256', opts.webhookSecret).update(`sdk:${body}`).digest('base64url');
 
   const resultOf = (s: Scenario): { answer: KycAnswer; labels: string[] } =>
     s === 'g'
@@ -126,8 +130,26 @@ export function mockKyc(opts: MockKycOptions): MockKycPort {
     async sdkToken(providerApplicantId, level) {
       scenarioOfApplicant(providerApplicantId);
       const expiresAt = new Date(nowMs() + SDK_TOKEN_SECONDS * 1000);
-      const body = JSON.stringify({ a: providerApplicantId, l: level, e: expiresAt.getTime() });
-      return { token: `mocksdk_${Buffer.from(body).toString('base64url')}`, expiresAt };
+      const body = Buffer.from(
+        JSON.stringify({ a: providerApplicantId, l: level, e: expiresAt.getTime() }),
+      ).toString('base64url');
+      return { token: `mocksdk_${body}.${tokenMac(body)}`, expiresAt };
+    },
+
+    applicantOfSdkToken(token) {
+      const match = /^mocksdk_([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(token);
+      if (!match?.[1] || !match[2]) return null;
+      const expected = Buffer.from(tokenMac(match[1]));
+      const given = Buffer.from(match[2]);
+      if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
+      const claims = JSON.parse(Buffer.from(match[1], 'base64url').toString('utf8')) as {
+        a?: unknown;
+        e?: unknown;
+      };
+      if (typeof claims.a !== 'string' || typeof claims.e !== 'number' || claims.e <= nowMs()) {
+        return null;
+      }
+      return claims.a;
     },
 
     async getResult(providerApplicantId) {

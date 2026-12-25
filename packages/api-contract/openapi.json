@@ -1854,6 +1854,12 @@
               "REJECTED"
             ]
           },
+          "required": {
+            "type": "boolean"
+          },
+          "canSend": {
+            "type": "boolean"
+          },
           "steps": {
             "type": "array",
             "items": {
@@ -1919,6 +1925,8 @@
         },
         "required": [
           "status",
+          "required",
+          "canSend",
           "steps",
           "tasks",
           "saved"

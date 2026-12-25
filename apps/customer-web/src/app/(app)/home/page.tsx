@@ -14,12 +14,15 @@ import {
   PageHeader,
   RateDisplay,
 } from '@nexus/ui';
-import { Send, TriangleAlert } from 'lucide-react';
+import { Clock, Send, TriangleAlert } from 'lucide-react';
 import type { Metadata } from 'next';
+import { redirect } from 'next/navigation';
 import NextLink from 'next/link';
 import { QuoteCalculator } from '../../../components/quote-calculator';
 import { TransferTable } from '../../../components/transfers/transfer-table';
 import { getLimits, getProfile, listWallets } from '../../../lib/api/account-source';
+import { getKyc } from '../../../lib/api/kyc-source';
+import { nextKycPath } from '../../../lib/kyc/wizard';
 import { indicativeQuote } from '../../../lib/api/quotes-source';
 import type { CustomerTransfer } from '../../../lib/api/schemas';
 import { listTransfers } from '../../../lib/api/transfers-source';
@@ -30,6 +33,10 @@ export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
   const now = new Date();
+  // C3-01: a customer still to verify continues the wizard; one being checked sees M07's banner.
+  const kyc = await getKyc();
+  const next = nextKycPath(kyc);
+  if (next) redirect(next);
   const [profile, limits, wallets, recent, needing, rate] = await Promise.all([
     getProfile(),
     getLimits(),
@@ -63,6 +70,23 @@ export default async function HomePage() {
         title={name ? t(greetingKey(now), { name }) : t('customer.nav.home')}
         description={formatLongDate(now)}
       />
+
+      {kyc.status === 'VERIFYING' || kyc.status === 'UNDER_REVIEW' ? (
+        <Alert tone="warning" className="mb-4">
+          <Clock aria-hidden="true" />
+          <p>
+            <strong>{t('kyc.pending.title')}</strong> {t('kyc.pending.body')}
+          </p>
+        </Alert>
+      ) : null}
+      {kyc.status === 'REJECTED' && !kyc.canSend ? (
+        <Alert tone="danger" className="mb-4">
+          <TriangleAlert aria-hidden="true" />
+          <p>
+            <strong>{t('kyc.rejected.title')}</strong> {t('kyc.rejected.body')}
+          </p>
+        </Alert>
+      ) : null}
 
       {needsYou.length > 0 ? (
         <section aria-label={t('home.needsYou.region')} className="mb-4 flex flex-col gap-2">
@@ -113,13 +137,25 @@ export default async function HomePage() {
           </p>
 
           <div className="mt-4 flex flex-wrap gap-2">
-            <NextLink
-              href="/send"
-              className="inline-flex h-[38px] items-center gap-2 rounded-[10px] bg-white/20 px-3.5 text-sm font-semibold hover:bg-white/30 [&_svg]:size-4"
-            >
-              <Send aria-hidden="true" />
-              {t('home.actions.send')}
-            </NextLink>
+            {kyc.canSend ? (
+              <NextLink
+                href="/send"
+                className="inline-flex h-[38px] items-center gap-2 rounded-[10px] bg-white/20 px-3.5 text-sm font-semibold hover:bg-white/30 [&_svg]:size-4"
+              >
+                <Send aria-hidden="true" />
+                {t('home.actions.send')}
+              </NextLink>
+            ) : (
+              // M07: Send is shown but closed until the details are checked.
+              <span
+                aria-disabled="true"
+                title={t('kyc.sendClosed')}
+                className="inline-flex h-[38px] items-center gap-2 rounded-[10px] bg-white/10 px-3.5 text-sm font-semibold opacity-60 [&_svg]:size-4"
+              >
+                <Send aria-hidden="true" />
+                {t('home.actions.send')}
+              </span>
+            )}
           </div>
 
           {allowance ? (
