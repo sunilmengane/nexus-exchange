@@ -8,8 +8,8 @@ describe('platform compliance authentication scope', () => {
   it('a /v1/platform/ path outside compliance is not refused by the compliance middleware', async () => {
     // No platform deps: the compliance middleware refuses everything it covers.
     const app = createApp();
-    app.get('/v1/platform/recon/ping', (c) => c.json({ ok: true }));
-    const res = await app.request('/v1/platform/recon/ping');
+    app.get('/v1/platform/other/ping', (c) => c.json({ ok: true }));
+    const res = await app.request('/v1/platform/other/ping');
     expect(res.status).toBe(200);
   });
 
