@@ -4,9 +4,13 @@
 // only through the state machine (core recon-break, DB guard), with its outbox event and audit
 // event in the same transaction. The list never carries the counterparty (it can be a person's
 // name) and offers only the actions the caller may take now (rule 14): POST_TO_SUSPENSE only for an
-// open, unmatched incoming line that no unmatched journal of the same amount could explain (I3),
-// and POST_TO_SUSPENSE_OVERRIDE (a reasoned, audited override, I-B) where one could.
+// open, unmatched incoming line that no unmatched journal of the same amount could explain (I3)
+// and that does not come from a pay-in provider (I-4: it may be a settlement of money already in
+// PAYIN_CLEARING), and POST_TO_SUSPENSE_OVERRIDE (a reasoned, audited override, I-B) where either
+// could be so, with the reasons (overrideReasons). The counterparty is read only to compare its
+// party code with the providers' codes.
 import {
+  normaliseCounterparty,
   reconBreakTransition,
   type CurrencyCode,
   type MatchWindow,
@@ -37,6 +41,21 @@ export const BREAK_TYPES = ['UNMATCHED_LINE', 'UNMATCHED_LEDGER', 'BALANCE_DIFFE
 export type BreakType = (typeof BREAK_TYPES)[number];
 export const BREAK_ACTIONS = ['POST_TO_SUSPENSE', 'POST_TO_SUSPENSE_OVERRIDE'] as const;
 export type BreakAction = (typeof BREAK_ACTIONS)[number];
+/**
+ * Why posting needs the override: an unmatched ledger entry of the same amount (I3), or the line
+ * comes from a pay-in provider whose money may already be in PAYIN_CLEARING (I-4).
+ */
+export const OVERRIDE_REASONS = ['UNMATCHED_CANDIDATE', 'PAYIN_PROVIDER'] as const;
+export type OverrideReason = (typeof OVERRIDE_REASONS)[number];
+
+/** I-4: the line's party code when it is one of the pay-in providers' (PAYIN_CLEARING) codes. */
+export function payInProviderOf(
+  counterparty: string | null,
+  providers: ReadonlySet<string>,
+): string | null {
+  const code = normaliseCounterparty(counterparty);
+  return code !== null && providers.has(code) ? code : null;
+}
 
 export interface OpenedBreak {
   readonly id: string;
@@ -65,6 +84,8 @@ export interface BreakView {
   /** P-12: where an unmatched incoming line was posted in SUSPENSE_UNMATCHED. */
   readonly suspense: { readonly journalId: string } | null;
   readonly actions: BreakAction[];
+  /** Set when actions offer POST_TO_SUSPENSE_OVERRIDE: why the plain posting is refused. */
+  readonly overrideReasons: OverrideReason[];
 }
 
 export interface BreakDraft {
@@ -150,6 +171,7 @@ interface BreakRow {
   line_direction: 'CREDIT' | 'DEBIT' | null;
   line_value_date: string | null;
   line_amount: string | null;
+  line_counterparty: string | null;
   line_matched: boolean;
   journal_id: string | null;
   journal_event_type: string | null;
@@ -161,6 +183,7 @@ const SELECT = sql`
          b.amount_minor::text, b.currency, to_char(b.value_date, 'YYYY-MM-DD') as value_date,
          b.opened_at, l.id as line_id, l.reference as line_reference, l.direction as line_direction,
          to_char(l.value_date, 'YYYY-MM-DD') as line_value_date, l.amount_minor::text as line_amount,
+         l.counterparty as line_counterparty,
          exists (select 1 from recon.match m where m.statement_line_id = l.id) as line_matched,
          b.journal_id, b.journal_event_type, b.suspense_journal_id
   from recon.break b
@@ -177,17 +200,23 @@ const suspenseShaped = (r: BreakRow) =>
   !r.line_matched &&
   r.suspense_journal_id === null;
 
+interface SuspenseOffer {
+  readonly action: BreakAction;
+  readonly reasons: OverrideReason[];
+}
+
 /**
  * The suspense action the caller may take on each row: POST_TO_SUSPENSE when no candidate journal
- * exists (I3), POST_TO_SUSPENSE_OVERRIDE when one does (I-B). The candidate check runs once per
+ * exists (I3) and the line is not from a pay-in provider (I-4), POST_TO_SUSPENSE_OVERRIDE with the
+ * reasons when either is so (I-B). The candidate check runs once per
  * shaped row (an open, unmatched incoming line; a page holds at most 200 rows and few are shaped).
  * Accepted for v1: batching it by currency and date range is worth it only with live volumes.
  */
 async function suspenseActions(
   rows: readonly BreakRow[],
   post: PostCheck | null,
-): Promise<ReadonlyMap<string, BreakAction>> {
-  const actions = new Map<string, BreakAction>();
+): Promise<ReadonlyMap<string, SuspenseOffer>> {
+  const actions = new Map<string, SuspenseOffer>();
   if (!post) return actions;
   for (const r of rows) {
     if (!suspenseShaped(r) || r.line_value_date === null || r.line_amount === null) continue;
@@ -196,18 +225,38 @@ async function suspenseActions(
       { valueDate: r.line_value_date, signedMinor: BigInt(r.line_amount) },
       post.window,
     );
-    actions.set(r.id, hasCandidates(candidates) ? 'POST_TO_SUSPENSE_OVERRIDE' : 'POST_TO_SUSPENSE');
+    const reasons = overrideReasonsFor(
+      candidates,
+      payInProviderOf(r.line_counterparty, post.payInProviders),
+    );
+    actions.set(r.id, {
+      action: reasons.length > 0 ? 'POST_TO_SUSPENSE_OVERRIDE' : 'POST_TO_SUSPENSE',
+      reasons,
+    });
   }
   return actions;
+}
+
+/** Why a posting needs the override (empty: it does not). */
+export function overrideReasonsFor(
+  candidates: Candidates,
+  payInProvider: string | null,
+): OverrideReason[] {
+  const reasons: OverrideReason[] = [];
+  if (hasCandidates(candidates)) reasons.push('UNMATCHED_CANDIDATE');
+  if (payInProvider !== null) reasons.push('PAYIN_PROVIDER');
+  return reasons;
 }
 
 /** Given when the caller may post to suspense (platform.recon.suspense.post). */
 export interface PostCheck {
   readonly window: MatchWindow;
   readonly candidate: CandidateCheck;
+  /** I-4: party codes of the PAYIN_CLEARING accounts (card acquirers, open banking providers). */
+  readonly payInProviders: ReadonlySet<string>;
 }
 
-function view(r: BreakRow, action: BreakAction | undefined): BreakView {
+function view(r: BreakRow, offer: SuspenseOffer | undefined): BreakView {
   return {
     id: r.id,
     ref: `BRK-${r.ref}`,
@@ -231,7 +280,8 @@ function view(r: BreakRow, action: BreakAction | undefined): BreakView {
         ? { id: r.journal_id, eventType: r.journal_event_type }
         : null,
     suspense: r.suspense_journal_id ? { journalId: r.suspense_journal_id } : null,
-    actions: action ? [action] : [],
+    actions: offer ? [offer.action] : [],
+    overrideReasons: offer ? offer.reasons : [],
   };
 }
 

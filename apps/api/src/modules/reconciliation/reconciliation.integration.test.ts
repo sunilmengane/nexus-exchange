@@ -19,6 +19,7 @@ import {
   type ReconActor,
   type StatementSource,
 } from './index';
+import { unexplainedDifference } from './matching';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -147,9 +148,25 @@ const alerts = () =>
     })
     .filter((l) => l.alert === 'recon.difference');
 
-beforeAll(() => {
+/** Removes a source and everything stored for it (as admin: nothing else may delete). */
+async function removeSources(where: 'one' | 'stray', id = ''): Promise<void> {
+  const ids =
+    where === 'one'
+      ? sql`select ${id}::uuid`
+      : sql`select id from recon.statement_source where code like 'IT\_%'`;
+  await sql`delete from recon.match where statement_line_id in
+              (select id from recon.statement_line where source_id in (${ids}))`.execute(admin);
+  await sql`delete from recon.break where source_id in (${ids})`.execute(admin);
+  await sql`delete from recon.statement_line where source_id in (${ids})`.execute(admin);
+  await sql`delete from recon.statement where source_id in (${ids})`.execute(admin);
+  await sql`delete from recon.statement_source where id in (${ids})`.execute(admin);
+}
+
+beforeAll(async () => {
   admin = createDatabase<unknown>({ connectionString: env('DATABASE_URL_DIRECT'), max: 1 });
   platform = createDatabase<unknown>({ connectionString: env('DATABASE_URL_PLATFORM'), max: 3 });
+  // A run that stopped half-way leaves its source, and v1 allows one source per ledger account.
+  await removeSources('stray');
 });
 
 afterAll(async () => {
@@ -159,13 +176,7 @@ afterAll(async () => {
 });
 
 afterEach(async () => {
-  if (!source) return;
-  await sql`delete from recon.match where statement_line_id in
-              (select id from recon.statement_line where source_id = ${source.id})`.execute(admin);
-  await sql`delete from recon.break where source_id = ${source.id}`.execute(admin);
-  await sql`delete from recon.statement_line where source_id = ${source.id}`.execute(admin);
-  await sql`delete from recon.statement where source_id = ${source.id}`.execute(admin);
-  await sql`delete from recon.statement_source where id = ${source.id}`.execute(admin);
+  if (source) await removeSources('one', source.id);
 });
 
 beforeEach(async () => {
@@ -566,6 +577,83 @@ describe('P13-01, P13-02 reconciliation v1', () => {
     expect(first.breaksOpened).toEqual([]);
     const second = await importRange(iso(4), iso(6));
     expect(second.breaksOpened.map((b) => b.type)).toEqual(['UNMATCHED_LEDGER']);
+  });
+
+  // I-4: card pay-ins and T6 suspense debit PAYIN_CLEARING, and nothing sweeps it to SAFEGUARD_BANK
+  // yet (OQ-96 i). An acquirer's settlement credit is that money: suspense would count it twice.
+  it('I-4 an acquirer settlement line is refused without an override', async () => {
+    await run((trx) =>
+      LedgerService.resolvePlatformAccount(trx, 'PAYIN_CLEARING', {
+        currency: 'USD',
+        provider: 'MOCK_CARD',
+      }),
+    );
+    bank.add(source.accountRef, line({ amountMinor: 8_181n, counterparty: 'Mock Card' }));
+    await importRange();
+    const lineBreak = (await openBreaks()).find((b) => b.type === 'UNMATCHED_LINE');
+    expect(lineBreak).toMatchObject({
+      amount: { amountMinor: '8181' },
+      actions: ['POST_TO_SUSPENSE_OVERRIDE'],
+      overrideReasons: ['PAYIN_PROVIDER'],
+    });
+    await expect(
+      run((trx) => postBreakToSuspense(trx, actor, lineBreak?.id ?? '', WHY)),
+    ).rejects.toThrow(expect.objectContaining({ code: 'PAYIN_SETTLEMENT_POSSIBLE' }));
+    expect((await openBreaks()).find((b) => b.id === lineBreak?.id)?.suspense).toBeNull();
+  });
+
+  it('I-4 an acquirer settlement line is allowed with an override, audited and alerted', async () => {
+    await run((trx) =>
+      LedgerService.resolvePlatformAccount(trx, 'PAYIN_CLEARING', {
+        currency: 'USD',
+        provider: 'MOCK_CARD',
+      }),
+    );
+    bank.add(source.accountRef, line({ amountMinor: 8_282n, counterparty: 'MOCK-CARD' }));
+    await importRange();
+    const lineBreak = (await openBreaks()).find((b) => b.type === 'UNMATCHED_LINE');
+    const id = lineBreak?.id ?? '';
+    const why = 'Checked: not a card settlement, a payer used the acquirer name';
+    const posted = await run((trx) => postBreakToSuspense(trx, actor, id, why, { override: true }));
+    expect(posted.suspense?.journalId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(posted.actions).toEqual([]);
+    const { rows } = await sql<{ reason: string; after: { payInProvider?: string } }>`
+      select reason, after from audit.audit_event
+      where target_type = 'recon_break' and target_id = ${id} and action = 'recon.break.suspense_override'`.execute(
+      admin,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.reason).toBe(why);
+    expect(rows[0]?.after.payInProvider).toBe('MOCK_CARD');
+  });
+
+  it('I-4 a line from anyone else posts to suspense as before', async () => {
+    bank.add(source.accountRef, line({ amountMinor: 8_383n, counterparty: 'A N Other Ltd' }));
+    await importRange();
+    const lineBreak = (await openBreaks()).find((b) => b.type === 'UNMATCHED_LINE');
+    expect(lineBreak).toMatchObject({ actions: ['POST_TO_SUSPENSE'], overrideReasons: [] });
+    const posted = await run((trx) => postBreakToSuspense(trx, actor, lineBreak?.id ?? '', WHY));
+    expect(posted.suspense?.journalId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  // Minor: a journal on the previous cut-off day was that statement's to break, not one waiting.
+  it('only journals after the previous cut-off count as waiting for their line', async () => {
+    let wed = 2;
+    while (new Date(`${iso(wed)}T00:00:00Z`).getUTCDay() !== 3) wed += 1;
+    // N = 1: the cut-off before Wednesday is Monday, whose journals were Tuesday's statement's.
+    await sweep(5_050n, iso(wed - 2));
+    await sweep(70n, iso(wed - 1));
+    const left = await run((trx) =>
+      unexplainedDifference(
+        trx,
+        { sourceId: source.id, sourceCode: source.code, currency: 'USD' },
+        iso(wed),
+        0n,
+        { businessDays: 1, holidays: new Set() },
+      ),
+    );
+    expect(left).toBe(70n);
+    day += 10;
   });
 
   // I-A: with business-day statements only, Friday's journals are Monday's statement's.

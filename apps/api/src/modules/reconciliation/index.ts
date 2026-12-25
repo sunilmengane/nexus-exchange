@@ -4,11 +4,13 @@ export type { ReconActor } from './actor';
 export {
   BREAK_ACTIONS,
   BREAK_TYPES,
+  OVERRIDE_REASONS,
   type BreakAction,
   type BreakResolution,
   type BreakType,
   type BreakView,
   type OpenedBreak,
+  type OverrideReason,
 } from './breaks';
 export { matchStatement, type MatchOptions, type MatchSummary } from './matching';
 export {
