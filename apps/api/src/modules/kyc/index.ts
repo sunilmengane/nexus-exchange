@@ -46,3 +46,22 @@ export {
   queueKycDecision,
   type DecisionInput,
 } from './decide';
+export {
+  INFO_TEMPLATES,
+  REJECT_REASONS,
+  REVIEW_DECISIONS,
+  REVIEW_TIERS,
+  decideReview,
+  getReview,
+  listReviews,
+  reviewActions,
+  reviewChecks,
+  reviewEvents,
+  type ReviewInput,
+  type ReviewDecision,
+  type ReviewItem,
+  type ReviewLevel,
+  type ReviewTier,
+  type Reviewer,
+  type SlaHours,
+} from './review';

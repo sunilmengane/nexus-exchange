@@ -21,6 +21,7 @@ import {
   type DocumentStatus,
 } from '@nexus/core';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
+import { randomUUID } from 'node:crypto';
 import { recordAudit, type AuditDb, type AuditRequestMeta } from '../audit';
 import type { MalwareScanPort, ObjectStoragePort, SignedUpload } from '../integrations';
 
@@ -388,4 +389,70 @@ export async function storeFetchedFile(
     await storage.put({ bucket: 'quarantine', path: before.storage_path, mime: before.mime, body });
   }
   return completeUpload(storage, scanner, ctx, meta, owner, documentId, run);
+}
+
+/** A staff view link lives this long (BR-DOC-04: the watermarked viewer opens it at once). */
+export const VIEW_URL_SECONDS = 60;
+
+export interface DocumentView {
+  readonly url: string;
+  readonly watermarkId: string;
+  readonly mime: string;
+  readonly expiresAt: string;
+}
+
+/**
+ * T4-01 · BR-DOC-03, BR-DOC-04 · rule 11: a staff member opens a document's current clean version
+ * in the watermarked viewer. The reason is required, and the view is written to
+ * document.access_log (with the watermark id the viewer prints) in the caller's transaction, before
+ * the short-lived signed link is made. Null when the document is unknown to this tenant (RLS) or has
+ * no clean copy to show.
+ */
+export async function viewDocument(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  storage: Pick<ObjectStoragePort, 'signedDownloadUrl'>,
+  documentId: string,
+  reason: string,
+  now: Date = new Date(),
+): Promise<DocumentView | null> {
+  const why = reason.trim();
+  if (why.length < 5 || why.length > 500) {
+    throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'reason', code: 'REQUIRED' }] });
+  }
+  if (!ctx.actorId || (ctx.actorType !== 'TENANT_STAFF' && ctx.actorType !== 'PLATFORM_STAFF')) {
+    throw new AppError('FORBIDDEN');
+  }
+  const { rows } = await sql<{
+    version_id: string;
+    bucket: 'quarantine' | 'documents';
+    storage_path: string;
+    file_name: string;
+    mime: string;
+  }>`
+    select v.id as version_id, v.bucket, v.storage_path, v.file_name, v.mime
+    from document.document d
+    join document.document_version v on v.document_id = d.id and v.version = d.current_version
+    where d.id = ${documentId}::uuid and d.tenant_id = ${ctx.tenantId}::uuid
+      and v.scan_status = 'CLEAN' and v.bucket = 'documents'`.execute(trx);
+  const version = rows[0];
+  if (!version) return null;
+  const watermarkId = randomUUID();
+  await sql`
+    insert into document.access_log (tenant_id, document_id, document_version_id, actor_type,
+      actor_id, action, reason, watermark_id)
+    values (${ctx.tenantId}::uuid, ${documentId}::uuid, ${version.version_id}::uuid,
+            ${ctx.actorType}, ${ctx.actorId}::uuid, 'VIEW', ${why}, ${watermarkId})`.execute(trx);
+  const url = await storage.signedDownloadUrl({
+    bucket: version.bucket,
+    path: version.storage_path,
+    fileName: version.file_name,
+    expiresInSeconds: VIEW_URL_SECONDS,
+  });
+  return {
+    url,
+    watermarkId,
+    mime: version.mime,
+    expiresAt: new Date(now.getTime() + VIEW_URL_SECONDS * 1000).toISOString(),
+  };
 }

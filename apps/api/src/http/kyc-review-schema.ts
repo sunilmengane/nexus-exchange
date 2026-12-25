@@ -1,0 +1,178 @@
+// story: T4-01 · 11 §3 (tenant and platform compliance: kyc) · rules 11, 12, 14 · The shapes the
+// tenant's first line and the Client's MLRO share for the KYC review queue, and how one item is
+// read for staff: provider labels and screening are shown (staff only), personal data masked.
+import { maskDateOfBirth } from '@nexus/core';
+import { z } from '@hono/zod-openapi';
+import type { Transaction } from '@nexus/db';
+import { customerSummaries, kycProfile } from '../modules/customers';
+import {
+  INFO_TEMPLATES,
+  REJECT_REASONS,
+  REVIEW_DECISIONS,
+  REVIEW_TIERS,
+  reviewActions,
+  reviewChecks,
+  reviewEvents,
+  type ReviewItem,
+  type Reviewer,
+  type SlaHours,
+} from '../modules/kyc';
+import type { SettingsService } from '../modules/platform-settings';
+import type { TenantKeys } from '../security';
+import { problemSchema } from './problem';
+
+export const reviewItemSchema = z
+  .object({
+    id: z.uuid(),
+    tenantId: z.uuid(),
+    customerId: z.uuid(),
+    customerName: z.string(),
+    status: z.string(),
+    level: z.enum(['FIRST_LINE', 'MLRO']),
+    pendingSince: z.iso.datetime(),
+    slaDueAt: z.iso.datetime(),
+    slaBreached: z.boolean(),
+    providerResult: z.enum(['GREEN', 'RED', 'AMBER']).nullable(),
+    providerLabels: z.array(z.string()),
+    screening: z.enum(['CLEAR', 'POTENTIAL_MATCH']).nullable(),
+    mlroReferral: z.string().nullable(),
+    escalated: z.boolean(),
+    actions: z
+      .array(z.enum(REVIEW_DECISIONS))
+      .openapi({ description: 'What the caller may decide now (rule 14).' }),
+  })
+  .openapi('KycReviewItem');
+
+export const reviewDetailSchema = reviewItemSchema
+  .extend({
+    customer: z.object({
+      name: z.string(),
+      country: z.string(),
+      dateOfBirthMasked: z.string().nullable(),
+    }),
+    checks: z.array(
+      z.object({
+        type: z.string(),
+        result: z.enum(['GREEN', 'RED', 'AMBER']),
+        documentId: z.uuid().nullable(),
+        at: z.iso.datetime(),
+      }),
+    ),
+    events: z.array(
+      z.object({
+        type: z.string(),
+        level: z.enum(['FIRST_LINE', 'MLRO']),
+        tier: z.string().nullable(),
+        reasonCode: z.string().nullable(),
+        templateKey: z.string().nullable(),
+        rationale: z.string(),
+        actorType: z.string(),
+        at: z.iso.datetime(),
+      }),
+    ),
+  })
+  .openapi('KycReviewDetail');
+
+export const decisionBodySchema = z
+  .object({
+    decision: z.enum(REVIEW_DECISIONS),
+    tier: z
+      .enum(REVIEW_TIERS)
+      .optional()
+      .openapi({ description: 'APPROVE: T3 is the MLRO’s only' }),
+    reasonCode: z
+      .enum(REJECT_REASONS)
+      .optional()
+      .openapi({ description: 'REJECT (internal only)' }),
+    templateKey: z.enum(INFO_TEMPLATES).optional().openapi({ description: 'REQUEST_INFO' }),
+    rationale: z.string().trim().min(10).max(1000),
+  })
+  .openapi('KycReviewDecision');
+
+export const viewBodySchema = z.object({ reason: z.string().trim().min(5).max(500) });
+export const documentViewSchema = z
+  .object({
+    url: z.string(),
+    watermarkId: z.string(),
+    mime: z.string(),
+    expiresAt: z.iso.datetime(),
+  })
+  .openapi('DocumentView');
+
+export const problem = (description: string) => ({
+  description,
+  content: { 'application/problem+json': { schema: problemSchema } },
+});
+
+export const idParam = z.object({ id: z.uuid() });
+export const documentParam = z.object({ id: z.uuid(), documentId: z.uuid() });
+
+/** comp.sla_first_line_hours and comp.sla_mlro_hours (the same clocks as held transfers). */
+export async function slaHoursOf(settings: Pick<SettingsService, 'get'>): Promise<SlaHours> {
+  const [firstLine, mlro] = await Promise.all([
+    settings.get('comp.sla_first_line_hours'),
+    settings.get('comp.sla_mlro_hours'),
+  ]);
+  return { firstLine, mlro };
+}
+
+/**
+ * Rule 12: once an item is the MLRO's, the first line sees its status only, never why (no provider
+ * labels, screening or referral).
+ */
+function shownTo(item: ReviewItem, reviewer: Reviewer): ReviewItem {
+  if (reviewer.level === 'MLRO' || item.level === 'FIRST_LINE') return item;
+  return { ...item, providerResult: null, providerLabels: [], screening: null, mlroReferral: null };
+}
+
+/** The queue rows with the customers' names (one query per tenant). */
+export async function itemsView(
+  trx: Transaction<unknown>,
+  keysOf: (tenantId: string) => Promise<TenantKeys>,
+  items: readonly ReviewItem[],
+  reviewer: Reviewer,
+) {
+  const names = new Map<string, string>();
+  for (const tenantId of new Set(items.map((i) => i.tenantId))) {
+    const ids = items.filter((i) => i.tenantId === tenantId).map((i) => i.customerId);
+    const found = await customerSummaries(trx, await keysOf(tenantId), tenantId, ids);
+    for (const [id, s] of found) names.set(id, s.name);
+  }
+  return items.map((i) => ({
+    ...shownTo(i, reviewer),
+    providerLabels: [...shownTo(i, reviewer).providerLabels],
+    customerName: names.get(i.customerId) ?? '',
+    actions: reviewActions(i, reviewer),
+  }));
+}
+
+/** One item for staff: masked personal data (rule 11), checks, review events. */
+export async function detailView(
+  trx: Transaction<unknown>,
+  keys: TenantKeys,
+  item: ReviewItem,
+  reviewer: Reviewer,
+) {
+  const summary = (await customerSummaries(trx, keys, item.tenantId, [item.customerId])).get(
+    item.customerId,
+  );
+  const profile = await kycProfile(trx, keys, item.customerId);
+  return {
+    ...shownTo(item, reviewer),
+    providerLabels: [...shownTo(item, reviewer).providerLabels],
+    customerName: summary?.name ?? '',
+    actions: reviewActions(item, reviewer),
+    customer: {
+      name: summary?.name ?? '',
+      country: summary?.country ?? 'ZZ',
+      dateOfBirthMasked: profile.personal ? maskDateOfBirth(profile.personal.dob) : null,
+    },
+    checks: (await reviewChecks(trx, item.id)) as {
+      type: string;
+      result: 'GREEN' | 'RED' | 'AMBER';
+      documentId: string | null;
+      at: string;
+    }[],
+    events: await reviewEvents(trx, item.id),
+  };
+}

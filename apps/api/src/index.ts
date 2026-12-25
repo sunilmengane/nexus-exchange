@@ -448,6 +448,33 @@ const app = createApp({
         },
       }
     : {}),
+  // T4-01: the KYC review queue, the tenant's first line (app_user pool) and the MLRO (platform pool).
+  ...(db && keyring && settings
+    ? (() => {
+        const { documents } = businessPortsOrNothing();
+        if (!documents) return {};
+        return {
+          tenantKyc: {
+            db,
+            keyring,
+            settings,
+            storage: documents.storage,
+            ...(stepUp ? { stepUp } : {}),
+          },
+          ...(platformDb && verifyToken
+            ? {
+                platformKyc: {
+                  auth: { verifyToken, resolveActor: databaseActorResolver(db) },
+                  db: platformDb,
+                  keyring,
+                  settings,
+                  storage: documents.storage,
+                },
+              }
+            : {}),
+        };
+      })()
+    : {}),
   ...(platformDb && webhookSources.length > 0
     ? { webhooks: { platformDb, sources: webhookSources } }
     : {}),
