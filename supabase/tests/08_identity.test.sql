@@ -4,7 +4,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(19);
+select plan(20);
 
 -- 02 matrices, spot checks that would catch a shifted column.
 create temporary view perms as
@@ -14,8 +14,13 @@ grant select on perms to app_user;
 
 select is((select count(*)::int from identity.permission where scope = 'TENANT'), 27,
   '27 tenant permissions (02 §4.2 + kyb review/approve and document read/view/download, T4-07, T16)');
-select is((select count(*)::int from identity.permission where scope = 'PLATFORM'), 26,
-  '26 platform permissions (02 §4.3 + platform.settings.approve, 25 BR-ST-02 / P21-03 + platform.jobs.replay, OQ-75 / P4-03)');
+select is((select count(*)::int from identity.permission where scope = 'PLATFORM'), 27,
+  '27 platform permissions (02 §4.3 + platform.settings.approve, 25 BR-ST-02 / P21-03 + platform.jobs.replay, OQ-75 / P4-03 + platform.recon.suspense.post, P13-02)');
+select results_eq(
+  $$ select role from perms where perm = 'platform.recon.suspense.post' order by role $$,
+  array['PLATFORM_FINANCE', 'PLATFORM_OWNER'],
+  'P13-02 (OQ-96 d): only the Owner and Finance post an unexplained bank credit to suspense'
+);
 select is((select count(*)::int from perms where role = 'TENANT_ADMIN'), 27, 'tenant admin has every tenant permission');
 select ok(exists (select from perms where role = 'TENANT_SUPPORT' and perm = 'tenant.customer.mfa.reset'),
   'support can reset MFA');

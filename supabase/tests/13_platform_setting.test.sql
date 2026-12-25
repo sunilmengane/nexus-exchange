@@ -7,8 +7,8 @@ set local search_path = extensions, public;
 
 select plan(25);
 
-select is((select count(*)::int from platform.setting), 77,
-  'all 77 settings of 25 §2 are seeded (63 + platform.approval_ttl_hours, P21-03 + kyc.kyb_decision_days, C4-13 + the three transfer timeouts, P4-03 + the two step-up settings, P1-03 + two step-up hardening settings + limits.requote_tolerance_bps, payments.card_unconfirmed_minutes and payments.card_unconfirmed_max_hours, C7-09 + refund.maker_checker_threshold_gbp and refund.fee_refund_after_fx, P6-04)');
+select is((select count(*)::int from platform.setting), 78,
+  'all 78 settings of 25 §2 are seeded (63 + platform.approval_ttl_hours, P21-03 + kyc.kyb_decision_days, C4-13 + the three transfer timeouts, P4-03 + the two step-up settings, P1-03 + two step-up hardening settings + limits.requote_tolerance_bps, payments.card_unconfirmed_minutes and payments.card_unconfirmed_max_hours, C7-09 + refund.maker_checker_threshold_gbp and refund.fee_refund_after_fx, P6-04 + recon.match_window_business_days, P13-02)');
 select is(
   (select value from platform.setting where key = 'security.pwd'), '12'::jsonb,
   'security.pwd is 12 characters'
@@ -20,7 +20,7 @@ select is(
 );
 select is(
   (select array_agg(key order by key) from platform.setting where placeholder),
-  array['kyc.tier1', 'kyc.tier2', 'limits.biz_monthly', 'limits.requote_tolerance_bps', 'limits.wallet_max_t1', 'notify.chat_hours', 'payments.card_unconfirmed_max_hours', 'payments.card_unconfirmed_minutes', 'refund.fee_refund_after_fx'],
+  array['kyc.tier1', 'kyc.tier2', 'limits.biz_monthly', 'limits.requote_tolerance_bps', 'limits.wallet_max_t1', 'notify.chat_hours', 'payments.card_unconfirmed_max_hours', 'payments.card_unconfirmed_minutes', 'recon.match_window_business_days', 'refund.fee_refund_after_fx'],
   'the values marked Placeholder in 25 are flagged (BR-ST-07)'
 );
 select is(
@@ -35,7 +35,7 @@ select is(
    from platform.setting),
   array['comp=MLRO', 'integ=CLIENT_PRODUCT_OPS', 'kyc=MLRO', 'limits=CLIENT_PRODUCT_FINANCE',
         'modules=CLIENT_PRODUCT_OPS', 'notify=CLIENT_PRODUCT_OPS', 'payin=CLIENT_PRODUCT_FINANCE',
-        'payments=CLIENT_PRODUCT_OPS', 'payout=CLIENT_PRODUCT_FINANCE', 'platform=CLIENT_PRODUCT_OPS', 'refund=CLIENT_PRODUCT_OPS', 'security=TECH_LEAD',
+        'payments=CLIENT_PRODUCT_OPS', 'payout=CLIENT_PRODUCT_FINANCE', 'platform=CLIENT_PRODUCT_OPS', 'recon=CLIENT_PRODUCT_FINANCE', 'refund=CLIENT_PRODUCT_OPS', 'security=TECH_LEAD',
         'transfer=CLIENT_PRODUCT_OPS'],
   'every setting has its owner by category (rule 10, 25 §1a)'
 );

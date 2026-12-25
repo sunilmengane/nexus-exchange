@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { SETTING_KEYS, isSettingKey, parseSetting, settingDefault, toStoredValue } from './index';
 
 describe('registry', () => {
-  it('holds all 72 settings of 25 §2, keyed category.name', () => {
-    expect(SETTING_KEYS).toHaveLength(77);
+  it('holds all 78 settings of 25 §2, keyed category.name', () => {
+    expect(SETTING_KEYS).toHaveLength(78);
     for (const key of SETTING_KEYS) expect(key).toMatch(/^[a-z]+\.[a-z0-9_]+$/);
   });
 
@@ -22,6 +22,10 @@ describe('registry', () => {
       'integ.hooks',
     ] as const)
       expect(settingDefault(key), key).toBe(false);
+  });
+
+  it('P13-02 (OQ-96 a): the reconciliation match window is 1 business day by default', () => {
+    expect(settingDefault('recon.match_window_business_days')).toBe(1);
   });
 
   it('recognises known keys only', () => {
