@@ -34,6 +34,7 @@ import {
   type PlatformRouteDeps,
 } from './http/platform/compliance';
 import { registerJobRoutes, type WorkerDeps } from './worker/routes';
+import { registerPlatformReconRoutes, type ReconPlatformRouteDeps } from './http/platform/recon';
 
 export interface AppDeps {
   /** Dependency checks for /health/deep (database from P22-02, then queues and rates). */
@@ -68,6 +69,10 @@ export interface AppDeps {
   webhooks?: WebhookRouteDeps;
   /** /v1/platform/compliance/* (P8-03): the MLRO's cases; without it every request is refused with 401. */
   platform?: PlatformRouteDeps;
+  /** /v1/platform/recon/* (P13-01, P13-02): platform staff auth, the app_platform pool and the bank
+   *  feed. Without it the routes still exist (and are in the contract) but refuse every request with 401.
+   *  Its own field (I-5): other platform route groups (compliance) get theirs, never this one. */
+  platformRecon?: ReconPlatformRouteDeps;
   /** /internal/jobs/* (P22-03); left out when the platform pool or job secrets are not configured. */
   worker?: WorkerDeps;
 }
@@ -119,6 +124,7 @@ export function createApp(deps: AppDeps = {}) {
   registerCustomerQuoteRoutes(app, deps.quotes);
   registerCustomerTransferRoutes(app, deps.transfers);
   registerCustomerCardRoutes(app, deps.cards);
+  registerPlatformReconRoutes(app, deps.platformRecon);
   registerAuthHookRoutes(app, deps.authHooks);
   registerWebhookRoutes(app, deps.webhooks);
   // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).

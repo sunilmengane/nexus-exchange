@@ -12,6 +12,7 @@ import { supabasePasswordAuth } from './http/routes/me-login';
 import { hookSecretKey } from './http/standard-webhook';
 import {
   MockInProductionError,
+  accountsPort,
   cardPort,
   fxRatePort,
   companyRegistryPort,
@@ -259,6 +260,16 @@ function cardsOrNothing(
   };
 }
 
+/** P13-01: the safeguarding bank feed for reconciliation (mock only so far); without it imports answer 503. */
+function accountsOrNothing() {
+  try {
+    return { accounts: accountsPort(env.CONNECTOR_MODE) };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    return {};
+  }
+}
+
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
   healthChecks: db ? [databaseHealthCheck(db)] : [],
@@ -344,6 +355,17 @@ const app = createApp({
           verifyToken,
           resolveActor: databaseActorResolver(db),
           ...supabasePasswordAuth(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY),
+        },
+      }
+    : {}),
+  // P13-01, P13-02: platform staff reconcile on the app_platform pool (OQ-63); sign-in is resolved on
+  // the app_user pool like every other caller.
+  ...(db && platformDb && verifyToken
+    ? {
+        platformRecon: {
+          auth: { verifyToken, resolveActor: databaseActorResolver(db) },
+          platformDb,
+          ...accountsOrNothing(),
         },
       }
     : {}),

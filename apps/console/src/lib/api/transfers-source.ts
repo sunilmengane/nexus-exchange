@@ -80,7 +80,7 @@ export interface TransfersSource {
   verifyStepUp(challengeId: string, code: string): Promise<StepUpResult>;
 }
 
-async function accessToken(): Promise<string> {
+export async function accessToken(): Promise<string> {
   const supabase = await createSupabaseServer();
   // The middleware has already checked this session with Supabase Auth on this request.
   const { data } = await supabase.auth.getSession();
