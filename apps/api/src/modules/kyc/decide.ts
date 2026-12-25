@@ -6,13 +6,15 @@
 //   1. decisionInput: the applicant, its customer's name and country (one short transaction);
 //   2. outside any transaction, the person is screened (ScreeningPort, our reference
 //      KYC-{applicantId}) and the ID document number is read from the provider;
-//   3. decideAutomatically: re-reads everything under lock, links the person identity (BR-KYC-09,
-//      OQ-107), counts the failed attempts (BR-KYC-07) and applies decideKyc (BR-KYC-06): the
-//      applicant's and the customer's moves (state machines, history, outbox), and on approval tier
-//      T1 with a kyc.tier_change row.
-import { AppError, decideKyc, type KycDecision } from '@nexus/core';
+//   3. decideAutomatically: re-reads everything under lock, re-checks BR-KYC-08, links the person
+//      identity (BR-KYC-09, OQ-107), counts the failed attempts (BR-KYC-07: one per provider
+//      review) and applies decideKyc (BR-KYC-06): the applicant's and the customer's moves (state
+//      machines, history, outbox), and on approval tier T1 with a kyc.tier_change row.
+// Rule 12: the tenant's audit event holds the outcome only; the screening answer and any MLRO
+// referral go to the platform audit log, which tenant staff never read.
+import { AppError, decideKyc, isAdult, type KycDecision } from '@nexus/core';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
-import { recordAudit, type AuditDb, type AuditRequestMeta } from '../audit';
+import { recordAudit, recordPlatformAudit, type AuditDb, type AuditRequestMeta } from '../audit';
 import {
   advanceCustomer,
   customerKycFacts,
@@ -89,6 +91,10 @@ export async function decideAutomatically(
     idDocument: KycIdDocument | null;
     keys: TenantKeys;
     hasher: PersonIdentityHasher;
+    /** BR-KYC-08: the countries the tenant sends from now. */
+    sendingCountries: readonly string[];
+    /** London date (YYYY-MM-DD). */
+    today: string;
   },
 ): Promise<KycDecision | null> {
   const applicant = await lockApplicant(trx, applicantId);
@@ -103,8 +109,10 @@ export async function decideAutomatically(
     nameDob: deps.hasher.nameDob(profile.personal),
     docNumber: deps.idDocument ? deps.hasher.docNumber(deps.idDocument) : null,
   });
+  // One attempt per provider review (provider_ref is the review id, OQ-210), across applicants.
   const { rows } = await sql<{ n: number }>`
-    select count(*)::int as n from kyc.check c join kyc.applicant a on a.id = c.applicant_id
+    select count(distinct (c.applicant_id, c.provider_ref))::int as n
+    from kyc.check c join kyc.applicant a on a.id = c.applicant_id
     where a.subject_type = 'CUSTOMER' and a.subject_id = ${customerId}
       and c.check_type = 'IDENTITY' and c.result = 'RED'`.execute(trx);
   const decision = decideKyc({
@@ -116,6 +124,10 @@ export async function decideAutomatically(
     failedAttempts: rows[0]?.n ?? 0,
     maxAttempts: await readSetting(trx, 'kyc.max_attempts'),
     duplicateForMlro: link.referral !== null,
+    eligible:
+      isAdult(profile.personal.dob, deps.today) &&
+      facts.residenceCountry !== null &&
+      deps.sendingCountries.includes(facts.residenceCountry),
   });
 
   const moved = await moveApplicant(trx, ctx, applicant, decision.applicant);
@@ -142,12 +154,19 @@ export async function decideAutomatically(
     action: 'kyc.decision.auto',
     targetType: 'kyc_applicant',
     targetId: applicantId,
-    after: {
-      applicant: decision.applicant,
-      customer: decision.customer,
-      screening: deps.screening,
-      mlroReferral: link.referral,
-    },
+    after: { applicant: decision.applicant, customer: decision.customer },
   });
+  // Rule 12: what only Compliance may read, in the platform log (tenant_id null).
+  await recordPlatformAudit(
+    trx as Transaction<AuditDb>,
+    { actorType: 'SYSTEM', actorId: null },
+    META,
+    {
+      action: 'kyc.decision.compliance',
+      targetType: 'kyc_applicant',
+      targetId: applicantId,
+      after: { tenantId: ctx.tenantId, screening: deps.screening, mlroReferral: link.referral },
+    },
+  );
   return decision;
 }

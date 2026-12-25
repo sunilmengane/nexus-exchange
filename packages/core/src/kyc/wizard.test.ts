@@ -51,6 +51,7 @@ describe('C3-01 KYC wizard rules', () => {
     failedAttempts: 0,
     maxAttempts: 3,
     duplicateForMlro: false,
+    eligible: true,
     ...over,
   });
 
@@ -66,6 +67,8 @@ describe('C3-01 KYC wizard rules', () => {
     ['Amber', { answer: 'AMBER' }],
     ['a duplicate of a blocked or exited customer (BR-KYC-09)', { duplicateForMlro: true }],
     ['Red, but a duplicate for the MLRO', { answer: 'RED', duplicateForMlro: true }],
+    ['BR-KYC-08 no longer met at decision (age or residence)', { eligible: false }],
+    ['Red, but BR-KYC-08 no longer met', { answer: 'RED', eligible: false }],
   ] as const)('BR-KYC-06 %s goes to review', (_label, over) => {
     expect(decideKyc(facts(over as Partial<KycDecisionFacts>))).toEqual({
       applicant: 'PENDING_REVIEW',

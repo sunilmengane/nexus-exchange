@@ -154,19 +154,20 @@ const webhookConsumer = () =>
     },
     decide: queueKycDecision,
   });
-const decisionConsumer = (idDocument?: KycIdDocument) =>
+const decisionConsumer = (idDocument?: KycIdDocument | null) =>
   kycDecisionConsumer({
-    // The mock gives every applicant its own document; a test may give two the same one.
-    kyc: () => (idDocument ? { ...port, getIdDocument: async () => idDocument } : port),
+    // The mock gives every applicant its own document; a test may give two the same one, or none.
+    kyc: () =>
+      idDocument !== undefined ? { ...port, getIdDocument: async () => idDocument } : port,
     screening: () => ({ screenPerson: async () => ({ outcome: screening }) }),
     keyring: () => keyring,
     hasher: () => hasher,
   });
 
 /** The provider finishes its checks: its webhook through the intake, then the worker's consumer. */
-async function providerAnswers(p: Person, attempt = '1') {
+async function providerAnswers(p: Person, attempt = '1', delivery = '1') {
   const a = await applicantOf(p);
-  const hook = port.complete(a.provider_applicant_id, a.external_ref, attempt);
+  const hook = port.complete(a.provider_applicant_id, a.external_ref, attempt, delivery);
   const webhookApp = createApp({
     webhooks: { platformDb: platform, sources: [kycWebhookSource(port)] },
   });
@@ -185,7 +186,7 @@ async function providerAnswers(p: Person, attempt = '1') {
 }
 
 /** The worker runs every decision message of the applicant (each at least once, in order). */
-async function workerDecides(p: Person, idDocument?: KycIdDocument) {
+async function workerDecides(p: Person, idDocument?: KycIdDocument | null) {
   const a = await applicantOf(p);
   const c = decisionConsumer(idDocument);
   if (!c.run) throw new Error('no run');
@@ -194,6 +195,23 @@ async function workerDecides(p: Person, idDocument?: KycIdDocument) {
     await c.run(m, platform);
   }
 }
+
+const statusHistory = async (p: Person) =>
+  (
+    await sql<{ event: string }>`select event from customer.customer_status_history
+      where customer_id = ${p.customer} order by id`.execute(admin)
+  ).rows.map((r) => r.event);
+const customerEvents = async (p: Person) =>
+  (await messages(sql`o.aggregate_type = 'customer' and o.aggregate_id = ${p.customer}`)).map(
+    (m) => m.event_type,
+  );
+const identity = async (id: string | null | undefined) =>
+  (
+    await sql<{ doc_number_hash: string | null; name_dob_hash: string | null }>`
+      select doc_number_hash, name_dob_hash from customer.person_identity where id = ${id ?? null}::uuid`.execute(
+      admin,
+    )
+  ).rows[0];
 
 const submit = async (p: Person) => {
   expect((await call(p, 'POST', '/v1/customer/kyc/submit')).status).toBe(202);
@@ -396,6 +414,49 @@ describe('C3-01 KYC wizard API', () => {
     }
     expect((await applicantOf(p)).status).toBe('REJECTED');
     expect((await overview(p)).status).toBe('REJECTED');
+    // Rule 3: every move of the Red-retry path and the final Red writes history and its event.
+    const moves = [
+      'customer.kyc_started',
+      'customer.kyc_submitted',
+      'customer.kyc_returned',
+      'customer.kyc_submitted',
+      'customer.kyc_returned',
+      'customer.kyc_submitted',
+      'customer.rejected',
+    ];
+    expect(await statusHistory(p)).toEqual(moves);
+    expect(await customerEvents(p)).toEqual(moves);
+  });
+
+  it('BR-KYC-07 a resent Red of the same provider review is one attempt, not two', async () => {
+    const p = await newPerson();
+    await fillIn(p, 'Red');
+    await providerAnswers(p, '1');
+    await submit(p);
+    await workerDecides(p);
+    expect((await customer(p))?.status).toBe('KYC_IN_PROGRESS');
+    // The provider sends the same review again under a new event id.
+    await providerAnswers(p, '1', '2');
+    expect((await call(p, 'POST', '/v1/customer/kyc/sdk-token')).status).toBe(200);
+    await providerAnswers(p, '2');
+    await submit(p);
+    await workerDecides(p);
+    // Two reviews, two attempts: still one to go before the third rejects.
+    expect((await customer(p))?.status).toBe('KYC_IN_PROGRESS');
+  });
+
+  it('BR-KYC-08 is checked again at decision: a residence no longer in a sending country goes to review', async () => {
+    const p = await newPerson();
+    await fillIn(p, 'Green');
+    await submit(p);
+    // The residence changed after submit (e.g. a corrected address): no longer a sending country.
+    await sql`update customer.customer set residence_country = 'FR' where id = ${p.customer}`.execute(
+      admin,
+    );
+    await providerAnswers(p);
+    await workerDecides(p);
+    expect((await applicantOf(p)).status).toBe('PENDING_REVIEW');
+    expect((await customer(p))?.status).toBe('KYC_PENDING_REVIEW');
   });
 
   it('BR-KYC-09 a second customer with the same document at another tenant links to one person_identity', async () => {
@@ -417,6 +478,59 @@ describe('C3-01 KYC wizard API', () => {
     expect(b?.status).toBe('ACTIVE');
   });
 
+  it('BR-KYC-09 the same name and date of birth with different documents are two people', async () => {
+    const first = await newPerson(TENANT_A);
+    const second = await newPerson(TENANT_B);
+    const lastName = `Twin${first.customer.slice(0, 6)}`;
+    for (const p of [first, second]) {
+      await fillIn(p, 'Green', '1991-01-11', lastName);
+      await submit(p);
+      await providerAnswers(p);
+      // The mock gives each applicant its own document number.
+      await workerDecides(p);
+    }
+    const [a, b] = [await customer(first), await customer(second)];
+    expect(a?.person_identity_id).toBeTruthy();
+    expect(b?.person_identity_id).toBeTruthy();
+    expect(b?.person_identity_id).not.toBe(a?.person_identity_id);
+    expect(b?.status).toBe('ACTIVE');
+  });
+
+  it('BR-KYC-09 a person known by name and DOB only gets the document number on a later match', async () => {
+    const first = await newPerson(TENANT_A);
+    const second = await newPerson(TENANT_B);
+    const lastName = `Back${first.customer.slice(0, 6)}`;
+    const doc = { country: 'GB', number: `B${String(randomInt(10_000_000, 99_999_999))}` };
+    await fillIn(first, 'Green', '1982-02-12', lastName);
+    await submit(first);
+    await providerAnswers(first);
+    await workerDecides(first, null);
+    const person = (await customer(first))?.person_identity_id;
+    expect((await identity(person))?.doc_number_hash).toBeNull();
+    await fillIn(second, 'Green', '1982-02-12', lastName);
+    await submit(second);
+    await providerAnswers(second);
+    await workerDecides(second, doc);
+    expect((await customer(second))?.person_identity_id).toBe(person);
+    expect((await identity(person))?.doc_number_hash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('BR-KYC-09 two decisions at once with the same document and different names do not fail', async () => {
+    const first = await newPerson(TENANT_A);
+    const second = await newPerson(TENANT_B);
+    const doc = { country: 'GB', number: `R${String(randomInt(10_000_000, 99_999_999))}` };
+    await fillIn(first, 'Green', '1983-03-13', `Race${first.customer.slice(0, 6)}`);
+    await fillIn(second, 'Green', '1984-04-14', `Race${second.customer.slice(0, 6)}`);
+    for (const p of [first, second]) {
+      await submit(p);
+      await providerAnswers(p);
+    }
+    await Promise.all([workerDecides(first, doc), workerDecides(second, doc)]);
+    const [a, b] = [await customer(first), await customer(second)];
+    expect(a?.person_identity_id).toBeTruthy();
+    expect(b?.person_identity_id).toBe(a?.person_identity_id);
+  });
+
   it('BR-KYC-09 a duplicate of an exited customer goes to the MLRO', async () => {
     const exited = await newPerson(TENANT_A);
     const again = await newPerson(TENANT_B);
@@ -433,7 +547,8 @@ describe('C3-01 KYC wizard API', () => {
     await fillIn(again, 'Green', '1979-09-09', lastName);
     await submit(again);
     await providerAnswers(again);
-    await workerDecides(again);
+    // The provider read no document number this time: name and date of birth decide (OQ-107).
+    await workerDecides(again, null);
     const a = await applicantOf(again);
     expect(a).toMatchObject({ status: 'PENDING_REVIEW', mlro_referral: 'DUPLICATE_OF_EXITED' });
     expect((await customer(again))?.person_identity_id).toBe(
@@ -443,6 +558,20 @@ describe('C3-01 KYC wizard API', () => {
     const text = await (await call(again, 'GET', '/v1/customer/kyc')).text();
     expect(JSON.parse(text)).toMatchObject({ status: 'UNDER_REVIEW' });
     expect(text).not.toMatch(/DUPLICATE|EXITED|MLRO/);
+    // Rule 12: the tenant's audit log holds neither the screening nor the referral; the referral
+    // is a platform audit event.
+    const audit = await sql<{ tenant_id: string | null; after: Record<string, unknown> }>`
+      select tenant_id, after from audit.audit_event
+      where target_id = ${a.id} and action like 'kyc.decision.%' order by id`.execute(admin);
+    const tenantRows = audit.rows.filter((r) => r.tenant_id !== null);
+    expect(tenantRows).toHaveLength(1);
+    expect(tenantRows[0]?.after).not.toHaveProperty('screening');
+    expect(tenantRows[0]?.after).not.toHaveProperty('mlroReferral');
+    expect(JSON.stringify(tenantRows)).not.toMatch(/DUPLICATE|EXITED|CLEAR|POTENTIAL/);
+    const platformRows = audit.rows.filter((r) => r.tenant_id === null);
+    expect(platformRows.map((r) => r.after)).toEqual([
+      expect.objectContaining({ mlroReferral: 'DUPLICATE_OF_EXITED' }),
+    ]);
   });
 
   it('every customer status change writes history and an outbox event', async () => {
