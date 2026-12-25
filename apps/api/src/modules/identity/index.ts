@@ -26,7 +26,9 @@ export {
 } from './step-up';
 export { platformStaffHolds } from './platform-staff';
 export {
+  deriveKey,
   issueOtp,
+  verifiedCodeMatches,
   verifyOtp,
   type IssueOtpInput,
   type OtpChannel,

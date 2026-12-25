@@ -39,6 +39,8 @@ import { registerJobRoutes, type WorkerDeps } from './worker/routes';
 import { registerPlatformReconRoutes, type ReconPlatformRouteDeps } from './http/platform/recon';
 
 export interface AppDeps {
+  /** OQ-148: the customer website's shared secret; with it, X-Client-IP is the caller's address. */
+  bffSecret?: string;
   /** Dependency checks for /health/deep (database from P22-02, then queues and rates). */
   healthChecks?: readonly HealthCheck[];
   /** Test seam for RequestContext.receivedAt. */
@@ -104,7 +106,7 @@ export function createApp(deps: AppDeps = {}) {
     },
   });
 
-  app.use('*', requestContext(deps.now));
+  app.use('*', requestContext(deps.now, deps.bffSecret));
   app.openAPIRegistry.register('Problem', problemSchema);
   app.openAPIRegistry.registerComponent('securitySchemes', 'bearer', {
     type: 'http',
