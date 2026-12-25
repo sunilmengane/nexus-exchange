@@ -7,7 +7,7 @@ import { AppError, customerRecipientView } from '@nexus/core';
 import { withTenant, type Kysely } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
-import type { InviteDeps } from '../../modules/customers';
+import { assertActiveCustomer, type InviteDeps } from '../../modules/customers';
 import type {
   CompanyRegistryPort,
   DocumentPorts,
@@ -168,7 +168,7 @@ const nameEnquiryRoute = createRoute({
     ...problems({
       400: 'Invalid request',
       401: 'Not signed in',
-      403: 'Not a customer',
+      403: 'Not a customer, CUSTOMER_NOT_ACTIVE or CUSTOMER_FROZEN',
       422: 'INVALID_ACCOUNT_NUMBER: check digit fails or no such account',
       503: 'PROVIDER_UNAVAILABLE',
     }),
@@ -240,6 +240,8 @@ export function registerAddRecipientRoutes(app: OpenAPIHono<AppEnv>, deps?: Cust
     const actor = c.get('actor');
     if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
     const ctx = tenantContextOf(actor);
+    // Review Focus 4 (P9-04): no provider call for a customer who may not send yet.
+    await withTenant(deps.db, ctx, (trx) => assertActiveCustomer(trx, ctx.customerId ?? ''));
     return c.json(await checkAccount(need(deps.nameEnquiry), ctx, c.req.valid('json')), 200);
   });
 
@@ -278,7 +280,7 @@ export function registerAddRecipientRoutes(app: OpenAPIHono<AppEnv>, deps?: Cust
       ...problems({
         400: 'Invalid request or missing Idempotency-Key',
         401: 'Not signed in',
-        403: 'Not a customer, or STEP_UP_REQUIRED (🔐: verify the emailed code, repeat with X-Step-Up-Token)',
+        403: 'Not a customer, CUSTOMER_NOT_ACTIVE, CUSTOMER_FROZEN, or STEP_UP_REQUIRED (🔐: verify the emailed code, repeat with X-Step-Up-Token)',
         409: 'IDEMPOTENCY_KEY_REUSED / IDEMPOTENCY_KEY_IN_USE',
         422: 'INVALID_ACCOUNT_NUMBER, BANK_DISABLED, or NAME_MISMATCH (confirmable: true when the customer may confirm a partial match)',
         503: 'PROVIDER_UNAVAILABLE',
@@ -295,13 +297,15 @@ export function registerAddRecipientRoutes(app: OpenAPIHono<AppEnv>, deps?: Cust
     // 🔐 (11 §3, 13 §2: adding a recipient is a step-up action, OQ-72). The token is bound to this
     // very payee (bank and account number, as a keyed hash: the number itself is never in the
     // action), so a code approved for one payee cannot add another. The body is already validated.
-    const payeeKey = await withTenant(deps.db, ctx, async (trx) =>
-      searchHash(
+    const payeeKey = await withTenant(deps.db, ctx, async (trx) => {
+      // Review Focus 4 (P9-04): refused before any code is sent or the provider is asked.
+      await assertActiveCustomer(trx, ctx.customerId ?? '');
+      return searchHash(
         await deps.keyring.forTenant(trx, ctx.tenantId),
         RECIPIENT_FIELD.accountNumber,
         `${body.bankCode}|${body.accountNumber}`,
-      ),
-    );
+      );
+    });
     const added = await requireStepUp(
       c,
       deps.stepUp,
