@@ -118,6 +118,7 @@ describe('OpenAPI contract (P19-02)', () => {
       '/v1/me/verify-otp',
       '/v1/me/otp/resend',
       '/v1/public/legal/{type}',
+      '/v1/public/signup-options',
       '/v1/me/step-up/{challengeId}/verify',
       '/v1/me/profile',
       '/v1/me/limits',

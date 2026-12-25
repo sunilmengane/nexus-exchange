@@ -11,12 +11,20 @@ export interface AuthMiddlewareOptions {
   readonly loginPath?: string;
   /** Default '/login/two-step'. */
   readonly twoStepPath?: string;
+  /**
+   * Pages anyone may open, with or without a session (C2-01 sign-up). Each covers itself and the
+   * pages under it (`/signup` covers `/signup/two-step`, not `/signupx`).
+   */
+  readonly publicPaths?: readonly string[];
 }
 
 export function createAuthMiddleware({
   loginPath = '/login',
   twoStepPath = '/login/two-step',
+  publicPaths = [],
 }: AuthMiddlewareOptions = {}) {
+  const isPublic = (path: string) =>
+    publicPaths.some((p) => path === p || path.startsWith(`${p}/`));
   return async function authMiddleware(request: NextRequest): Promise<NextResponse> {
     const { url, key } = supabaseConfig();
     let response = NextResponse.next({ request });
@@ -43,6 +51,9 @@ export function createAuthMiddleware({
       for (const cookie of response.cookies.getAll()) res.cookies.set(cookie);
       return res;
     };
+
+    // Sign-up pages: open without a session, and with a password-only one while setting up two-step.
+    if (isPublic(path)) return response;
 
     if (!user) {
       return path === loginPath

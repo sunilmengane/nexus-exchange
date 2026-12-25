@@ -1,17 +1,26 @@
 // story: C2-01 · 11 §3.1 (GET /v1/public/legal/{type}) · 04a C2-01 AC1 · No sign-in: the legal
 // document in force for the tenant of the hostname (its own version, else the platform's). The sign-up
 // page shows the terms and privacy notice from here and sends back their ids as the ones accepted.
+// GET /v1/public/signup-options (OQ-151) gives the sign-up page all it needs in one call: the
+// countries a customer may live in (enabled sending countries, C2-01 AC1) and both documents.
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import { AppError } from '@nexus/core';
 import { withTenant, type Kysely } from '@nexus/db';
-import { LEGAL_DOCUMENT_TYPES, legalInForce } from '../../modules/content';
-import { resolveHost } from '../../modules/tenancy';
+import { currentLegal, LEGAL_DOCUMENT_TYPES, legalInForce } from '../../modules/content';
+import { corridorSourceCountries } from '../../modules/pricing';
+import { enabledCorridorIds, resolveHost } from '../../modules/tenancy';
 import type { AppEnv } from '../context';
 import { problemSchema } from '../problem';
 
 export interface PublicLegalDeps {
   readonly db: Kysely<unknown>;
 }
+
+const hostHeaders = z.object({
+  'x-tenant-host': z.string().max(260).optional().openapi({
+    description: 'Hostname the customer is on; the customer website passes it (default: Host).',
+  }),
+});
 
 const route = createRoute({
   method: 'get',
@@ -20,11 +29,7 @@ const route = createRoute({
   summary: 'The legal document in force for the tenant of the given hostname',
   request: {
     params: z.object({ type: z.enum(LEGAL_DOCUMENT_TYPES) }),
-    headers: z.object({
-      'x-tenant-host': z.string().max(260).optional().openapi({
-        description: 'Hostname the customer is on; the customer website passes it (default: Host).',
-      }),
-    }),
+    headers: hostHeaders,
   },
   responses: {
     200: {
@@ -45,6 +50,35 @@ const route = createRoute({
     },
     404: {
       description: 'Unknown host, or no document of this type in force',
+      content: { 'application/problem+json': { schema: problemSchema } },
+    },
+  },
+});
+
+const docRef = z.object({ id: z.uuid(), version: z.number().int(), bodyMd: z.string() });
+const optionsRoute = createRoute({
+  method: 'get',
+  path: '/v1/public/signup-options',
+  tags: ['public'],
+  summary: 'What the sign-up page offers at the tenant of the given hostname',
+  request: { headers: hostHeaders },
+  responses: {
+    200: {
+      description: 'Countries a customer may live in, and the documents to accept',
+      content: {
+        'application/json': {
+          schema: z
+            .object({
+              sendingCountries: z.array(z.string().length(2)),
+              terms: docRef,
+              privacy: docRef,
+            })
+            .openapi('SignupOptions'),
+        },
+      },
+    },
+    404: {
+      description: 'Unknown host',
       content: { 'application/problem+json': { schema: problemSchema } },
     },
   },
@@ -71,6 +105,26 @@ export function registerPublicLegalRoutes(app: OpenAPIHono<AppEnv>, deps?: Publi
         effectiveFrom: doc.effectiveFrom.toISOString(),
         bodyMd: doc.bodyMd,
       },
+      200,
+    );
+  });
+
+  app.openapi(optionsRoute, async (c) => {
+    if (!deps) throw new AppError('NOT_FOUND');
+    const host = c.req.valid('header')['x-tenant-host'] ?? c.req.header('host') ?? '';
+    const tenant = await resolveHost(deps.db, host);
+    if (!tenant || tenant.status !== 'LIVE') throw new AppError('NOT_FOUND');
+    const { countries, legal } = await withTenant(
+      deps.db,
+      { tenantId: tenant.tenantId, actorType: 'SYSTEM', actorId: null },
+      async (trx) => ({
+        countries: await corridorSourceCountries(trx, await enabledCorridorIds(trx)),
+        legal: await currentLegal(trx, tenant.tenantId),
+      }),
+    );
+    const ref = (d: typeof legal.terms) => ({ id: d.id, version: d.version, bodyMd: d.bodyMd });
+    return c.json(
+      { sendingCountries: countries, terms: ref(legal.terms), privacy: ref(legal.privacy) },
       200,
     );
   });

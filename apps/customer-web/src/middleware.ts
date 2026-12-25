@@ -3,7 +3,8 @@
 // session belongs to is the API's decision (EC-RT-05).
 import { createAuthMiddleware } from '@nexus/web-auth';
 
-export const middleware = createAuthMiddleware();
+// Sign-up (C2-01) needs no session yet; /signup/two-step sets up the authenticator (OQ-106).
+export const middleware = createAuthMiddleware({ publicPaths: ['/signup', '/verify'] });
 
 export const config = {
   // Everything except Next's own assets, the icon and the health check used by monitors and e2e.

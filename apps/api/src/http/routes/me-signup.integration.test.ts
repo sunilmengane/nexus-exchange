@@ -468,6 +468,21 @@ describe('GET /v1/public/legal/{type} (C2-01)', () => {
     });
     expect(unknown.status).toBe(404);
   });
+
+  it('C2-01 sign-up options give the sending countries and both documents in force (OQ-151)', async () => {
+    const res = await createApp({ publicLegal: { db } }).request('/v1/public/signup-options', {
+      headers: { 'x-tenant-host': HOST_A },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      sendingCountries: string[];
+      terms: { id: string };
+      privacy: { id: string };
+    };
+    expect(body.sendingCountries).toContain('GB');
+    expect(body.sendingCountries).not.toContain('NG');
+    expect([body.terms.id, body.privacy.id].sort()).toEqual([...legalIds].sort());
+  });
 });
 
 describe('advanceCustomer (OQ-104)', () => {
