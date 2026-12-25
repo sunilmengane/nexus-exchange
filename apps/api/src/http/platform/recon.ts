@@ -15,6 +15,7 @@ import type { AccountsPort } from '../../modules/integrations';
 import {
   BREAK_ACTIONS,
   BREAK_TYPES,
+  OVERRIDE_REASONS,
   fetchStatement,
   findSource,
   importStatement,
@@ -26,7 +27,7 @@ import { authenticate, requirePermission, type AuthDeps, type Actor } from '../a
 import type { AppEnv } from '../context';
 import { problemSchema } from '../problem';
 
-export interface PlatformRouteDeps {
+export interface ReconPlatformRouteDeps {
   auth: AuthDeps;
   /** app_platform pool (DATABASE_URL_PLATFORM). */
   platformDb: Kysely<unknown>;
@@ -71,7 +72,11 @@ const breakSchema = z
     suspense: z.object({ journalId: z.uuid() }).nullable(),
     actions: z.array(z.enum(BREAK_ACTIONS)).openapi({
       description:
-        'Accepted now (rule 14), to callers with platform.recon.suspense.post, for an open, unmatched incoming line: POST_TO_SUSPENSE when no unmatched ledger entry of the same amount is within the match window, POST_TO_SUSPENSE_OVERRIDE (post with `override: true` and a reason) when one is.',
+        'Accepted now (rule 14), to callers with platform.recon.suspense.post, for an open, unmatched incoming line: POST_TO_SUSPENSE when no unmatched ledger entry of the same amount is within the match window and the line is not from a pay-in provider, POST_TO_SUSPENSE_OVERRIDE (post with `override: true` and a reason) when either is so.',
+    }),
+    overrideReasons: z.array(z.enum(OVERRIDE_REASONS)).openapi({
+      description:
+        'Why POST_TO_SUSPENSE_OVERRIDE is offered instead of POST_TO_SUSPENSE: UNMATCHED_CANDIDATE (an unmatched ledger entry of the same amount may be this money), PAYIN_PROVIDER (the line comes from a pay-in provider, so it may settle money already in PAYIN_CLEARING, OQ-96 i). Empty otherwise.',
     }),
   })
   .openapi('ReconBreak');
@@ -186,7 +191,7 @@ const suspenseRoute = createRoute({
   tags: ['platform'],
   summary: 'Post an unexplained incoming line to suspense (10 §3 P-12)',
   description:
-    'Dr SAFEGUARD_BANK / Cr SUSPENSE_UNMATCHED for the line, at its value date; the line is then matched to that journal and the break links it. The break stays open until the money is identified. Posting again returns the same journal. Refused (409 CANDIDATE_EXISTS) while a ledger entry of the same amount within the match window is unmatched, unless `override` is true. The reason is audited.',
+    'Dr SAFEGUARD_BANK / Cr SUSPENSE_UNMATCHED for the line, at its value date; the line is then matched to that journal and the break links it. The break stays open until the money is identified. Posting again returns the same journal. Refused (409 CANDIDATE_EXISTS) while a ledger entry of the same amount within the match window is unmatched, and (409 PAYIN_SETTLEMENT_POSSIBLE) for a line from a pay-in provider, unless `override` is true. The reason is audited.',
   security: [{ bearer: [] }],
   middleware: [requirePermission(POST_SUSPENSE)] as const,
   request: {
@@ -198,7 +203,7 @@ const suspenseRoute = createRoute({
             reason: z.string().trim().min(10).max(500),
             override: z.boolean().default(false).openapi({
               description:
-                'Post although an unmatched ledger entry of the same amount may be this money (POST_TO_SUSPENSE_OVERRIDE). The reason says why it is not; audited with the candidate ids and alerted.',
+                'Post although an unmatched ledger entry of the same amount, or a pay-in provider settlement, may be this money (POST_TO_SUSPENSE_OVERRIDE). The reason says why it is not; audited with the candidate ids and the provider code, and alerted.',
             }),
           }),
         },
@@ -210,7 +215,7 @@ const suspenseRoute = createRoute({
     ...errors,
     404: problem('Unknown break'),
     409: problem(
-      'Not an open, unmatched incoming line, or an unmatched ledger entry may be this money (CANDIDATE_EXISTS)',
+      'Not an open, unmatched incoming line, or an unmatched ledger entry (CANDIDATE_EXISTS) or a pay-in provider settlement (PAYIN_SETTLEMENT_POSSIBLE) may be this money',
     ),
   },
 });
@@ -225,8 +230,12 @@ function platformContextOf(actor: Actor | undefined): PlatformContext {
   return { actorType: 'PLATFORM_STAFF', actorId: actor.accountId };
 }
 
-export function registerPlatformReconRoutes(app: OpenAPIHono<AppEnv>, deps?: PlatformRouteDeps) {
-  app.use('/v1/platform/*', deps ? authenticate(deps.auth) : refuseAll);
+export function registerPlatformReconRoutes(
+  app: OpenAPIHono<AppEnv>,
+  deps?: ReconPlatformRouteDeps,
+) {
+  // Only the recon paths (I-5): other platform route groups mount their own authentication.
+  app.use('/v1/platform/recon/*', deps ? authenticate(deps.auth) : refuseAll);
 
   app.openapi(listRoute, async (c) => {
     const actor = c.get('actor');

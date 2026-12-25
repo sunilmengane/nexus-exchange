@@ -44,6 +44,16 @@ export const reconBreakSchema = z.object({
           x === 'POST_TO_SUSPENSE' || x === 'POST_TO_SUSPENSE_OVERRIDE',
       ),
     ),
+  // Why only the override is offered (I3, I-4); unknown reasons are dropped.
+  overrideReasons: z
+    .array(z.string())
+    .default([])
+    .transform((a) =>
+      a.filter(
+        (x): x is 'UNMATCHED_CANDIDATE' | 'PAYIN_PROVIDER' =>
+          x === 'UNMATCHED_CANDIDATE' || x === 'PAYIN_PROVIDER',
+      ),
+    ),
 });
 export type ReconBreak = z.infer<typeof reconBreakSchema>;
 
@@ -51,7 +61,10 @@ const pageSchema = z.object({ data: z.array(reconBreakSchema), nextCursor: z.str
 
 export type PostOutcome =
   | { ok: true }
-  | { ok: false; error: 'reason' | 'notAllowed' | 'notPostable' | 'candidate' | 'generic' };
+  | {
+      ok: false;
+      error: 'reason' | 'notAllowed' | 'notPostable' | 'candidate' | 'payInProvider' | 'generic';
+    };
 
 export interface ReconSource {
   /** Open breaks, oldest first. Null when the signed-in person may not see them (403). */
@@ -98,6 +111,10 @@ function httpSource(baseUrl: string): ReconSource {
         // I3: an unmatched ledger entry of the same amount may be this money.
         const problem = (await res.json().catch(() => null)) as { code?: string } | null;
         if (problem?.code === 'CANDIDATE_EXISTS') return { ok: false, error: 'candidate' };
+        // I-4: the line may settle money the ledger already holds in PAYIN_CLEARING.
+        if (problem?.code === 'PAYIN_SETTLEMENT_POSSIBLE') {
+          return { ok: false, error: 'payInProvider' };
+        }
         return { ok: false, error: 'notPostable' };
       }
       if (res.status === 404) return { ok: false, error: 'notPostable' };
@@ -129,6 +146,7 @@ export function sampleBreaks(now: Date = new Date()): ReconBreak[] {
       journal: null,
       suspense: null,
       actions: [],
+      overrideReasons: [],
     },
     {
       id: '5a000000-0000-4000-8000-000000000312',
@@ -143,6 +161,7 @@ export function sampleBreaks(now: Date = new Date()): ReconBreak[] {
       journal: { id: '5a000000-0000-4000-8000-0000000003b2', eventType: 'PAYIN_SETTLED' },
       suspense: null,
       actions: [],
+      overrideReasons: [],
     },
     {
       id: '5a000000-0000-4000-8000-000000000313',
@@ -157,6 +176,7 @@ export function sampleBreaks(now: Date = new Date()): ReconBreak[] {
       journal: null,
       suspense: null,
       actions: [],
+      overrideReasons: [],
     },
   ];
 }

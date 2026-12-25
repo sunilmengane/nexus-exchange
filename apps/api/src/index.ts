@@ -348,7 +348,7 @@ const app = createApp({
   // the app_user pool like every other caller.
   ...(db && platformDb && verifyToken
     ? {
-        platform: {
+        platformRecon: {
           auth: { verifyToken, resolveActor: databaseActorResolver(db) },
           platformDb,
           ...accountsOrNothing(),

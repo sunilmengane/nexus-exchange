@@ -54,10 +54,30 @@ describe('ReconBreaksTable (S11)', () => {
     const row = screen.getAllByRole('row')[1] as HTMLElement;
     expect(within(row).queryByRole('button', { name: 'Post to suspense' })).toBeNull();
     fireEvent.click(within(row).getByRole('button', { name: 'Post to suspense anyway' }));
-    expect(within(row).getByLabelText('Why this is not the unmatched ledger entry')).toBeTruthy();
+    expect(
+      within(row).getByLabelText('Why this is not money the ledger already holds'),
+    ).toBeTruthy();
     expect((row.querySelector('input[name="override"]') as HTMLInputElement | null)?.value).toBe(
       'true',
     );
+  });
+
+  it('I-4 says why only the override is offered for a pay-in provider line', () => {
+    const [first] = sampleBreaks(NOW) as [ReconBreak];
+    const blocked: ReconBreak = {
+      ...first,
+      actions: ['POST_TO_SUSPENSE_OVERRIDE'],
+      overrideReasons: ['PAYIN_PROVIDER'],
+    };
+    render(<ReconBreaksTable breaks={[blocked]} now={NOW} action={noAction} />);
+    const row = screen.getAllByRole('row')[1] as HTMLElement;
+    expect(
+      within(row).getByText(
+        'From a pay-in provider: it may settle money the ledger already holds in pay-in clearing.',
+      ),
+    ).toBeTruthy();
+    expect(within(row).queryByRole('button', { name: 'Post to suspense' })).toBeNull();
+    expect(within(row).getByRole('button', { name: 'Post to suspense anyway' })).toBeTruthy();
   });
 
   it('says so when everything matches', () => {

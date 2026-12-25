@@ -20,6 +20,12 @@ import { PostToSuspense, type SuspenseAction } from './post-to-suspense';
 
 const DAY_MS = 86_400_000;
 
+/** Why only the override is offered (the API's overrideReasons). */
+const OVERRIDE_REASON = {
+  UNMATCHED_CANDIDATE: 'admin.recon.overrideReason.UNMATCHED_CANDIDATE',
+  PAYIN_PROVIDER: 'admin.recon.overrideReason.PAYIN_PROVIDER',
+} as const;
+
 /** Whole days since the break was opened (10 §7: breaks are age-tracked). */
 export function breakAge(openedAt: string, now: Date): string {
   const days = Math.floor((now.getTime() - Date.parse(openedAt)) / DAY_MS);
@@ -77,6 +83,13 @@ export function ReconBreaksTable({
                   {t('admin.recon.reference', { reference: b.line.reference })}
                 </p>
               ) : null}
+              {b.actions.includes('POST_TO_SUSPENSE_OVERRIDE')
+                ? b.overrideReasons.map((r) => (
+                    <p key={r} className="text-muted-foreground text-xs">
+                      {t(OVERRIDE_REASON[r])}
+                    </p>
+                  ))
+                : null}
               {b.suspense ? (
                 <p className="mt-1">
                   <StatusChip tone="warning">{t('admin.recon.inSuspense')}</StatusChip>

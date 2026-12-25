@@ -2,7 +2,7 @@
 // /v1/platform/recon/* end to end against the local database: live accounts and permissions, the
 // mock bank feed, the app_platform pool, audit events. EUR and 2023 value dates, so nothing here
 // meets the module suite (USD, 2024). Fake data; every run uses fresh ids.
-import { createDatabase, sql, type Kysely } from '@nexus/db';
+import { createDatabase, sql, type Kysely, type RawBuilder } from '@nexus/db';
 import { randomInt, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
@@ -56,11 +56,23 @@ const importIt = (who: { auth: string }, source = CODE) =>
     body: JSON.stringify({ source, from: DAY, to: DAY }),
   });
 
+/** Removes sources and everything stored for them (as admin: nothing else may delete). */
+async function removeSources(ids: RawBuilder<unknown>): Promise<void> {
+  await sql`delete from recon.match where statement_line_id in
+              (select id from recon.statement_line where source_id in (${ids}))`.execute(admin);
+  await sql`delete from recon.break where source_id in (${ids})`.execute(admin);
+  await sql`delete from recon.statement_line where source_id in (${ids})`.execute(admin);
+  await sql`delete from recon.statement where source_id in (${ids})`.execute(admin);
+  await sql`delete from recon.statement_source where id in (${ids})`.execute(admin);
+}
+
 beforeAll(async () => {
   logged.mockImplementation(() => {});
   admin = createDatabase<unknown>({ connectionString: env('DATABASE_URL_DIRECT'), max: 1 });
   db = createDatabase<unknown>({ connectionString: env('DATABASE_URL'), max: 2 });
   platformDb = createDatabase<unknown>({ connectionString: env('DATABASE_URL_PLATFORM'), max: 2 });
+  // A run that stopped half-way leaves its IT_ source behind, and v1 allows one per ledger account.
+  await removeSources(sql`select id from recon.statement_source where code like 'IT\_%'`);
   await sql`insert into tenancy.tenant (id, slug, legal_name, brand_name, country)
             values (${TENANT}, ${`it-rc-${TENANT.slice(0, 8)}`}, 'IT', 'IT', 'GB')`.execute(admin);
   for (const p of PEOPLE) {
@@ -87,7 +99,7 @@ beforeAll(async () => {
     reference: 'NOT-OURS-HTTP',
   });
   app = createApp({
-    platform: {
+    platformRecon: {
       // The bearer token carries the auth user id here; real signature checks are in auth.test.ts.
       auth: {
         verifyToken: async (token: string) => ({ authUserId: token.split('.')[1] ?? '', aal }),
@@ -102,20 +114,7 @@ beforeAll(async () => {
 afterAll(async () => {
   logged.mockRestore();
   // v1 allows one source per ledger account: leave none behind for the next run.
-  await sql`delete from recon.match where statement_line_id in (select l.id from recon.statement_line l
-              join recon.statement_source s on s.id = l.source_id where s.code = ${CODE})`.execute(
-    admin,
-  );
-  await sql`delete from recon.break where source_id = (select id from recon.statement_source where code = ${CODE})`.execute(
-    admin,
-  );
-  await sql`delete from recon.statement_line where source_id = (select id from recon.statement_source where code = ${CODE})`.execute(
-    admin,
-  );
-  await sql`delete from recon.statement where source_id = (select id from recon.statement_source where code = ${CODE})`.execute(
-    admin,
-  );
-  await sql`delete from recon.statement_source where code = ${CODE}`.execute(admin);
+  await removeSources(sql`select id from recon.statement_source where code = ${CODE}`);
   await admin.destroy();
   await db.destroy();
   await platformDb.destroy();
