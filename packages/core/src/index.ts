@@ -7,6 +7,7 @@ export * from './money';
 export * from './payment';
 export * from './messaging/sms-sender';
 export * from './messaging/transfer-notice';
+export * from './reconciliation';
 export * from './recipient/status';
 export * from './redact';
 export * from './settings';
