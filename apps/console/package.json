@@ -16,16 +16,16 @@
     "@nexus/ui": "workspace:*",
     "@nexus/web-auth": "workspace:*",
     "@supabase/ssr": "0.12.7",
-    "@supabase/supabase-js": "2.119.2",
-    "lucide-react": "1.82.0",
+    "@supabase/supabase-js": "2.121.0",
+    "lucide-react": "1.95.0",
     "next": "15.5.29",
-    "react": "19.1.10",
-    "react-dom": "19.1.10",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.5",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "tailwindcss": "4.3.5"
   }

@@ -10,23 +10,23 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
-    "@hookform/resolvers": "7.0.9",
+    "@hookform/resolvers": "7.0.25",
     "@nexus/api-contract": "workspace:*",
     "@nexus/core": "workspace:*",
     "@nexus/i18n": "workspace:*",
     "@nexus/ui": "workspace:*",
     "@nexus/web-auth": "workspace:*",
-    "@tanstack/react-query": "5.108.4",
-    "lucide-react": "1.82.0",
+    "@tanstack/react-query": "5.108.9",
+    "lucide-react": "1.95.0",
     "next": "15.5.29",
-    "react": "19.1.10",
-    "react-dom": "19.1.10",
-    "react-hook-form": "7.92.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-hook-form": "7.94.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.5",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "tailwindcss": "4.3.5"
   }
