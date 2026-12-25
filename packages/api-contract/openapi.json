@@ -6970,16 +6970,6 @@
                 }
               }
             }
-          },
-          "503": {
-            "description": "Email could not be sent",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
           }
         }
       }
@@ -7146,6 +7136,16 @@
           },
           "429": {
             "description": "Too many wrong codes: ask for a new one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The new password could not be stored: ask for a new link (the old password still works)",
             "content": {
               "application/problem+json": {
                 "schema": {

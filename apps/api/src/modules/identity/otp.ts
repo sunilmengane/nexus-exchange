@@ -188,6 +188,14 @@ export async function issueOtp(
   return { challengeId };
 }
 
+/**
+ * Checks one answer to a challenge (BR-SE-02). A wrong answer is counted, and the challenge locked at
+ * `security.otp_max_attempts`, by writes in the caller's transaction `trx`, together with the
+ * `auth.otp.failed` / `auth.otp.locked` audit row. The caller must therefore COMMIT that transaction
+ * when the outcome is not 'OK': return the refusal as a value and answer 400/429 after `withTenant`
+ * has committed. Throwing inside the same transaction rolls the count, the lock and the audit row
+ * back, and the code can then be guessed without limit.
+ */
 export async function verifyOtp(
   trx: Transaction<unknown>,
   input: VerifyOtpInput,

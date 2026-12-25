@@ -3,7 +3,7 @@
 // change, the customer's transfers are capped at security.ato_limit. Insert-only history in
 // identity.security_event, inside the caller's withTenant() transaction. The limits module reads the
 // window through atoWindow() (wiring into limitsFor is pending Task 8, OQ-191).
-import { settingDefault } from '@nexus/core';
+import { AppError, settingDefault } from '@nexus/core';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import type { SettingsService } from '../platform-settings';
 
@@ -15,19 +15,26 @@ export interface AtoWindow {
   readonly capMinor: bigint;
 }
 
-/** Records one change; the customer is the account's active customer link (null for staff). */
+/**
+ * Records one change; the customer is the account's active customer link (null for staff, or for a
+ * customer account without an active link). An account that is not in the tenant is an error: the
+ * change must never pass without its event (BR-AML-16).
+ */
 export async function recordSecurityChange(
   trx: Transaction<unknown>,
   ctx: TenantContext,
   accountId: string,
   kind: SecurityChangeKind,
 ): Promise<void> {
-  await sql`
+  const result = await sql`
     insert into identity.security_event (tenant_id, account_id, customer_id, kind)
     select ${ctx.tenantId}::uuid, u.id, r.customer_id, ${kind}
     from identity.user_account u
-    cross join lateral identity.resolve_actor(u.auth_user_id) r
+    left join lateral identity.resolve_actor(u.auth_user_id) r on true
     where u.id = ${accountId}::uuid and u.tenant_id = ${ctx.tenantId}::uuid`.execute(trx);
+  if (result.numAffectedRows !== 1n) {
+    throw new AppError('INTERNAL_ERROR', { detail: 'Security change of an unknown account.' });
+  }
 }
 
 /** The open anti-ATO window of a customer, or null when there has been no change recently. */

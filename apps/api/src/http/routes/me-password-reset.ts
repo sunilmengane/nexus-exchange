@@ -12,8 +12,10 @@ import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import {
   completePasswordReset,
   notifyPasswordChanged,
+  refusedCodeError,
   requestPasswordReset,
   sendResetCode,
+  storeNewPassword,
   type PasswordResetDeps,
 } from '../../modules/identity';
 import { resolveHost, tenantBrandName } from '../../modules/tenancy';
@@ -50,7 +52,7 @@ const requestRoute = createRoute({
   request: { headers: hostHeader, ...json(z.object({ email: z.email().max(254) })) },
   responses: {
     202: { description: 'Accepted (the same answer whether or not the email has an account)' },
-    ...problems({ 400: 'Invalid request', 503: 'Email could not be sent' }),
+    ...problems({ 400: 'Invalid request' }),
   },
 });
 
@@ -92,6 +94,7 @@ const completeRoute = createRoute({
       400: 'Invalid request, wrong code (fields smsCode) or password refused (fields newPassword)',
       404: 'Link expired, already used, replaced by a newer one, or unknown',
       429: 'Too many wrong codes: ask for a new one',
+      503: 'The new password could not be stored: ask for a new link (the old password still works)',
     }),
   },
 });
@@ -147,9 +150,14 @@ export function registerPasswordResetRoutes(
     if (!deps || !tenantId) throw new AppError('NOT_FOUND');
     const body = c.req.valid('json');
     const meta = metaOf(c.get('ctx'));
+    // BR-SE-02: a refused code comes back as a value, so this transaction commits the attempt (the
+    // count, the lock, the audit row) before the refusal is answered.
     const done = await withTenant(deps.db, system(tenantId), (trx) =>
       completePasswordReset(trx, { tenantId, ...body, meta }, deps),
     );
+    if (!done.ok) throw refusedCodeError(done);
+    // OQ-193: committed first (link used, sessions ended), then the password itself.
+    await storeNewPassword(deps, done, body.newPassword, { tenantId, requestId: meta.requestId });
     // BR-AML-16: tell the old channel. The password has already changed, so a failed notice is
     // logged for follow-up, never undone.
     try {

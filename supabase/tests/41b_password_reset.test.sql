@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(22);
+select plan(23);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a41b0000-0000-4000-8000-00000000000a', 'pr-brand-a', 'A', 'A', 'GB'),
@@ -115,6 +115,11 @@ select is((select count(*)::int from auth.refresh_tokens where token = 'pr-test-
 select is((select count(*)::int from auth.sessions where id in (
              '541b0000-0000-4000-8000-000000000003', '541b0000-0000-4000-8000-000000000004',
              '541b0000-0000-4000-8000-000000000005')), 3, 'other people''s sessions are untouched');
+
+-- OQ-194: the link email is sent by the worker from the outbox.
+select ok(exists(select 1 from jobs.event_route
+                 where event_type = 'auth.password_reset.requested' and queue = 'q_notifications'),
+          'the reset link email is routed to q_notifications');
 
 select * from finish();
 rollback;

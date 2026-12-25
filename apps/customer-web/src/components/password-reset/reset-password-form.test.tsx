@@ -41,6 +41,14 @@ function fill(code: string, password: string, confirm = password) {
 }
 
 describe('ResetPasswordForm (C2-05)', () => {
+  it('takes the token out of the address bar and the history once it is read', async () => {
+    window.history.replaceState(null, '', '/forgot-password/reset#tok-123_abc');
+    await toSecondStep();
+    expect(window.location.hash).toBe('');
+    expect(window.location.href).not.toContain('tok-123_abc');
+    expect(window.location.pathname).toBe('/forgot-password/reset');
+  });
+
   it('sends the code, then changes the password and goes to log in', async () => {
     await toSecondStep();
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));

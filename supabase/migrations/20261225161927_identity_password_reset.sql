@@ -9,6 +9,8 @@
 --    token of one customer account of its tenant, like P1-05's identity.end_sessions does for a
 --    disabled staff member (that function stays staff-only).
 -- 4. The settings security.ato_hours (24) and security.ato_limit (£500), both [CONFIG] Placeholders.
+-- 5. The link email leaves through the outbox (OQ-194): auth.password_reset.requested is routed to
+--    q_notifications, where the worker sends it, so the request answers alike for every address.
 
 create table identity.password_reset (
   id uuid primary key default gen_random_uuid(),
@@ -102,3 +104,7 @@ values
    '**Added** (C2-05, BR-AML-16 [CONFIG]): the most a customer may send while the anti-ATO window is open. Placeholder until the MLRO confirms',
    'money', '{"amount":"50000","currency":"GBP"}'::jsonb, '{"amount":"50000","currency":"GBP"}'::jsonb,
    'TWO_PERSON', 'All customers', null, null, null, null, false, true, 'TECH_LEAD');
+
+insert into jobs.event_route (event_type, queue)
+values ('auth.password_reset.requested', 'q_notifications')
+on conflict do nothing;

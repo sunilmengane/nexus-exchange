@@ -35,6 +35,8 @@ export function ResetPasswordForm({
 
   useEffect(() => {
     const value = window.location.hash.replace(/^#/, '');
+    // The token lives in memory from here on: not in the address bar, the history or a bookmark.
+    if (value) window.history.replaceState(null, '', window.location.pathname);
     if (value) setToken(value);
     else setStep('expired');
   }, []);
