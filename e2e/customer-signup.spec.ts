@@ -27,7 +27,7 @@ test('a new customer signs up, enters both codes from the mock outbox, sets up t
   await page.getByRole('checkbox', { name: /I accept the Terms/ }).check();
   await page.getByRole('button', { name: 'Continue' }).click();
 
-  await expect(page).toHaveURL(/\/verify$/);
+  await expect(page).toHaveURL(/\/signup\/verify$/);
   await expect(page.getByText(/We emailed it to/)).toBeVisible();
   await page.getByLabel('6-digit code').fill(await waitForSignupCode('email', email, run));
   await page.getByRole('button', { name: 'Confirm' }).click();

@@ -7,9 +7,9 @@ import type {
   ResendState,
   VerifyChannel,
   VerifyState,
-} from '../../../components/signup/verify-form';
-import { apiPost } from '../../../lib/signup/api';
-import { readProgress, writeProgress } from '../../../lib/signup/progress';
+} from '../../../../components/signup/verify-form';
+import { apiPost } from '../../../../lib/signup/api';
+import { readProgress, writeProgress } from '../../../../lib/signup/progress';
 
 const channelOf = (form: FormData): VerifyChannel =>
   form.get('channel') === 'SMS' ? 'SMS' : 'EMAIL';
@@ -29,7 +29,7 @@ export async function verifyCode(_state: VerifyState, form: FormData): Promise<V
       SMS: res.body.phoneVerified === true,
     };
     await writeProgress({ ...progress, verified });
-    redirect(verified.EMAIL && verified.SMS ? '/signup/two-step' : '/verify');
+    redirect(verified.EMAIL && verified.SMS ? '/signup/two-step' : '/signup/verify');
   }
   const code = res.body.code;
   if (code === 'CODE_INVALID' || code === 'CODE_EXPIRED' || code === 'CODE_LOCKED') {

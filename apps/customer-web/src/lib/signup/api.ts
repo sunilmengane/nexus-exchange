@@ -1,7 +1,7 @@
 // story: C2-01 · 08 §9 (BFF) · The website's calls to the sign-up API. No sign-in yet, so the tenant
 // comes from this site's hostname (X-Tenant-Host), as for log-in. Server only: the browser never talks
-// to the API directly.
-import { headers } from 'next/headers';
+// to the API directly. The visitor's address goes with the shared secret (OQ-148, ../bff).
+import { bffHeaders } from '../bff';
 
 export interface ApiAnswer {
   readonly status: number;
@@ -13,12 +13,12 @@ async function call(
   init: { method: 'GET' | 'POST'; body?: unknown },
 ): Promise<ApiAnswer> {
   const api = process.env.NEXUS_API_URL;
-  const host = (await headers()).get('host');
-  if (!api || !host) return { status: 503, body: {} };
+  const headers = await bffHeaders();
+  if (!api || !headers['X-Tenant-Host']) return { status: 503, body: {} };
   try {
     const res = await fetch(new URL(path, api), {
       method: init.method,
-      headers: { 'Content-Type': 'application/json', 'X-Tenant-Host': host },
+      headers,
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       cache: 'no-store',
       signal: AbortSignal.timeout(15_000),
@@ -41,6 +41,10 @@ export const apiPost = (path: string, body: unknown) => call(path, { method: 'PO
 
 export interface SignupOptions {
   readonly sendingCountries: string[];
+  /** security.pwd (OQ-155). */
+  readonly passwordMinLength: number;
+  /** security.otp_resend_seconds (OQ-155). */
+  readonly resendSeconds: number;
   readonly terms: { id: string; version: number; bodyMd: string };
   readonly privacy: { id: string; version: number; bodyMd: string };
 }

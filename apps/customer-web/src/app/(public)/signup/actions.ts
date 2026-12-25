@@ -4,7 +4,7 @@
 // step; refused fields come back as the API's reason codes for the form to show.
 import { redirect } from 'next/navigation';
 import type { SignupField, SignupFormState } from '../../../components/signup/signup-form';
-import { apiPost } from '../../../lib/signup/api';
+import { apiPost, signupOptions } from '../../../lib/signup/api';
 import { writeProgress } from '../../../lib/signup/progress';
 
 const FIELDS: readonly SignupField[] = [
@@ -36,6 +36,8 @@ export async function startSignup(
     marketingConsent: form.get('marketingConsent') === 'true',
   });
   if (res.status === 202 && typeof res.body.signupId === 'string') {
+    // The resend wait the code page counts down (security.otp_resend_seconds, OQ-155).
+    const resendSeconds = (await signupOptions())?.resendSeconds ?? 60;
     const now = Date.now();
     await writeProgress({
       signupId: res.body.signupId,
@@ -43,14 +45,30 @@ export async function startSignup(
       phoneEnd: phone.replace(/\D/g, '').slice(-3),
       verified: { EMAIL: false, SMS: false },
       sentAt: { EMAIL: now, SMS: now },
+      resendSeconds,
     });
-    redirect('/verify');
+    redirect('/signup/verify');
   }
   if (res.status === 400 && Array.isArray(res.body.fields)) {
     const fields: Partial<Record<SignupField, string>> = {};
     for (const f of res.body.fields as { path?: unknown; code?: unknown }[]) {
       const path = String(f.path ?? '').split('.')[0] as SignupField;
       if (FIELDS.includes(path) && !fields[path]) fields[path] = String(f.code ?? '');
+    }
+    if (fields.acceptedLegalIds === 'MUST_ACCEPT_CURRENT') {
+      // The Terms or Privacy notice changed while they filled in the form: show the new ones.
+      const options = await signupOptions();
+      if (options) {
+        return {
+          fields,
+          legal: {
+            termsId: options.terms.id,
+            privacyId: options.privacy.id,
+            termsBody: options.terms.bodyMd,
+            privacyBody: options.privacy.bodyMd,
+          },
+        };
+      }
     }
     if (Object.keys(fields).length > 0) return { fields };
   }

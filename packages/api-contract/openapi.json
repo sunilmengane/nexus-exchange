@@ -1986,6 +1986,12 @@
               "maxLength": 2
             }
           },
+          "passwordMinLength": {
+            "type": "integer"
+          },
+          "resendSeconds": {
+            "type": "integer"
+          },
           "terms": {
             "type": "object",
             "properties": {
@@ -2029,6 +2035,8 @@
         },
         "required": [
           "sendingCountries",
+          "passwordMinLength",
+          "resendSeconds",
           "terms",
           "privacy"
         ]

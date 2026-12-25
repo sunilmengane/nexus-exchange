@@ -42,4 +42,18 @@ describe('VerifyForm (M03)', () => {
     );
     expect(screen.getByText(/We emailed it to a•••@mail.test/)).toBeTruthy();
   });
+
+  it('the wait comes from the API setting', () => {
+    render(
+      <VerifyForm
+        channel="EMAIL"
+        destination="a•••@mail.test"
+        sentAt={1_000_000 - 20_000}
+        resendSeconds={30}
+        verify={vi.fn(async () => ({}))}
+        resend={vi.fn(async () => ({}))}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /Resend code/ }).textContent).toContain('0:10');
+  });
 });

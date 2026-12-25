@@ -4,18 +4,24 @@
 // tenant's sending countries, C2-01 AC1), a password with its checklist, an optional marketing box and
 // the required Terms box, both unticked. The server decides: length is checked here as they type;
 // strength and leaked-password checks come back from the API and show against their checklist line.
-import { t, type MessageKey } from '@nexus/i18n';
+import { formatRegion, t, type MessageKey } from '@nexus/i18n';
 import { Alert, Button, Card, FieldError, FieldHint, Input, Label, Select, cn } from '@nexus/ui';
 import { Check, Circle, X } from 'lucide-react';
-import { useActionState, useMemo, useState } from 'react';
+import { useActionState, useEffect, useRef, useState } from 'react';
 
+/** BR-SE-02 default; the page passes security.pwd from the API (OQ-155). */
 export const PASSWORD_MIN_LENGTH = 12;
+
+/** Characters as a person counts them (code points), not UTF-16 units. */
+const characters = (s: string) => [...s].length;
 
 export type SignupField = 'email' | 'phone' | 'password' | 'residenceCountry' | 'acceptedLegalIds';
 export interface SignupFormState {
   /** Field -> the API's reason code (e.g. password: 'BREACHED'). */
   readonly fields?: Partial<Record<SignupField, string>>;
   readonly error?: 'rateLimited' | 'generic';
+  /** New Terms or Privacy notice in force (after MUST_ACCEPT_CURRENT): shown and accepted instead. */
+  readonly legal?: SignupLegal;
 }
 export type SignupAction = (state: SignupFormState, form: FormData) => Promise<SignupFormState>;
 
@@ -34,8 +40,11 @@ const FIELD_ERROR: Record<string, MessageKey> = {
   NOT_A_SENDING_COUNTRY: 'auth.signup.error.NOT_A_SENDING_COUNTRY',
   MUST_ACCEPT_CURRENT: 'auth.signup.error.MUST_ACCEPT_CURRENT',
 };
-const fieldError = (code: string | undefined, fallback: MessageKey): string | null =>
-  code ? t(FIELD_ERROR[code] ?? fallback) : null;
+const fieldError = (
+  code: string | undefined,
+  fallback: MessageKey,
+  values?: Record<string, string>,
+): string | null => (code ? t(FIELD_ERROR[code] ?? fallback, values) : null);
 
 type RuleState = 'met' | 'unmet' | 'failed' | 'later';
 
@@ -63,13 +72,23 @@ function Rule({ state, label }: { state: RuleState; label: string }) {
 export function SignupForm({
   action,
   sendingCountries,
-  legal,
+  legal: initialLegal,
+  passwordMinLength = PASSWORD_MIN_LENGTH,
 }: {
   action: SignupAction;
   sendingCountries: readonly string[];
   legal: SignupLegal;
+  /** security.pwd, from GET /v1/public/signup-options. */
+  passwordMinLength?: number;
 }) {
   const [state, submit, pending] = useActionState(action, {});
+  const legal = state.legal ?? initialLegal;
+  const min = String(passwordMinLength);
+  const formRef = useRef<HTMLFormElement>(null);
+  // After a refused submit the first field in error gets the focus (WCAG 3.3.1).
+  useEffect(() => {
+    formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [state]);
   // Controlled, so a refused attempt keeps what they typed (forms reset after an action).
   const [type, setType] = useState<'INDIVIDUAL' | 'BUSINESS'>('INDIVIDUAL');
   const [email, setEmail] = useState('');
@@ -78,11 +97,14 @@ export function SignupForm({
   const [password, setPassword] = useState('');
   // The password the server last refused, so its reason clears once they change it.
   const [refused, setRefused] = useState<string | null>(null);
-  const names = useMemo(() => new Intl.DisplayNames(['en'], { type: 'region' }), []);
 
   const pwReason = refused === password ? state.fields?.password : undefined;
   const lengthState: RuleState =
-    pwReason === 'TOO_SHORT' ? 'failed' : password.length >= PASSWORD_MIN_LENGTH ? 'met' : 'unmet';
+    pwReason === 'TOO_SHORT'
+      ? 'failed'
+      : characters(password) >= passwordMinLength
+        ? 'met'
+        : 'unmet';
   const strengthState: RuleState = pwReason === 'TOO_WEAK' ? 'failed' : 'later';
   const breachedState: RuleState = pwReason === 'BREACHED' ? 'failed' : 'later';
 
@@ -97,7 +119,7 @@ export function SignupForm({
     email: fieldError(state.fields?.email, 'auth.signup.error.email'),
     phone: fieldError(state.fields?.phone, 'auth.signup.error.INVALID_PHONE'),
     country: fieldError(state.fields?.residenceCountry, 'auth.signup.error.NOT_A_SENDING_COUNTRY'),
-    password: pwReason ? fieldError(pwReason, 'auth.signup.error.TOO_WEAK') : null,
+    password: pwReason ? fieldError(pwReason, 'auth.signup.error.TOO_WEAK', { min }) : null,
     legal: fieldError(state.fields?.acceptedLegalIds, 'auth.signup.error.MUST_ACCEPT_CURRENT'),
   };
 
@@ -114,7 +136,7 @@ export function SignupForm({
           )}
         </Alert>
       ) : null}
-      <form action={onSubmit} className="grid gap-4" noValidate={false}>
+      <form ref={formRef} action={onSubmit} className="grid gap-4" noValidate={false}>
         <fieldset className="bg-muted grid grid-cols-2 gap-1 rounded-lg p-1">
           <legend className="sr-only">{t('auth.signup.type')}</legend>
           {(['INDIVIDUAL', 'BUSINESS'] as const).map((value) => (
@@ -192,7 +214,7 @@ export function SignupForm({
           >
             {sendingCountries.map((code) => (
               <option key={code} value={code}>
-                {names.of(code) ?? code}
+                {formatRegion(code)}
               </option>
             ))}
           </Select>
@@ -208,20 +230,28 @@ export function SignupForm({
             name="password"
             type="password"
             autoComplete="new-password"
-            placeholder={t('auth.signup.passwordPlaceholder')}
-            minLength={PASSWORD_MIN_LENGTH}
+            placeholder={t('auth.signup.passwordPlaceholder', { min })}
+            minLength={passwordMinLength}
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             aria-invalid={errors.password ? true : undefined}
-            aria-describedby="signup-password-rules"
+            aria-describedby={
+              errors.password
+                ? 'signup-password-rules signup-password-error'
+                : 'signup-password-rules'
+            }
           />
           <ul id="signup-password-rules" className="mt-1 grid gap-1" aria-live="polite">
-            <Rule state={lengthState} label={t('auth.signup.rule.length')} />
+            <Rule state={lengthState} label={t('auth.signup.rule.length', { min })} />
             <Rule state={strengthState} label={t('auth.signup.rule.strength')} />
             <Rule state={breachedState} label={t('auth.signup.rule.breached')} />
           </ul>
-          {errors.password ? <FieldError role="alert">{errors.password}</FieldError> : null}
+          {errors.password ? (
+            <FieldError id="signup-password-error" role="alert">
+              {errors.password}
+            </FieldError>
+          ) : null}
         </div>
 
         <div className="flex items-start gap-3">

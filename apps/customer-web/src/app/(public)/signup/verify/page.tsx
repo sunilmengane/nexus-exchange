@@ -3,8 +3,8 @@
 import { t } from '@nexus/i18n';
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
-import { VerifyForm } from '../../../components/signup/verify-form';
-import { maskEmail, readProgress } from '../../../lib/signup/progress';
+import { VerifyForm } from '../../../../components/signup/verify-form';
+import { maskEmail, readProgress } from '../../../../lib/signup/progress';
 import { resendCode, verifyCode } from './actions';
 
 export const metadata: Metadata = { title: t('auth.signup.verify.title') };
@@ -21,6 +21,7 @@ export default async function VerifyPage() {
         channel={channel}
         destination={channel === 'EMAIL' ? maskEmail(progress.email) : `•••${progress.phoneEnd}`}
         sentAt={progress.sentAt[channel]}
+        resendSeconds={progress.resendSeconds}
         verify={verifyCode}
         resend={resendCode}
       />

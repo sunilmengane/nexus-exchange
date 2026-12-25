@@ -18,6 +18,7 @@ export default async function SignupPage() {
         <SignupForm
           action={startSignup}
           sendingCountries={options.sendingCountries}
+          passwordMinLength={options.passwordMinLength}
           legal={{
             termsId: options.terms.id,
             privacyId: options.privacy.id,

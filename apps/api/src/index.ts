@@ -405,7 +405,7 @@ const app = createApp({
     : {}),
   // C2-01: customer sign-up (alias logins, OQ-38; codes by email and SMS).
   ...(db ? signupOrNothing(db) : {}),
-  ...(db ? { publicLegal: { db } } : {}),
+  ...(db ? { publicLegal: { db, ...(settings ? { settings } : {}) } } : {}),
   // P13-01, P13-02: platform staff reconcile on the app_platform pool (OQ-63); sign-in is resolved on
   // the app_user pool like every other caller.
   ...(db && platformDb && verifyToken

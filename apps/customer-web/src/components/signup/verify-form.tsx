@@ -7,7 +7,7 @@ import { t, type MessageKey } from '@nexus/i18n';
 import { Alert, Button, Card, FieldError, Input, Label } from '@nexus/ui';
 import { useActionState, useEffect, useState } from 'react';
 
-/** BR-SE-02 resend wait; the API holds the real value (security.otp_resend_seconds). */
+/** BR-SE-02 resend wait when none is given; the page passes security.otp_resend_seconds (OQ-155). */
 export const RESEND_SECONDS = 60;
 
 export type VerifyChannel = 'EMAIL' | 'SMS';
@@ -29,14 +29,15 @@ const VERIFY_ERROR: Record<NonNullable<VerifyState['error']>, MessageKey> = {
   generic: 'auth.signup.verify.error.generic',
 };
 
-const secondsLeft = (sentAt: number) =>
-  Math.max(0, Math.ceil(RESEND_SECONDS - (Date.now() - sentAt) / 1000));
+const secondsLeft = (sentAt: number, wait: number) =>
+  Math.max(0, Math.ceil(wait - (Date.now() - sentAt) / 1000));
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 export function VerifyForm({
   channel,
   destination,
   sentAt,
+  resendSeconds = RESEND_SECONDS,
   verify,
   resend,
 }: {
@@ -44,18 +45,20 @@ export function VerifyForm({
   /** Masked: "a•••@mail.test" or "+44 7700 •••123". */
   destination: string;
   sentAt: number;
+  /** security.otp_resend_seconds (from GET /v1/public/signup-options). */
+  resendSeconds?: number;
   verify: VerifyAction;
   resend: ResendAction;
 }) {
   const [verifyState, submitCode, checking] = useActionState(verify, {});
   const [resendState, submitResend, resending] = useActionState(resend, {});
   const lastSent = resendState.sentAt ?? sentAt;
-  const [left, setLeft] = useState(() => secondsLeft(lastSent));
+  const [left, setLeft] = useState(() => secondsLeft(lastSent, resendSeconds));
   useEffect(() => {
-    setLeft(secondsLeft(lastSent));
-    const timer = setInterval(() => setLeft(secondsLeft(lastSent)), 1000);
+    setLeft(secondsLeft(lastSent, resendSeconds));
+    const timer = setInterval(() => setLeft(secondsLeft(lastSent, resendSeconds)), 1000);
     return () => clearInterval(timer);
-  }, [lastSent]);
+  }, [lastSent, resendSeconds]);
 
   return (
     <Card className="w-full max-w-sm p-6">
