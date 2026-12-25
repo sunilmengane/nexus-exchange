@@ -188,6 +188,15 @@ export async function issueOtp(
   return { challengeId };
 }
 
+/**
+ * Checks a code. A wrong answer counts an attempt (and locks the challenge at
+ * `security.otp_max_attempts`), and writes an audit event, all in `trx`.
+ *
+ * **Callers must commit `trx` after a WRONG, LOCKED or EXPIRED result:** they must not throw inside
+ * the same transaction to refuse, or the rollback undoes the attempt count, the lock and the audit
+ * row, and codes could be guessed without limit. Return the outcome out of `withTenant` and answer
+ * (or throw) after it has committed.
+ */
 export async function verifyOtp(
   trx: Transaction<unknown>,
   input: VerifyOtpInput,
