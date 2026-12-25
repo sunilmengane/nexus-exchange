@@ -25,14 +25,17 @@ import {
   mockKyc,
   mockMalwareScan,
   mockObjectStorage,
+  signMockKycWebhook,
   type MockKycPort,
 } from '../integrations';
 import {
   applicantFor,
   kycWebhookSource,
+  lockApplicant,
   moveApplicant,
   registerWithProvider,
   startApplicant,
+  type KycDecide,
 } from './index';
 
 function env(name: string): string {
@@ -43,6 +46,7 @@ function env(name: string): string {
 }
 
 const T = randomUUID();
+const WEBHOOK_SECRET = 'local-mock-kyc-secret-it-01';
 const meta = { requestId: 'req-kyc-it', ip: null, userAgent: null };
 let admin: Kysely<unknown>;
 let db: Kysely<unknown>;
@@ -98,7 +102,7 @@ const post = (hook: { headers: Record<string, string>; body: string }) =>
     body: hook.body,
   });
 
-const consumer = () =>
+const consumer = (decide?: KycDecide) =>
   kycWebhookConsumer({
     provider: port.provider,
     kyc: () => port,
@@ -106,11 +110,12 @@ const consumer = () =>
       const storage = mockObjectStorage('http://localhost:3002', storageDir);
       return { storage, scan: mockMalwareScan(storage) };
     },
+    ...(decide ? { decide } : {}),
   });
 
 /** The worker's consumer applies one announced event (as drain would, without other queues). */
-async function apply(message: OutboxMessage | undefined): Promise<void> {
-  const c = consumer();
+async function apply(message: OutboxMessage | undefined, decide?: KycDecide): Promise<void> {
+  const c = consumer(decide);
   if (!message || !c.run) throw new Error('nothing announced');
   await c.run(message, platform);
 }
@@ -168,7 +173,7 @@ beforeAll(async () => {
   admin = createDatabase<unknown>({ connectionString: env('DATABASE_URL_DIRECT'), max: 1 });
   db = createDatabase<unknown>({ connectionString: env('DATABASE_URL'), max: 2 });
   platform = createDatabase<unknown>({ connectionString: env('DATABASE_URL_PLATFORM'), max: 2 });
-  port = mockKyc({ webhookSecret: 'local-mock-kyc-secret-it-01' });
+  port = mockKyc({ webhookSecret: WEBHOOK_SECRET });
   storageDir = await mkdtemp(join(tmpdir(), 'nexus-kyc-it-'));
   await sql`insert into tenancy.tenant (id, slug, legal_name, brand_name, country)
             values (${T}, ${`it-kyc-${T.slice(0, 8)}`}, 'IT', 'IT', 'GB')`.execute(admin);
@@ -367,5 +372,129 @@ describe('P9-01 KYC applicants and provider webhooks', () => {
       sql`select 1 from kyc.check where applicant_id = ${a.applicantId}`.execute(trx),
     );
     expect(seen.rows).toHaveLength(0);
+  });
+  it('review fix: back from an information request, a new provider result is decided', async () => {
+    const a = await submitted('Amber');
+    const onHold = port.complete(a.providerApplicantId, a.customerId, '1');
+    await post(onHold);
+    await apply((await announced(eventIdOf(onHold)))[0]);
+    // A person asks for more (seeded here: the information request flow is Task 10), and the
+    // customer sends it: INFO_REQUESTED -> SUBMITTED.
+    await withTenant(db, staff, async (trx) => {
+      const current = await applicantFor(trx, staff, a.customerId);
+      if (!current) throw new Error('no applicant');
+      await moveApplicant(trx, staff, current, 'INFO_REQUESTED', { review: true });
+    });
+    const ctx = customerCtx(a.customerId);
+    await withTenant(db, ctx, async (trx) => {
+      const current = await applicantFor(trx, ctx, a.customerId);
+      if (!current) throw new Error('no applicant');
+      await moveApplicant(trx, ctx, current, 'SUBMITTED');
+    });
+    // The earlier answer is not decided on again.
+    expect(await applicant(a.applicantId)).toMatchObject({ status: 'SUBMITTED', result: null });
+
+    const next = port.complete(a.providerApplicantId, a.customerId, '2');
+    await post(next);
+    await apply((await announced(eventIdOf(next)))[0]);
+    expect(await applicant(a.applicantId)).toMatchObject({
+      status: 'PENDING_REVIEW',
+      result: 'AMBER',
+    });
+    expect((await history(a.applicantId)).slice(-2)).toEqual(['SUBMITTED', 'PENDING_REVIEW']);
+  });
+
+  it('review fix: a resent result of the same provider review is recorded once', async () => {
+    const customerId = await newCustomer();
+    const ctx = customerCtx(customerId);
+    const started = await withTenant(db, ctx, (trx) =>
+      startApplicant(trx, ctx, customerId, { provider: port.provider, meta }),
+    );
+    const providerApplicantId = await registerWithProvider(
+      port,
+      (fn) => withTenant(db, ctx, fn),
+      started.id,
+      { firstName: 'Red', lastName: 'Okafor' },
+    );
+    const first = port.complete(providerApplicantId, customerId, '1', '1');
+    const resent = port.complete(providerApplicantId, customerId, '1', '2');
+    expect(eventIdOf(resent)).not.toBe(eventIdOf(first));
+    await post(first);
+    await post(resent);
+    await apply((await announced(eventIdOf(first)))[0]);
+    await apply((await announced(eventIdOf(resent)))[0]);
+    const identity = (await checks(started.id)).filter((c) => c.check_type === 'IDENTITY');
+    expect(identity).toHaveLength(1);
+  });
+
+  it('review fix: a result older than the last return to IN_PROGRESS is ignored', async () => {
+    const a = await submitted('Red');
+    // BR-KYC-07 stand-in: a Red sends the customer back to retry (Task 6 decides this).
+    const retry: KycDecide = async (trx, ctx, applicantId) => {
+      const current = await lockApplicant(trx, applicantId);
+      if (current?.status === 'SUBMITTED') await moveApplicant(trx, ctx, current, 'IN_PROGRESS');
+    };
+    const red = port.complete(a.providerApplicantId, a.customerId, '1');
+    await post(red);
+    await apply((await announced(eventIdOf(red)))[0], retry);
+    expect(await applicant(a.applicantId)).toMatchObject({ status: 'IN_PROGRESS', result: null });
+    const before = await checks(a.applicantId);
+
+    // A delayed delivery of an earlier review (made before the return) arrives now.
+    const late = signMockKycWebhook(WEBHOOK_SECRET, {
+      type: 'applicantReviewed',
+      eventId: `mockkycevt_late_${randomUUID()}`,
+      applicantId: a.providerApplicantId,
+      externalUserId: a.customerId,
+      reviewId: `mockkycrev_old_${randomUUID()}`,
+      createdAtMs: Date.now() - 60 * 60 * 1000,
+      reviewResult: { reviewAnswer: 'RED', rejectLabels: ['UNSATISFACTORY_PHOTOS'] },
+    });
+    expect((await post(late)).status).toBe(200);
+    await apply((await announced(eventIdOf(late)))[0], retry);
+    expect(await applicant(a.applicantId)).toMatchObject({ status: 'IN_PROGRESS', result: null });
+    expect(await checks(a.applicantId)).toEqual(before);
+  });
+
+  it('review fix: a webhook before the provider id is recorded finds the applicant by our reference', async () => {
+    const customerId = await newCustomer();
+    const ctx = customerCtx(customerId);
+    const started = await withTenant(db, ctx, (trx) =>
+      startApplicant(trx, ctx, customerId, { provider: port.provider, meta }),
+    );
+    // The provider created the applicant, but our call has not recorded its id yet.
+    const { providerApplicantId } = await port.createApplicant({
+      externalRef: customerId,
+      level: KYC_LEVEL_BASIC,
+      firstName: 'Green',
+      lastName: 'Okafor',
+    });
+    const hook = port.complete(providerApplicantId, customerId);
+    await post(hook);
+    await apply((await announced(eventIdOf(hook)))[0]);
+    expect(await applicant(started.id)).toMatchObject({
+      status: 'IN_PROGRESS',
+      result: 'GREEN',
+      provider_applicant_id: providerApplicantId,
+    });
+  });
+
+  it('review fix: a webhook for an applicant not known yet stays unprocessed and retries', async () => {
+    const unknownRef = randomUUID();
+    customers.push(unknownRef);
+    const { providerApplicantId } = await port.createApplicant({
+      externalRef: unknownRef,
+      level: KYC_LEVEL_BASIC,
+      firstName: 'Green',
+      lastName: 'Okafor',
+    });
+    const hook = port.complete(providerApplicantId, unknownRef);
+    await post(hook);
+    await expect(apply((await announced(eventIdOf(hook)))[0])).rejects.toThrow();
+    const stored = await sql<{ processed_at: Date | null }>`
+      select processed_at from integration.provider_event where event_id = ${eventIdOf(hook)}`.execute(
+      admin,
+    );
+    expect(stored.rows[0]?.processed_at).toBeNull();
   });
 });

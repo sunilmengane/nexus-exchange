@@ -4,15 +4,20 @@
 --      reference (12 §4.5: Sumsub externalUserId = the customer id). Status per 07 §6, mirrored
 --      from packages/core/src/state-machines/kyc-applicant.ts by a guard with optimistic locking,
 --      and a history row per move (kyc.applicant_history, rule 3). The provider's result and its
---      labels are written by the worker only (column grants); a customer never records a review.
---      One open applicant per subject: a new one only after a final rejection or expiry.
+--      labels are written by the worker only (column grants); a customer never records a review,
+--      never reads the result or its labels (rule 12: not granted to the tenant pool; staff read
+--      them through kyc.applicant_for_staff) and moves their applicant only to start and submit.
+--      Back from a retry or an information request, the earlier result is cleared, so nothing is
+--      decided on a stale result. One open applicant per subject: a new one only after a final
+--      rejection or expiry.
 --  (2) kyc.check: each provider result (IDENTITY, the overall answer of one webhook; OQ-122) and
 --      each provider check with its image copied into our documents (DOCUMENT, LIVENESS), with the
 --      redacted raw data. Staff only: customers never see a result or a label (rule 12, C3-01 AC4).
 --      Insert-only, written by the worker. Unique per applicant, type and provider reference, so a
 --      repeated webhook or image copy is recorded once.
 --  (3) kyc.tier_change: every tier move of a customer (P9-04, Task 6 writes the first), with a
---      reason CODE (never free text a customer could read, rule 12). Insert-only.
+--      reason CODE (never free text a customer could read, rule 12). Insert-only, never by a
+--      customer.
 --  (4) Document types for the provider's images (P9-01 retention), identity documents (BR-DOC-05).
 -- Departures from 09 §4, recorded as OQ-122: external_ref, result_at and version on applicant;
 -- IDENTITY check type and document_id on check; applicant_id on tier_change.
@@ -85,10 +90,15 @@ begin
   if new.version <> old.version + 1 then
     raise exception 'applicant % was changed by someone else', old.id using errcode = '40001';
   end if;
-  -- Rule 12: a customer never records a reviewer's decision.
+  -- Rule 12: a customer never records a reviewer's decision, and only starts and submits.
   if (select app.actor_type()) = 'CUSTOMER'
      and (new.reviewed_by, new.reviewed_at) is distinct from (old.reviewed_by, old.reviewed_at) then
     raise exception 'only staff review an applicant' using errcode = '42501';
+  end if;
+  if (select app.actor_type()) = 'CUSTOMER' and new.status is distinct from old.status
+     and (old.status || '>' || new.status) not in (
+       'NOT_STARTED>IN_PROGRESS', 'IN_PROGRESS>SUBMITTED', 'INFO_REQUESTED>SUBMITTED') then
+    raise exception 'a customer only starts and submits their applicant' using errcode = '42501';
   end if;
   if new.status is distinct from old.status and (old.status || '>' || new.status) not in (
     'NOT_STARTED>IN_PROGRESS', 'IN_PROGRESS>SUBMITTED', 'SUBMITTED>AUTO_APPROVED',
@@ -97,6 +107,13 @@ begin
     'INFO_REQUESTED>SUBMITTED', 'APPROVED>EXPIRED', 'AUTO_APPROVED>EXPIRED'
   ) then
     raise exception 'applicant cannot go from % to %', old.status, new.status using errcode = '23514';
+  end if;
+  -- Sent back for new evidence: the earlier answer is history (kyc.check), never decided on again.
+  if new.status is distinct from old.status
+     and (old.status || '>' || new.status) in ('SUBMITTED>IN_PROGRESS', 'INFO_REQUESTED>SUBMITTED') then
+    new.result := null;
+    new.reject_labels := '{}';
+    new.result_at := null;
   end if;
   return new;
 end;
@@ -196,6 +213,8 @@ create policy staff_only on kyc.check as restrictive for all to app_user
 create policy own_customer_only on kyc.tier_change as restrictive for all to app_user
   using ((select app.actor_type()) is distinct from 'CUSTOMER'
          or customer_id = (select app.customer_id()));
+create policy no_customer_insert on kyc.tier_change as restrictive for insert to app_user
+  with check ((select app.actor_type()) is distinct from 'CUSTOMER');
 
 do $$
 declare t text;
@@ -209,8 +228,15 @@ $$;
 
 -- The API (app_user) creates applicants and moves them (customer: start and submit; staff: review,
 -- Task 9) and records the provider's applicant id; only the worker (app_platform) writes results.
+-- The tenant pool reads every column but the result and its labels (rule 12: not readable by a
+-- customer even through a bug in the API); staff read those through kyc.applicant_for_staff.
 -- Nothing is ever deleted.
-grant select, insert on kyc.applicant to app_user, app_platform;
+grant select (id, tenant_id, subject_type, subject_id, external_ref, provider, provider_applicant_id,
+              level, status, result_at, reviewed_by, reviewed_at, created_at, updated_at,
+              created_by, version)
+  on kyc.applicant to app_user;
+grant insert on kyc.applicant to app_user;
+grant select, insert on kyc.applicant to app_platform;
 grant update (status, provider_applicant_id, reviewed_by, reviewed_at, version)
   on kyc.applicant to app_user;
 grant update (status, provider_applicant_id, result, reject_labels, result_at, reviewed_by,
@@ -220,6 +246,24 @@ grant select on kyc.check to app_user;
 grant select, insert on kyc.check to app_platform;
 grant select, insert on kyc.tier_change to app_user, app_platform;
 grant select on kyc.applicant, kyc.applicant_history, kyc.check, kyc.tier_change to app_readonly;
+
+-- Staff (and the worker) read one applicant whole, the provider's result included: never for a
+-- customer actor, and only within the session's tenant (or, with no tenant, on the platform pool).
+-- The body is not pre-parsed, so columns added later are part of the row.
+create function kyc.applicant_for_staff(p_applicant uuid)
+  returns setof kyc.applicant
+  language sql stable security definer set search_path = ''
+  as $$
+  select a.* from kyc.applicant a
+  where a.id = p_applicant
+    and (select app.actor_type()) is distinct from 'CUSTOMER'
+    and (a.tenant_id = (select app.tenant_id())
+         or ((select app.tenant_id()) is null and pg_has_role(session_user, 'app_platform', 'member')))
+$$;
+comment on function kyc.applicant_for_staff(uuid) is
+  'Rule 12: an applicant with its provider result, for staff and the worker only (P9-01).';
+revoke all on function kyc.applicant_for_staff(uuid) from public, anon, authenticated;
+grant execute on function kyc.applicant_for_staff(uuid) to app_user, app_platform;
 
 -- (4) The provider's images (P9-01): copied from the provider, scanned like any upload, kept for our
 -- retention whatever the provider keeps. Identity documents (BR-DOC-05). The expiry printed on an
