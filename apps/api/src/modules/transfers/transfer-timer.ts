@@ -4,24 +4,12 @@
 // the state machine's (advanceTransfer), so a second delivery finds the move already made.
 import type { TenantContext, Transaction } from '@nexus/db';
 import { sql } from '@nexus/db';
-import type { TransferStatus } from '@nexus/core';
+import { isOnItsWay, type TransferStatus } from '@nexus/core';
 import { cancelOpenPayments } from '../payments';
 import { releaseQuote } from '../pricing';
 import { breachCase } from '../compliance';
 import { scheduleTimer, type TimerMessage } from '../jobs';
 import { advanceTransfer } from './advance';
-
-/** States in which a funded transfer is still on its way (the "taking longer" notice applies). */
-export const IN_FLIGHT: readonly TransferStatus[] = [
-  'FUNDS_RECEIVED',
-  'SCREENING',
-  'ON_HOLD',
-  'READY_FOR_FX',
-  'FX_BOOKED',
-  'AWAITING_LIQUIDITY',
-  'PAYOUT_SUBMITTED',
-  'PAYOUT_PENDING_CONFIRMATION',
-];
 
 /** A payment that took the money but has not funded the transfer yet: the timer checks again this
  *  much later, up to PAYMENT_RECHECK_MAX times (an hour), then Ops is alerted. */
@@ -116,7 +104,7 @@ export async function onTransferTimer(
       return;
     }
     case 'TAKING_LONGER': {
-      if (!IN_FLIGHT.includes(transfer.status)) return;
+      if (!isOnItsWay(transfer.status)) return;
       // Only an event, once per transfer; the notification that listens for it comes later. The
       // event carries no status: a held transfer must not be told apart from any other (rule 12).
       const sent = await sql`

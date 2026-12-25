@@ -62,9 +62,14 @@ export function renderTransferNotice(
   };
 }
 
+/** How long a run holds the messages it claimed before another run may take them over (rule 6:
+ *  well past a send call, within the 240 s job budget plus margin). */
+export const NOTICE_CLAIM_SECONDS = 300;
+
 /**
- * Records the messages of one event (once per channel and person) and returns those not sent yet,
- * rendered, for the worker to send outside this transaction.
+ * Records the messages of one event (once per channel and person), then claims those not sent yet
+ * (QUEUED, or SENDING whose claim ran out) and returns them rendered, for the worker to send outside
+ * this transaction. A second run that overlaps finds them claimed and sends nothing (rules 5, 6).
  */
 export async function queueTransferNotices(
   trx: Transaction<unknown>,
@@ -83,10 +88,13 @@ export async function queueTransferNotices(
       on conflict (source_event_id, channel, recipient_user_id) do nothing`.execute(trx);
   }
   const { rows } = await sql<{ id: string; channel: NoticeChannel }>`
-    select id, channel from notify.message
+    update notify.message
+    set status = 'SENDING', claimed_until = now() + make_interval(secs => ${NOTICE_CLAIM_SECONDS})
     where tenant_id = ${input.tenantId}::uuid and source_event_id = ${input.eventId}::uuid
-      and recipient_user_id = ${person.accountId}::uuid and status = 'QUEUED'
-    order by channel for update`.execute(trx);
+      and recipient_user_id = ${person.accountId}::uuid
+      and (status = 'QUEUED' or (status = 'SENDING' and claimed_until < now()))
+    returning id, channel`.execute(trx);
+  rows.sort((a, b) => a.channel.localeCompare(b.channel));
   return rows.map(({ id, channel }): PendingNotice => {
     const copy = renderTransferNotice(input.kind, channel, input);
     const reference = `notify-${id}`;
@@ -123,16 +131,26 @@ export async function markNoticeSent(
   providerRef: string,
 ): Promise<void> {
   await sql`update notify.message set status = 'SENT', provider_ref = ${providerRef},
-              sent_at = now(), attempts = attempts + 1, error = null
-            where id = ${id}::uuid and status = 'QUEUED'`.execute(trx);
+              sent_at = now(), attempts = attempts + 1, error = null, claimed_until = null
+            where id = ${id}::uuid and status = 'SENDING'`.execute(trx);
 }
 
-/** The call failed: the row stays QUEUED for the retry, with the error class only (rule 11). */
+/**
+ * The call failed: the row goes back to QUEUED for the retry, with the error class only (rule 11),
+ * or ends FAILED on the last attempt the queue allows (`maxAttempts`, the drain's MAX_READS), when
+ * the event is dead-lettered with an alert. Returns whether it ended FAILED.
+ */
 export async function markNoticeFailed(
   trx: Transaction<unknown>,
   id: string,
   error: string,
-): Promise<void> {
-  await sql`update notify.message set attempts = attempts + 1, error = ${error.slice(0, 200)}
-            where id = ${id}::uuid and status = 'QUEUED'`.execute(trx);
+  maxAttempts: number,
+): Promise<boolean> {
+  const { rows } = await sql<{ status: string }>`
+    update notify.message
+    set attempts = attempts + 1, error = ${error.slice(0, 200)}, claimed_until = null,
+        status = case when attempts + 1 >= ${maxAttempts} then 'FAILED' else 'QUEUED' end
+    where id = ${id}::uuid and status = 'SENDING'
+    returning status`.execute(trx);
+  return rows[0]?.status === 'FAILED';
 }

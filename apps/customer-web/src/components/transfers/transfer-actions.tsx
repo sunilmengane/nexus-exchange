@@ -25,6 +25,8 @@ export function TransferActions({
   const [error, setError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [refunding, setRefunding] = useState(false);
+  // The refund is asked for only after the customer confirms it.
+  const [confirmingRefund, setConfirmingRefund] = useState(false);
   // Rule 5: a retry of the same click repeats its key, so the refund is asked for once.
   const refundKey = useRef<string | null>(null);
   const canPay = transfer.actions.includes('PAY');
@@ -48,10 +50,11 @@ export function TransferActions({
       setError(
         e instanceof TransferRequestError && e.status === 409
           ? t('requote.error.gone')
-          : t('state.error.body'),
+          : t('transfer.action.error'),
       );
     } finally {
       setRefunding(false);
+      setConfirmingRefund(false);
       router.refresh();
     }
   }
@@ -65,7 +68,7 @@ export function TransferActions({
       setError(
         e instanceof TransferRequestError && e.status === 409
           ? t('send.locked.cannotCancel')
-          : t('state.error.body'),
+          : t('transfer.action.error'),
       );
     } finally {
       setCancelling(false);
@@ -104,9 +107,32 @@ export function TransferActions({
       {canRefundShort ? (
         <>
           <Alert tone="warning">{t('topUp.body')}</Alert>
-          <Button size="lg" onClick={() => void refund()} disabled={refunding}>
-            {t('payoutFailed.refund.confirm')}
-          </Button>
+          {confirmingRefund ? (
+            <div className="flex flex-col gap-2" role="group" aria-labelledby="refund-confirm">
+              <p id="refund-confirm" className="text-[14px]">
+                {t('payoutFailed.refund.body')}
+              </p>
+              <Button
+                size="lg"
+                onClick={() => void refund()}
+                disabled={refunding}
+                aria-busy={refunding}
+              >
+                {t('payoutFailed.refund.confirm')}
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => setConfirmingRefund(false)}
+                disabled={refunding}
+              >
+                {t('topUp.notNow')}
+              </Button>
+            </div>
+          ) : (
+            <Button size="lg" onClick={() => setConfirmingRefund(true)}>
+              {t('topUp.refund')}
+            </Button>
+          )}
         </>
       ) : null}
       {canCancel ? (

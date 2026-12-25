@@ -1537,10 +1537,27 @@ describe('tracking rows and the receipt (C11-02, C11-03, M15, M16)', () => {
                 version = version + 1 where id = ${id}::uuid`.execute(admin);
     const held = (await (await get(ada, `/v1/customer/transfers/${id}`)).json()) as typeof body;
     expect(held['expectedBy']).toBe(body['expectedBy']);
+    // Frozen reads exactly like held (rule 12): the same "expected by".
+    await sql`update transfer.transfer set status = 'FROZEN', last_event = 'freeze',
+                version = version + 1 where id = ${id}::uuid`.execute(admin);
+    const frozen = (await (await get(ada, `/v1/customer/transfers/${id}`)).json()) as typeof body;
+    expect(frozen['expectedBy']).toBe(body['expectedBy']);
     const done = await adaTransfer(delivered);
     const after = (await (await get(ada, `/v1/customer/transfers/${done}`)).json()) as typeof body;
     expect(after['expectedBy']).toBeNull();
   });
+
+  /** A pay-in settled into the transfer's TRANSFER_PAYABLE account (10 P-01). */
+  async function paidIn(id: string, amount: string): Promise<void> {
+    await sql`select ledger.post_platform_journal(jsonb_build_object(
+        'idempotencyKey', ${`PAYIN_SETTLED:${id}`}::text, 'eventType', 'PAYIN_SETTLED',
+        'referenceType', 'transfer', 'referenceId', ${id}::text, 'tenantId', ${TENANT}::text,
+        'lines', jsonb_build_array(
+          jsonb_build_object('accountId', (select id from ledger.ensure_platform_account('SAFEGUARD_BANK', 'USD')),
+            'side', 'DEBIT', 'amountMinor', ${amount}::text, 'currency', 'USD'),
+          jsonb_build_object('accountId', (select id from ledger.ensure_platform_account('TRANSFER_PAYABLE', 'USD', ${TENANT}::uuid)),
+            'side', 'CREDIT', 'amountMinor', ${amount}::text, 'currency', 'USD'))))`.execute(admin);
+  }
 
   it('BR-TX-02 the receipt shows amounts, fee, rate and reference from the quote snapshot', async () => {
     const id = await adaTransfer(delivered);
@@ -1551,14 +1568,7 @@ describe('tracking rows and the receipt (C11-02, C11-03, M15, M16)', () => {
                   customer_rate = 1 where id = ${id}::uuid`.execute(trx);
     });
     // What the ledger holds as paid in (P-01).
-    await sql`select ledger.post_platform_journal(jsonb_build_object(
-        'idempotencyKey', ${`PAYIN_SETTLED:${id}`}::text, 'eventType', 'PAYIN_SETTLED',
-        'referenceType', 'transfer', 'referenceId', ${id}::text, 'tenantId', ${TENANT}::text,
-        'lines', jsonb_build_array(
-          jsonb_build_object('accountId', (select id from ledger.ensure_platform_account('SAFEGUARD_BANK', 'USD')),
-            'side', 'DEBIT', 'amountMinor', '2300', 'currency', 'USD'),
-          jsonb_build_object('accountId', (select id from ledger.ensure_platform_account('TRANSFER_PAYABLE', 'USD', ${TENANT}::uuid)),
-            'side', 'CREDIT', 'amountMinor', '2300', 'currency', 'USD'))))`.execute(admin);
+    await paidIn(id, '2300');
     const res = await get(ada, `/v1/customer/transfers/${id}/receipt`);
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
@@ -1578,6 +1588,34 @@ describe('tracking rows and the receipt (C11-02, C11-03, M15, M16)', () => {
       deliveredAt: expect.any(String),
     });
     expect(JSON.stringify(body)).not.toMatch(/0112233445|COMPLETED|status/);
+  });
+
+  it('BR-TX-02 a delivered transfer whose ledger pay-in differs from its total raises an alert (ids only)', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const id = await adaTransfer(delivered);
+      await paidIn(id, '2000');
+      const res = await get(ada, `/v1/customer/transfers/${id}/receipt`);
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { paid: unknown }).paid).toEqual({
+        amountMinor: '2000',
+        currency: 'USD',
+      });
+      const alerts = errors.mock.calls
+        .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
+        .filter((l) => l['alert'] === 'receipt.paid_mismatch');
+      expect(alerts).toEqual([
+        {
+          level: 'error',
+          msg: 'receipt paid differs from total',
+          alert: 'receipt.paid_mismatch',
+          tenantId: TENANT,
+          transferId: id,
+        },
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it('Review-5 no receipt for a held, rejected, frozen or unfinished transfer, nor for anyone else', async () => {

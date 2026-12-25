@@ -74,7 +74,7 @@ import {
   readSetting,
   type SettingsService,
 } from '../modules/platform-settings';
-import type { Consumer, HandleConsumer, RunConsumer } from './drain';
+import { MAX_READS, type Consumer, type HandleConsumer, type RunConsumer } from './drain';
 
 /**
  * A card payment funds (or releases) its transfer. A capture after the quote lock is priced from
@@ -492,9 +492,11 @@ export function refundCallbackConsumer(deps: RefundConsumerDeps): RunConsumer {
 /**
  * P12-01 · 17 §1: the customer is told about their transfer (payment received, taking longer, action
  * needed, failed at the bank, refund started and done, delivered). One transaction records the
- * messages (once per event, channel and person) and commits; then each is sent under its own
- * reference and marked sent. A failed send fails the run, so the message comes back and only what
- * was not sent is sent again.
+ * messages (once per event, channel and person) and claims them for this run (a lease, so an
+ * overlapping run sends nothing); then each is sent under its own reference and marked sent. A
+ * failed send fails the run, so the message comes back and only what was not sent is sent again; the
+ * last attempt the queue allows marks it FAILED with an alert. "Taking longer" is re-checked when it
+ * goes out: a transfer no longer on its way (delivered, refunded) is not told it is late.
  */
 export function transferNoticeConsumer(deps: { messaging: () => MessagingPorts }): RunConsumer {
   return {
@@ -510,6 +512,7 @@ export function transferNoticeConsumer(deps: { messaging: () => MessagingPorts }
       const pending = await tx(async (trx): Promise<PendingNotice[]> => {
         const facts = await transferNoticeFacts(trx, tenantId, event.aggregate_id);
         if (!facts) return [];
+        if (kind === 'takingLonger' && !facts.onItsWay) return [];
         const person = await accountContactForMessage(trx, facts.accountId);
         const brand = await tenantBrandName(trx, tenantId);
         if (!person || !brand) return []; // nobody active to tell: nothing is recorded
@@ -543,7 +546,19 @@ export function transferNoticeConsumer(deps: { messaging: () => MessagingPorts }
         } catch (error) {
           failed += 1;
           const label = error instanceof Error ? error.name : typeof error;
-          await tx((trx) => markNoticeFailed(trx, notice.id, label));
+          const final = await tx((trx) => markNoticeFailed(trx, notice.id, label, MAX_READS));
+          if (final) {
+            console.error(
+              JSON.stringify({
+                level: 'error',
+                msg: 'customer message not sent after the last attempt',
+                alert: 'notify.failed',
+                tenantId,
+                messageId: notice.id,
+                eventId: event.event_id,
+              }),
+            );
+          }
         }
       }
       // Never the address or the text (rule 11): the drain retries, then dead-letters with an alert.

@@ -9,7 +9,8 @@ import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { drain } from './index';
+import { drain, type OutboxMessage } from './index';
+import { MAX_READS } from './drain';
 import { timerConsumer, timerSchedulingConsumer, transferNoticeConsumer } from './consumers';
 import { mockEmail, mockSms, type MessagingPorts } from '../modules/integrations';
 import { advanceTransfer } from '../modules/transfers';
@@ -95,6 +96,37 @@ const HELD: [TransferEvent, TransferStatus][] = [
   ['startScreening', 'SCREENING'],
   ['screeningHit', 'ON_HOLD'],
 ];
+
+/** Task 1's TAKING_LONGER timer for a transfer: scheduled, then brought forward to now and run. */
+const takingLongerTimer = async (id: string) =>
+  (
+    await sql<{ msg_id: string; hours: number }>`
+      select msg_id::text, round(extract(epoch from vt - now()) / 3600)::int as hours
+      from pgmq.q_q_transfer_steps
+      where message->>'aggregate_id' = ${id} and message->>'event_type' = 'transfer.timer'
+        and message->'payload'->>'kind' = 'TAKING_LONGER'`.execute(admin)
+  ).rows;
+async function twentyFourHoursPass(id: string): Promise<void> {
+  await drain(platform, { consumers: [timerSchedulingConsumer()] });
+  await sql`update pgmq.q_q_transfer_steps set vt = now()
+            where msg_id = ${(await takingLongerTimer(id))[0]?.msg_id ?? '0'}::bigint`.execute(
+    admin,
+  );
+  await drain(platform, { consumers: [timerConsumer()] });
+}
+
+/** The queued message of one event of a transfer, as the drain hands it to a consumer. */
+async function queued(id: string, eventType: string): Promise<OutboxMessage> {
+  const { rows: found } = await sql<{ message: OutboxMessage }>`
+    select message from pgmq.q_q_notifications
+    where message->>'aggregate_id' = ${id} and message->>'event_type' = ${eventType}`.execute(
+    admin,
+  );
+  expect(found).toHaveLength(1);
+  const [first] = found;
+  if (!first) throw new Error(`no ${eventType} queued for ${id}`);
+  return first.message;
+}
 
 const rows = async (id: string) =>
   (
@@ -221,14 +253,7 @@ describe('customer notices (P12-01)', () => {
     const { id, ref } = await newTransfer();
     await walk(id, HELD);
     await drain(platform, { consumers: [timerSchedulingConsumer()] });
-    const timer = async () =>
-      (
-        await sql<{ msg_id: string; hours: number }>`
-          select msg_id::text, round(extract(epoch from vt - now()) / 3600)::int as hours
-          from pgmq.q_q_transfer_steps
-          where message->>'aggregate_id' = ${id} and message->>'event_type' = 'transfer.timer'
-            and message->'payload'->>'kind' = 'TAKING_LONGER'`.execute(admin)
-      ).rows;
+    const timer = () => takingLongerTimer(id);
     // 07 §1.3: 24 h after the money arrived (transfer.taking_longer_hours).
     expect((await timer()).map((t) => t.hours)).toEqual([24]);
     await drain(platform, { consumers: [timerConsumer()] });
@@ -247,6 +272,102 @@ describe('customer notices (P12-01)', () => {
     expect(sent('sms', ref).map((m) => m.text)).toEqual([
       `Nexus: transfer ${ref} is taking longer than usual. Your money is safe and there's nothing you need to do.`,
     ]);
+  });
+
+  it('Review-5 a frozen transfer at 24 h is told it is taking longer, like a held one (rule 12)', async () => {
+    const held = await newTransfer();
+    await walk(held.id, HELD);
+    const frozen = await newTransfer();
+    await walk(frozen.id, [...HELD, ['freeze', 'FROZEN']]);
+    for (const t of [held, frozen]) await twentyFourHoursPass(t.id);
+    await tell();
+    for (const t of [held, frozen]) {
+      expect(sent('email', t.ref).map((m) => m.subject)).toEqual([
+        `We have your payment for ${t.ref}`,
+        `Your transfer ${t.ref} is taking longer than usual`,
+      ]);
+      expect(sent('sms', t.ref)).toHaveLength(1);
+    }
+  });
+
+  it('taking longer is not sent once the transfer is no longer on its way when the message goes out', async () => {
+    const { id, ref } = await newTransfer();
+    await walk(id, [
+      ['walletDebited', 'FUNDS_RECEIVED'],
+      ['startScreening', 'SCREENING'],
+    ]);
+    await twentyFourHoursPass(id);
+    expect(await queued(id, 'transfer.taking_longer')).toBeTruthy();
+    // Delivered before the notice is handled: "taking longer" would now be wrong.
+    await walk(id, [
+      ['screeningClear', 'READY_FOR_FX'],
+      ['fxBooked', 'FX_BOOKED'],
+      ['submitPayout', 'PAYOUT_SUBMITTED'],
+      ['payoutSucceeded', 'COMPLETED'],
+    ]);
+    await tell();
+    expect(sent('email', ref).map((m) => m.subject)).toEqual([
+      `We have your payment for ${ref}`,
+      `₦988,000.00 delivered (${ref})`,
+    ]);
+    expect((await rows(id)).map((r) => r.event_key)).not.toContain('transfer.takingLonger');
+  });
+
+  it('rules 5, 6 two overlapping runs of the same event send the message exactly once', async () => {
+    const { id, ref } = await newTransfer();
+    await walk(id, [['walletDebited', 'FUNDS_RECEIVED']]);
+    const event = await queued(id, 'transfer.wallet_debited');
+    let calls = 0;
+    const slow: MessagingPorts = {
+      email: {
+        send: async (msg) => {
+          calls += 1;
+          await new Promise((r) => setTimeout(r, 400));
+          return mockEmail(outbox).send(msg);
+        },
+      },
+      sms: mockSms(outbox),
+    };
+    const consumer = transferNoticeConsumer({ messaging: () => slow });
+    await Promise.all([consumer.run(event, platform), consumer.run(event, platform)]);
+    expect(calls).toBe(1);
+    expect(sent('email', ref)).toHaveLength(1);
+    expect(await rows(id)).toEqual([
+      { event_key: 'transfer.paymentReceived', channel: 'EMAIL', status: 'SENT', attempts: 1 },
+    ]);
+  });
+
+  it('a message that fails on every delivery attempt ends FAILED and is not sent again', async () => {
+    const { id, ref } = await newTransfer();
+    await walk(id, [['walletDebited', 'FUNDS_RECEIVED']]);
+    const event = await queued(id, 'transfer.wallet_debited');
+    let calls = 0;
+    const down: MessagingPorts = {
+      email: {
+        send: async () => {
+          calls += 1;
+          throw new Error('provider down');
+        },
+      },
+      sms: mockSms(outbox),
+    };
+    const consumer = transferNoticeConsumer({ messaging: () => down });
+    for (let i = 1; i <= MAX_READS; i += 1) {
+      await expect(consumer.run(event, platform)).rejects.toThrow('not sent');
+      expect((await rows(id))[0]?.status).toBe(i < MAX_READS ? 'QUEUED' : 'FAILED');
+    }
+    expect(await rows(id)).toEqual([
+      {
+        event_key: 'transfer.paymentReceived',
+        channel: 'EMAIL',
+        status: 'FAILED',
+        attempts: MAX_READS,
+      },
+    ]);
+    // After that the event is dead-lettered by the drain; a late run sends nothing.
+    await transferNoticeConsumer({ messaging: () => messaging }).run(event, platform);
+    expect(calls).toBe(MAX_READS);
+    expect(sent('email', ref)).toHaveLength(0);
   });
 
   it('Review-5 no notification for a held, rejected or frozen transfer mentions compliance (Under review only)', async () => {

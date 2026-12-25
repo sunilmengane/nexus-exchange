@@ -153,3 +153,22 @@ const ACTIONS: Readonly<Record<TransferStatus, readonly CustomerTransferAction[]
 export function customerActionsFor(status: TransferStatus): readonly CustomerTransferAction[] {
   return ACTIONS[status];
 }
+
+// C11-02, 07 §1.3 · rule 12: the funded states the customer sees as "on its way". "Expected by" and
+// the "taking longer" notice (TAKING_LONGER timer) use this one list, so a frozen transfer reads
+// exactly like a held one, and both like any other transfer on its way.
+const ON_ITS_WAY: ReadonlySet<TransferStatus> = new Set<TransferStatus>([
+  'FUNDS_RECEIVED',
+  'SCREENING',
+  'ON_HOLD',
+  'READY_FOR_FX',
+  'FX_BOOKED',
+  'AWAITING_LIQUIDITY',
+  'PAYOUT_SUBMITTED',
+  'PAYOUT_PENDING_CONFIRMATION',
+  'FROZEN',
+]);
+
+export function isOnItsWay(status: TransferStatus): boolean {
+  return ON_ITS_WAY.has(status);
+}

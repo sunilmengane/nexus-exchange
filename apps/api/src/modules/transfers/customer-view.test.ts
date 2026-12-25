@@ -6,6 +6,7 @@ import {
   TRANSFER_STATUSES,
   customerActionsFor,
   customerStatusView,
+  isOnItsWay,
 } from '@nexus/core';
 import { t } from '@nexus/i18n';
 import { readFileSync } from 'node:fs';
@@ -55,5 +56,24 @@ describe('customer view of every transfer state (07 §1.1)', () => {
         /^(Under review|Cancelled)$/,
       );
     }
+  });
+
+  it('Review-5 held and frozen are both "on its way": the same expected-by and taking-longer notice', () => {
+    expect(isOnItsWay('ON_HOLD')).toBe(true);
+    expect(isOnItsWay('FROZEN')).toBe(true);
+    // Exactly the funded states the customer sees as on its way (and nothing they must answer).
+    const onItsWay = TRANSFER_STATUSES.filter(isOnItsWay);
+    expect(onItsWay).toEqual([
+      'FUNDS_RECEIVED',
+      'SCREENING',
+      'ON_HOLD',
+      'READY_FOR_FX',
+      'FX_BOOKED',
+      'AWAITING_LIQUIDITY',
+      'PAYOUT_SUBMITTED',
+      'PAYOUT_PENDING_CONFIRMATION',
+      'FROZEN',
+    ]);
+    for (const s of onItsWay) expect(customerActionsFor(s)).toEqual([]);
   });
 });

@@ -24,7 +24,10 @@ create table notify.message (
   -- The jobs.outbox_event the message is for: one message per event, channel and person.
   source_event_id uuid not null,
   aggregate_id text not null check (length(aggregate_id) between 1 and 200),
-  status text not null default 'QUEUED' check (status in ('QUEUED', 'SENT', 'FAILED')),
+  -- QUEUED -> SENDING (claimed by one run until claimed_until) -> SENT; a failed send goes back to
+  -- QUEUED, and the last allowed attempt ends FAILED. SENT and FAILED are final.
+  status text not null default 'QUEUED' check (status in ('QUEUED', 'SENDING', 'SENT', 'FAILED')),
+  claimed_until timestamptz,
   provider text check (length(provider) <= 50),
   provider_ref text check (length(provider_ref) <= 200),
   -- An error class or code only, never a message text (rule 11).
@@ -33,7 +36,8 @@ create table notify.message (
   created_at timestamptz not null default now(),
   sent_at timestamptz,
   unique (source_event_id, channel, recipient_user_id),
-  check ((status = 'SENT') = (sent_at is not null and provider_ref is not null))
+  check ((status = 'SENT') = (sent_at is not null and provider_ref is not null)),
+  check ((status = 'SENDING') = (claimed_until is not null))
 );
 create index message_tenant on notify.message (tenant_id, created_at desc);
 create index message_aggregate on notify.message (tenant_id, aggregate_id);
@@ -48,17 +52,17 @@ create policy no_customer_access on notify.message as restrictive for all to app
 create policy platform_all on notify.message for all to app_platform using (true) with check (true);
 create policy readonly_read on notify.message for select to app_readonly using (true);
 
--- Only the worker writes; a sent message never goes back.
+-- Only the worker writes; a sent or failed message never changes.
 grant select on notify.message to app_user, app_readonly;
 grant select, insert on notify.message to app_platform;
-grant update (status, provider, provider_ref, error, attempts, sent_at) on notify.message
+grant update (status, claimed_until, provider, provider_ref, error, attempts, sent_at) on notify.message
   to app_platform;
 
 create function notify.message_guard() returns trigger
 language plpgsql as $$
 begin
-  if old.status = 'SENT' then
-    raise exception 'a sent message does not change' using errcode = '23514';
+  if old.status in ('SENT', 'FAILED') then
+    raise exception 'a sent or failed message does not change' using errcode = '23514';
   end if;
   return new;
 end

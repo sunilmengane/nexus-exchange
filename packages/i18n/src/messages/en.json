@@ -784,5 +784,8 @@
   "receipt.complaints": "Not happy with this transfer? Contact {brand}: {contact}.",
   "receipt.download": "Download receipt",
   "topUp.body": "Your payment was less than the total, so we couldn't send this transfer. You can get your money back.",
-  "receipt.recipientLine": "{name} · {bank} ••••{last4}"
+  "receipt.recipientLine": "{name} · {bank} ••••{last4}",
+  "transfer.action.error": "We couldn't do that just now. Your money is safe: try again in a moment.",
+  "topUp.refund": "Get my money back",
+  "topUp.notNow": "Not now"
 }

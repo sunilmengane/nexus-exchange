@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(17);
+select plan(20);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -71,6 +71,23 @@ update notify.message set status = 'SENT', provider_ref = 'p', sent_at = now()
 select throws_ok(
   $$ update notify.message set status = 'FAILED' where id = 'd1000000-0000-4000-8000-00000000000a' $$,
   '23514', null, 'and never changes again'
+);
+-- Claimed for sending: a lease, so two overlapping runs do not both send (rules 5, 6).
+select throws_ok(
+  $$ update notify.message set status = 'SENDING' where id = 'd1000000-0000-4000-8000-00000000000b' $$,
+  '23514', null, 'a message being sent has a claim that runs out'
+);
+update notify.message set status = 'SENDING', claimed_until = now() + interval '5 minutes'
+  where id = 'd1000000-0000-4000-8000-00000000000b';
+select throws_ok(
+  $$ update notify.message set status = 'QUEUED' where id = 'd1000000-0000-4000-8000-00000000000b' $$,
+  '23514', null, 'a message that is not being sent has no claim'
+);
+update notify.message set status = 'FAILED', claimed_until = null, attempts = 5
+  where id = 'd1000000-0000-4000-8000-00000000000b';
+select throws_ok(
+  $$ update notify.message set status = 'QUEUED' where id = 'd1000000-0000-4000-8000-00000000000b' $$,
+  '23514', null, 'a message that failed for good never changes again'
 );
 select ok(
   (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'notify.message'::regclass),

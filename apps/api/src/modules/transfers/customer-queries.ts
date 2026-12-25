@@ -9,6 +9,7 @@ import {
   TRANSFER_STATUSES,
   customerActionsFor,
   customerStatusView,
+  isOnItsWay,
   rateDisplay,
   toDecimalString,
   type CustomerStatusLabel,
@@ -24,7 +25,6 @@ import { quoteLockExpiresAt, quoteTerms } from '../pricing';
 import { pinnedRecipient, type PinnedRecipient } from '../recipients';
 import type { TenantKeys } from '../../security';
 import type { CustomerTransferView } from './create-transfer';
-import { IN_FLIGHT } from './transfer-timer';
 
 export const TRANSFER_FILTERS = ['ALL', 'IN_PROGRESS', 'NEEDS_YOU', 'DONE'] as const;
 export type TransferFilter = (typeof TRANSFER_FILTERS)[number];
@@ -263,7 +263,7 @@ export async function getCustomerTransfer(
     if (!terms) throw new AppError('INTERNAL_ERROR');
     const now = deps.now?.() ?? new Date();
     const due =
-      IN_FLIGHT.includes(t.status) && t.funds_received_at && terms.latestMinutes
+      isOnItsWay(t.status) && t.funds_received_at && terms.latestMinutes
         ? new Date(t.funds_received_at.getTime() + terms.latestMinutes * 60_000)
         : null;
     return {
@@ -303,6 +303,20 @@ export async function getCustomerReceipt(
       amountMinor: minor.toString(),
       currency: t.send_currency,
     });
+    const paidMinor = BigInt(paid.rows[0]?.minor ?? '0');
+    if (paidMinor !== terms.totalMinor) {
+      // BR-TX-02 · rule 2: a delivered transfer should be paid in full; the receipt shows the
+      // ledger's figure, and Finance is told (ids only, rule 11).
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          msg: 'receipt paid differs from total',
+          alert: 'receipt.paid_mismatch',
+          tenantId: ctx.tenantId,
+          transferId: t.id,
+        }),
+      );
+    }
     return {
       id: t.id,
       ref: t.ref,
@@ -310,7 +324,7 @@ export async function getCustomerReceipt(
       send: money(t.send_minor),
       fee: money(terms.feeMinor),
       total: money(terms.totalMinor),
-      paid: money(paid.rows[0]?.minor ?? '0'),
+      paid: money(paidMinor),
       rate: rateDisplay(terms.customerRate, t.receive_currency),
       receive: { amountMinor: t.receive_minor, currency: t.receive_currency },
       payInMethod: t.pay_in_method,
