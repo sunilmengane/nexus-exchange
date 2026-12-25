@@ -43,3 +43,18 @@ export {
   type PasswordRefusal,
 } from './password-policy';
 export { normalisePhone } from './phone';
+export {
+  RESET_LINK_MINUTES,
+  completePasswordReset,
+  notifyPasswordChanged,
+  requestPasswordReset,
+  sendResetCode,
+  type CompletedReset,
+  type PasswordResetDeps,
+} from './password-reset';
+export {
+  atoWindow,
+  recordSecurityChange,
+  type AtoWindow,
+  type SecurityChangeKind,
+} from './security-events';

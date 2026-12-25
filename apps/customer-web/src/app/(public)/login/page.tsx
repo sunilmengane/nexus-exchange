@@ -4,6 +4,7 @@
 import { t } from '@nexus/i18n';
 import { Alert, Button, Card, Input, Label } from '@nexus/ui';
 import type { Metadata } from 'next';
+import NextLink from 'next/link';
 import { safeNext } from '@nexus/web-auth';
 import { signIn } from './actions';
 
@@ -17,12 +18,18 @@ export default async function LoginPage({
   const raw = await searchParams;
   const next = safeNext(typeof raw.next === 'string' ? raw.next : undefined);
   const failed = raw.error === '1';
+  const reset = raw.reset === '1';
   return (
     <main className="grid min-h-screen place-items-center p-4">
       <Card className="w-full max-w-sm p-6">
         <p className="text-primary mb-4 text-sm font-semibold">{t('common.brand')}</p>
         <h1 className="text-xl font-bold">{t('customer.login.title')}</h1>
         <p className="text-muted-foreground mt-1 mb-5 text-sm">{t('customer.login.subtitle')}</p>
+        {reset ? (
+          <Alert tone="success" className="mb-4" role="status">
+            {t('customer.login.reset')}
+          </Alert>
+        ) : null}
         {failed ? (
           <Alert tone="danger" className="mb-4" role="alert">
             {t('customer.login.failed')}
@@ -46,6 +53,14 @@ export default async function LoginPage({
           </div>
           <Button type="submit">{t('customer.login.submit')}</Button>
         </form>
+        <p className="mt-4 text-sm">
+          <NextLink
+            href="/forgot-password"
+            className="text-primary underline-offset-4 hover:underline"
+          >
+            {t('customer.login.forgot')}
+          </NextLink>
+        </p>
       </Card>
     </main>
   );
