@@ -36,10 +36,20 @@ describe('payment intent state machine (07 §2)', () => {
     expect(canTransitionPaymentIntent('REFUND_PENDING', 'refundRejected', 'CAPTURED')).toBe(true);
   });
 
+  it('P6-02 a chargeback while a refund is pending opens the chargeback (the refund must not go out too)', () => {
+    expect(
+      canTransitionPaymentIntent('REFUND_PENDING', 'chargebackOpened', 'CHARGEBACK_OPEN'),
+    ).toBe(true);
+    expect(providerEventOutcome('REFUND_PENDING', 'chargebackOpened', 'CHARGEBACK_OPEN')).toBe(
+      'APPLY',
+    );
+  });
+
   it('lists each (from, to) pair once for the database guard', () => {
     const keys = PAYMENT_INTENT_MOVES.map(([f, t]) => `${f}>${t}`);
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys).toContain('CREATED>CAPTURED');
+    expect(keys).toContain('REFUND_PENDING>CHARGEBACK_OPEN');
   });
 });
 
@@ -50,5 +60,8 @@ describe('provider events (BR-PI-05: dedupe and out-of-order)', () => {
     expect(providerEventOutcome('SETTLED', 'captured', 'CAPTURED')).toBe('IGNORE');
     expect(providerEventOutcome('CAPTURED', 'actionRequired', 'REQUIRES_ACTION')).toBe('IGNORE');
     expect(providerEventOutcome('FAILED', 'captured', 'CAPTURED')).toBe('CONFLICT');
+    // P6-02: a capture after we cancelled or expired the attempt is recorded, then held as unmatched.
+    expect(providerEventOutcome('CANCELLED', 'captured', 'CAPTURED')).toBe('APPLY');
+    expect(providerEventOutcome('EXPIRED', 'captured', 'CAPTURED')).toBe('APPLY');
   });
 });

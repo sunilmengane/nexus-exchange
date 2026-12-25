@@ -86,6 +86,8 @@ export interface TimelineStep {
 /** What staff can do now (rule 14): the API renders its buttons from this list. */
 export type TenantAction =
   | 'RELEASE'
+  /** Hand the transfer's review on to the MLRO (P8-03). */
+  | 'ESCALATE'
   | 'REFUND'
   /** The payout can be tried again (liquidity came back, or it was held back). */
   | 'RETRY_PAYOUT'
@@ -427,11 +429,12 @@ export async function getTenantTransfer(
     timeline: timelineOf(history.rows, customer.name, attempts.at(-1)?.partner ?? null),
     payoutAttempts: attempts.map(attemptView),
     compliance: { status: staffComplianceStatus(t.status), caseRef: null },
-    // A hold a person can decide now: a screening hold (ON_HOLD), or a corrected recipient that
-    // screened as a match (FX_BOOKED, OQ-88 n). A freeze reads as a hold to staff but is not
-    // released here.
+    // Only a screening hold (ON_HOLD): a freeze reads as a hold to staff but is not released here.
+    // The route keeps each of RELEASE and ESCALATE only while the transfer's case allows it. A
+    // corrected recipient's match (FX_BOOKED, OQ-88 n) is the MLRO's alone (EC-CO-06): it is not
+    // offered here, and it holds back RETRY_PAYOUT.
     actions: [
-      ...(canRelease && held ? (['RELEASE'] as const) : []),
+      ...(canRelease && t.status === 'ON_HOLD' ? (['RELEASE', 'ESCALATE'] as const) : []),
       ...(canRefund && refundOffered(t.status, attempts.length, refund)
         ? (['REFUND'] as const)
         : []),

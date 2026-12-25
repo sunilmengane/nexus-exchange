@@ -22,6 +22,10 @@ export type ReleaseOutcome =
   /** 🔐 (OQ-80): a code was emailed to the staff member; answer it, then release again with the token. */
   | { ok: false; error: 'stepUp'; challengeId: string };
 
+export type EscalateOutcome =
+  | { ok: true }
+  | { ok: false; error: 'reason' | 'notFirstLine' | 'notAllowed' | 'notAvailable' | 'generic' };
+
 export type RefundOutcome =
   | { ok: true }
   | { ok: false; error: 'reason' | 'notAllowed' | 'notRefundable' | 'generic' }
@@ -55,6 +59,8 @@ export interface TransfersSource {
     idempotencyKey: string,
     stepUpToken?: string,
   ): Promise<ReleaseOutcome>;
+  /** Hands the review of a hold on (P8-03); not 🔐. */
+  escalate(id: string, reason: string, idempotencyKey: string): Promise<EscalateOutcome>;
   /** A full refund of the transfer (T3-05); 🔐 like a release. */
   refund(
     id: string,
@@ -143,6 +149,23 @@ function httpSource(baseUrl: string): TransfersSource {
       if (res.status === 404 || res.status === 409) return { ok: false, error: 'notReleasable' };
       return { ok: false, error: 'generic' };
     },
+    escalate: async (id, reason, idempotencyKey) => {
+      const res = await request(`/v1/tenant/transfers/${encodeURIComponent(id)}/actions/escalate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'idempotency-key': idempotencyKey },
+        body: JSON.stringify({ reason }),
+      });
+      if (res.ok) return { ok: true };
+      const problem: unknown = await res.json().catch(() => null);
+      const code = z.object({ code: z.string() }).safeParse(problem);
+      if (res.status === 400) return { ok: false, error: 'reason' };
+      if (code.success && code.data.code === 'FEATURE_NOT_ENABLED') {
+        return { ok: false, error: 'notFirstLine' };
+      }
+      if (res.status === 403) return { ok: false, error: 'notAllowed' };
+      if (res.status === 404 || res.status === 409) return { ok: false, error: 'notAvailable' };
+      return { ok: false, error: 'generic' };
+    },
     refund: async (id, reason, idempotencyKey, stepUpToken) => {
       const res = await request(`/v1/tenant/transfers/${encodeURIComponent(id)}/refund`, {
         method: 'POST',
@@ -229,6 +252,7 @@ function mockSource(): TransfersSource {
     },
     get: (id) => api.getTransfer(id),
     release: async () => ({ ok: false, error: 'notAllowed' }),
+    escalate: async () => ({ ok: false, error: 'notAllowed' }),
     refund: async () => ({ ok: false, error: 'notAllowed' }),
     payoutAction: async () => ({ ok: false, error: 'notAllowed' }),
     verifyStepUp: async () => ({ kind: 'error' }),

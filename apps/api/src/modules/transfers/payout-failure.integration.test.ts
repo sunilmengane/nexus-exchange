@@ -25,7 +25,7 @@ import {
   payoutPollConsumer,
   schedulePayoutPoll,
 } from '../../worker/consumers';
-import { recordCheck } from '../compliance';
+import { MLRO_PERMISSION, recordCheck } from '../compliance';
 import { allocateTrade, recordTradeResult, requestTrade } from '../fx';
 import {
   mockFxRates,
@@ -676,10 +676,21 @@ describe('BR-TR-25 a payout that failed at the bank', () => {
     expect(sent(id)).toHaveLength(1);
     expect(await recipientChecks(id)).toHaveLength(1);
 
-    // A person reviews the match and releases it: only then is the payout sent.
-    await withTenant(appUser, staffCtx, (trx) =>
-      releaseHold(trx, staffCtx, id, 'Not the listed person: different date of birth'),
-    );
+    // EC-CO-06: a potential match is the MLRO's alone to clear; tenant staff are refused.
+    const reason = 'Not the listed person: different date of birth';
+    await expect(
+      withTenant(appUser, staffCtx, (trx) =>
+        releaseHold(trx, { ...staffCtx, permissions: new Set() }, id, reason),
+      ),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    // The MLRO reviews the match and releases it: only then is the payout sent.
+    const mlro = {
+      tenantId: T,
+      actorType: 'PLATFORM_STAFF' as const,
+      actorId: randomUUID(),
+      permissions: new Set([MLRO_PERMISSION]),
+    };
+    await platform.transaction().execute((trx) => releaseHold(trx, mlro, id, reason));
     expect(await recipientChecks(id)).toEqual([
       { version: SANCTIONED.version, outcome: 'POTENTIAL_MATCH', complete: true, decided: true },
     ]);

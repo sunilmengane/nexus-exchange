@@ -20,6 +20,7 @@ import type { TransferFilter } from '../../../../lib/api/tenant-api';
 import type { TransferGroup } from '../../../../lib/api/schemas';
 import { transfersSource } from '../../../../lib/api/transfers-source';
 import {
+  escalateTransfer,
   payoutTransferAction,
   refundTransfer,
   releaseTransfer,
@@ -153,6 +154,7 @@ export default async function TransactionsPage({
               detail={detail}
               now={now}
               release={releaseTransfer}
+              escalate={escalateTransfer}
               refund={refundTransfer}
               payoutAction={payoutTransferAction}
               verifyCode={verifyReleaseCode}

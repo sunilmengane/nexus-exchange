@@ -103,8 +103,20 @@ export {
   type RefundJobEvent,
 } from './refund-job';
 export {
+  UNMATCHED_REFUND_EVENT,
+  applyUnmatchedRefundCallback,
+  refundUnmatched,
+  scheduleUnmatchedRefund,
+  unmatchedRefundReference,
+  type UnmatchedRefundDeps,
+  type UnmatchedRefundEvent,
+} from './unmatched-refund';
+export {
   matchSuspense,
   postUnmatchedFunds,
+  postUnmatchedRefundOwed,
+  postUnmatchedRefundSettled,
+  unmatchedLeft,
   type SuspenseTarget,
   type UnmatchedOptions,
 } from './suspense-postings';
@@ -123,3 +135,17 @@ export {
   type NotFoundDeps,
   type StaffOpDeps,
 } from './payout-failure';
+export {
+  CASE_DECISIONS,
+  caseActions,
+  decideCase,
+  type CaseActor,
+  type CaseDecision,
+} from './decide-case';
+export { rescreen } from './rescreen';
+export { SCREENING_EVENTS } from './screen-transfer';
+export {
+  openMissingCases,
+  replayDeadScreenings,
+  type ReplayScreeningDeps,
+} from './replay-screening';

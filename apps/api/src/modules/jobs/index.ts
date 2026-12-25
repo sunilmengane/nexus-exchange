@@ -10,12 +10,16 @@ export {
 } from './idempotency-store';
 export {
   REPLAY_PERMISSION,
+  claimSweep,
+  deadMessagesDue,
+  type DeadMessageRef,
   TIMER_EVENT,
   TIMER_KINDS,
   TIMER_QUEUE,
   onTimer,
   parseTimer,
   replayDeadLetter,
+  requeueDeadMessage,
   scheduleTimer,
   type ReplayContext,
   type TimerKind,

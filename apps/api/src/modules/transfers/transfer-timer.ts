@@ -7,7 +7,8 @@ import { sql } from '@nexus/db';
 import type { TransferStatus } from '@nexus/core';
 import { cancelOpenPayments } from '../payments';
 import { releaseQuote } from '../pricing';
-import type { TimerMessage } from '../jobs';
+import { breachCase } from '../compliance';
+import { scheduleTimer, type TimerMessage } from '../jobs';
 import { advanceTransfer } from './advance';
 
 /** States in which a funded transfer is still on its way (the "taking longer" notice applies). */
@@ -21,6 +22,11 @@ const IN_FLIGHT: readonly TransferStatus[] = [
   'PAYOUT_SUBMITTED',
   'PAYOUT_PENDING_CONFIRMATION',
 ];
+
+/** A payment that took the money but has not funded the transfer yet: the timer checks again this
+ *  much later, up to PAYMENT_RECHECK_MAX times (an hour), then Ops is alerted. */
+export const PAYMENT_RECHECK_SECONDS = 300;
+export const PAYMENT_RECHECK_MAX = 12;
 
 function note(msg: string, timer: TimerMessage, extra: Record<string, unknown> = {}): void {
   console.warn(
@@ -57,7 +63,33 @@ export async function onTransferTimer(
       // Open payment attempts are cancelled first; money already taken is the payment event's to
       // apply, so the transfer is not expired out from under it.
       const payments = await cancelOpenPayments(trx, ctx, timer.transferId);
-      if (payments.paid) return note('payment timeout skipped: a payment took the money', timer);
+      if (payments.paid) {
+        // P6-02: the payment may yet turn out not to fund the transfer (a wrong amount, a late
+        // capture of a cancelled attempt), and its handling expires the transfer only if this timer
+        // has fired by then. The transfer is still waiting for payment, so the timer comes back.
+        note('payment timeout skipped: a payment took the money', timer);
+        if (timer.attempt >= PAYMENT_RECHECK_MAX) {
+          console.error(
+            JSON.stringify({
+              level: 'error',
+              msg: 'transfer still waiting for payment after its payment timeout',
+              alert: 'transfer.payment_timeout_stuck',
+              tenantId: timer.tenantId,
+              transferId: timer.transferId,
+              needsOps: true,
+            }),
+          );
+          return;
+        }
+        return scheduleTimer(trx, {
+          transferId: timer.transferId,
+          tenantId: timer.tenantId,
+          kind: 'PAYMENT_TIMEOUT',
+          runAt: new Date(Date.now() + PAYMENT_RECHECK_SECONDS * 1000),
+          status: 'AWAITING_PAYMENT',
+          attempt: timer.attempt + 1,
+        });
+      }
       const moved = await advanceTransfer(
         trx,
         ctx,
@@ -98,8 +130,15 @@ export async function onTransferTimer(
                 ${JSON.stringify({ transferId: timer.transferId })}::jsonb)`.execute(trx);
       return;
     }
+    case 'HOLD_SLA': {
+      // P8-03: the clock of the transfer's case may have run out. Raised once per level; a case
+      // whose clock is not due yet (handed on: new clock) gets the check re-armed for its due time;
+      // a closed or already alerted case: nothing.
+      await breachCase(trx, timer.tenantId, timer.transferId);
+      return;
+    }
     default:
-      // QUOTE_LOCK and HOLD_SLA have no behaviour yet (07 §1.3 names no action); not invented here.
+      // QUOTE_LOCK has no behaviour yet (07 §1.3 names no action); not invented here.
       return note('timer kind has no handler yet', timer);
   }
 }

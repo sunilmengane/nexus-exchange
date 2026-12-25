@@ -29,13 +29,16 @@ import {
   onRefundApproval,
   applyRefundCallback,
   applyPayoutNotFound,
+  applyUnmatchedRefundCallback,
   pollRefund,
+  refundUnmatched,
   startRefundFromEvent,
   onTransferTimer,
   payOutTransfer,
   scheduleTransferTimers,
   transferLockEnds,
   screenTransfer,
+  SCREENING_EVENTS,
   type PayOutDeps,
   type PayoutPollRef,
   type RefundJobDeps,
@@ -149,7 +152,7 @@ export function screeningConsumer(deps: {
   return {
     name: 'compliance.screen-transfer',
     queue: 'q_transfer_steps',
-    eventTypes: ['transfer.funds_settled', 'transfer.wallet_debited', 'transfer.requote_accepted'],
+    eventTypes: SCREENING_EVENTS,
     run: (event, db) =>
       screenTransfer(
         {
@@ -395,6 +398,26 @@ export function refundExecuteConsumer(deps: RefundConsumerDeps): RunConsumer {
   };
 }
 
+/**
+ * Card money that funds no transfer is refunded to the payer once its holding period is over
+ * (P6-02, P-12): the scheduled message sends the refund, a poll message asks the acquirer about it.
+ */
+export function unmatchedRefundConsumer(deps: { card: () => CardPort }): RunConsumer {
+  return {
+    name: 'transfer.unmatched-refund',
+    queue: 'q_transfer_steps',
+    eventTypes: ['unmatched.refund'],
+    run: (event, db) =>
+      refundUnmatched(
+        {
+          card: deps.card(),
+          transaction: (fn) => withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn),
+        },
+        event,
+      ),
+  };
+}
+
 /** The acquirer says a refund (our reference RF-...) is paid: it is settled once (Review-1). */
 export function refundCallbackConsumer(deps: RefundConsumerDeps): RunConsumer {
   return {
@@ -418,6 +441,19 @@ export function refundCallbackConsumer(deps: RefundConsumerDeps): RunConsumer {
         if (!ref.startsWith('RF-')) return;
         const amount = stored.payload['amount'] as
           { minor?: unknown; currency?: unknown } | undefined;
+        const money = amount
+          ? {
+              minor: BigInt(String(amount.minor)),
+              currency: String(amount.currency) as CurrencyCode,
+            }
+          : undefined;
+        // P6-02: a refund of unmatched card money (RF-U-{intentId}) has no refund row.
+        if (ref.startsWith('RF-U-')) {
+          await applyUnmatchedRefundCallback(trx, ref, money);
+          await sql`update integration.provider_event set processed_at = now()
+                    where id = ${event.aggregate_id}::uuid`.execute(trx);
+          return;
+        }
         await applyRefundCallback(
           job,
           trx,
@@ -494,4 +530,5 @@ export const consumers: readonly Consumer[] = [
   refundApprovalConsumer(),
   refundExecuteConsumer(refundDeps),
   refundCallbackConsumer(refundDeps),
+  unmatchedRefundConsumer({ card: cardFromEnv }),
 ];
