@@ -1,7 +1,7 @@
 -- P13-01, P13-02 · 10 §7 · rule 13 · OQ-63
 -- Read-only doors for reconciliation (a platform module): what moved on one PLATFORM account
--- (e.g. SAFEGUARD_BANK:GBP) per journal over a value-date range, and the account's position at the
--- end of a day. Platform workers (app_platform) have no direct read on the ledger tables, so these
+-- (e.g. SAFEGUARD_BANK:GBP) per journal over a value-date range, the account's position at the
+-- end of a day, and the provider codes of a keyed template's accounts. Platform workers (app_platform) have no direct read on the ledger tables, so these
 -- functions are their only way in, and they answer only for platform-scope accounts (never a
 -- tenant's or customer's). No table or policy changes.
 
@@ -56,7 +56,24 @@ $$;
 comment on function ledger.platform_account_position(text, date) is
   'Debits less credits on one platform account up to a value date (P13-02 statement balance check). app_platform.';
 
+-- I-4: the provider codes of a keyed platform template's accounts (PAYIN_CLEARING:{PROVIDER}:CCY),
+-- any currency. A statement line from one of them may be money the ledger already holds in
+-- PAYIN_CLEARING (card pay-ins, T6 suspense), so reconciliation must not post it to suspense
+-- without an override. Codes only, never balances.
+create or replace function ledger.platform_account_parties(p_template text)
+  returns setof text
+  language sql stable security definer set search_path = ''
+  as $$
+  select distinct a.party from ledger.account a
+  where a.purpose = p_template and a.scope = 'PLATFORM' and a.party is not null
+  order by a.party
+$$;
+comment on function ledger.platform_account_parties(text) is
+  'Provider / partner codes of one platform template''s accounts (P13-02 I-4). app_platform.';
+
 revoke execute on function ledger.platform_account_movements(text, date, date),
-  ledger.platform_account_position(text, date) from public, anon, authenticated;
+  ledger.platform_account_position(text, date), ledger.platform_account_parties(text)
+  from public, anon, authenticated;
 grant execute on function ledger.platform_account_movements(text, date, date),
-  ledger.platform_account_position(text, date) to app_platform;
+  ledger.platform_account_position(text, date), ledger.platform_account_parties(text)
+  to app_platform;
