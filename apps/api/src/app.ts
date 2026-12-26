@@ -22,6 +22,10 @@ import {
   type TransferRouteDeps,
 } from './http/routes/customer-transfers';
 import { registerCustomerWalletRoutes, type WalletRouteDeps } from './http/routes/customer-wallets';
+import {
+  registerCustomerStatementRoutes,
+  type StatementRouteDeps,
+} from './http/routes/customer-statements';
 import { registerCustomerBusinessRoutes } from './http/routes/customer-business';
 import { registerCustomerKycRoutes } from './http/routes/customer-kyc';
 import { registerCustomerBusinessStepRoutes } from './http/routes/customer-business-steps';
@@ -73,6 +77,8 @@ export interface AppDeps {
   account?: AccountRouteDeps;
   /** /v1/customer/wallets (C9-01); without it the routes refuse every request with 401. */
   wallet?: WalletRouteDeps;
+  /** GET /v1/customer/statements (C9-05, C12-01); without it the route refuses every request with 401. */
+  statements?: StatementRouteDeps;
   /** POST /v1/me/login (C2-03); without it the route refuses every request with 401. */
   customerLogin?: CustomerLoginDeps;
   /** POST /v1/me/signup, /v1/me/verify-otp, /v1/me/otp/resend (C2-01); without it they answer 503. */
@@ -134,6 +140,7 @@ export function createApp(deps: AppDeps = {}) {
   registerCustomerRecipientRoutes(app, deps.customer);
   registerAddRecipientRoutes(app, deps.customer);
   registerCustomerWalletRoutes(app, deps.wallet);
+  registerCustomerStatementRoutes(app, deps.statements);
   registerCustomerBusinessRoutes(app, deps.customer);
   registerCustomerBusinessStepRoutes(app, deps.customer);
   registerCustomerKycRoutes(app, deps.customer);

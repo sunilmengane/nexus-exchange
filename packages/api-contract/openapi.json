@@ -1479,6 +1479,298 @@
         ],
         "description": "What can be spent or sent now (BR-WL-03)"
       },
+      "WalletActivityPage": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WalletMovement"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "nextCursor"
+        ]
+      },
+      "WalletMovement": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "TOP_UP",
+              "TRANSFER_PAYMENT",
+              "REFUND",
+              "WITHDRAWAL",
+              "CONVERSION",
+              "ADJUSTMENT",
+              "OTHER"
+            ]
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "IN",
+              "OUT"
+            ]
+          },
+          "amount": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WalletMoney"
+              },
+              {
+                "description": "Integer minor units as a string (rule 1)."
+              }
+            ]
+          },
+          "reference": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ],
+            "description": "What it was for: a transfer (type transfer) or a wallet transaction"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "kind",
+          "direction",
+          "amount",
+          "reference"
+        ]
+      },
+      "CustomerStatement": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "example": "2026-11"
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "false while the month is still running"
+          },
+          "wallets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "currency": {
+                  "type": "string",
+                  "enum": [
+                    "GBP",
+                    "EUR"
+                  ]
+                },
+                "opening": {
+                  "type": "object",
+                  "properties": {
+                    "amountMinor": {
+                      "type": "string",
+                      "pattern": "^\\d+$"
+                    },
+                    "currency": {
+                      "type": "string",
+                      "enum": [
+                        "GBP",
+                        "EUR"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "amountMinor",
+                    "currency"
+                  ]
+                },
+                "moneyIn": {
+                  "type": "object",
+                  "properties": {
+                    "amountMinor": {
+                      "type": "string",
+                      "pattern": "^\\d+$"
+                    },
+                    "currency": {
+                      "type": "string",
+                      "enum": [
+                        "GBP",
+                        "EUR"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "amountMinor",
+                    "currency"
+                  ]
+                },
+                "moneyOut": {
+                  "type": "object",
+                  "properties": {
+                    "amountMinor": {
+                      "type": "string",
+                      "pattern": "^\\d+$"
+                    },
+                    "currency": {
+                      "type": "string",
+                      "enum": [
+                        "GBP",
+                        "EUR"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "amountMinor",
+                    "currency"
+                  ]
+                },
+                "closing": {
+                  "type": "object",
+                  "properties": {
+                    "amountMinor": {
+                      "type": "string",
+                      "pattern": "^\\d+$"
+                    },
+                    "currency": {
+                      "type": "string",
+                      "enum": [
+                        "GBP",
+                        "EUR"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "amountMinor",
+                    "currency"
+                  ]
+                },
+                "movements": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WalletMovement"
+                  }
+                }
+              },
+              "required": [
+                "currency",
+                "opening",
+                "moneyIn",
+                "moneyOut",
+                "closing",
+                "movements"
+              ]
+            }
+          },
+          "transfers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "recipientName": {
+                  "type": "string"
+                },
+                "send": {
+                  "type": "object",
+                  "properties": {
+                    "amountMinor": {
+                      "type": "string",
+                      "pattern": "^\\d+$"
+                    },
+                    "currency": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "amountMinor",
+                    "currency"
+                  ]
+                },
+                "receive": {
+                  "type": "object",
+                  "properties": {
+                    "amountMinor": {
+                      "type": "string",
+                      "pattern": "^\\d+$"
+                    },
+                    "currency": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "amountMinor",
+                    "currency"
+                  ]
+                },
+                "statusLabel": {
+                  "type": "string",
+                  "description": "Customer label only (rule 12)"
+                }
+              },
+              "required": [
+                "id",
+                "ref",
+                "createdAt",
+                "recipientName",
+                "send",
+                "receive",
+                "statusLabel"
+              ]
+            }
+          }
+        },
+        "required": [
+          "month",
+          "from",
+          "to",
+          "complete",
+          "wallets",
+          "transfers"
+        ]
+      },
       "CustomerKybStatus": {
         "type": [
           "object",
@@ -2220,6 +2512,72 @@
           "version",
           "effectiveFrom",
           "bodyMd"
+        ]
+      },
+      "SignupOptions": {
+        "type": "object",
+        "properties": {
+          "sendingCountries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 2
+            }
+          },
+          "passwordMinLength": {
+            "type": "integer"
+          },
+          "resendSeconds": {
+            "type": "integer"
+          },
+          "terms": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "bodyMd": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "version",
+              "bodyMd"
+            ]
+          },
+          "privacy": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "bodyMd": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "version",
+              "bodyMd"
+            ]
+          }
+        },
+        "required": [
+          "sendingCountries",
+          "passwordMinLength",
+          "resendSeconds",
+          "terms",
+          "privacy"
         ]
       },
       "StepUpToken": {
@@ -5790,6 +6148,179 @@
         }
       }
     },
+    "/v1/customer/wallets/{ccy}/transactions": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "One wallet’s activity, newest first, from the ledger (C9-05, W05)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GBP",
+                "EUR"
+              ]
+            },
+            "required": true,
+            "name": "ccy",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of movements; nextCursor is null on the last page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletActivityPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid currency or cursor",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/statements": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "A monthly statement from the ledger (C9-05, C12-01)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+            },
+            "required": true,
+            "name": "month",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "default": "json"
+            },
+            "required": false,
+            "name": "format",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The statement (JSON), or the CSV download",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerStatement"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a month, or a month that has not started",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/customer/businesses": {
       "get": {
         "tags": [
@@ -8189,6 +8720,49 @@
           },
           "404": {
             "description": "Unknown host, or no document of this type in force",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/public/signup-options": {
+      "get": {
+        "tags": [
+          "public"
+        ],
+        "summary": "What the sign-up page offers at the tenant of the given hostname",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 260,
+              "description": "Hostname the customer is on; the customer website passes it (default: Host)."
+            },
+            "required": false,
+            "description": "Hostname the customer is on; the customer website passes it (default: Host).",
+            "name": "x-tenant-host",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Countries a customer may live in, and the documents to accept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupOptions"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown host",
             "content": {
               "application/problem+json": {
                 "schema": {
