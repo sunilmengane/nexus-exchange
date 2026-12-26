@@ -502,14 +502,14 @@ describe('C3-01 KYC wizard API', () => {
     const again = await newPerson(TENANT_B);
     const lastName = `Near${exited.customer.slice(0, 6)}`;
     await fillIn(exited, 'Green', '1977-07-17', lastName);
-    await submit(exited);
     await providerAnswers(exited);
+    await submit(exited);
     await workerDecides(exited);
     await sql`update customer.customer set status = 'CLOSED_BY_COMPLIANCE'
               where id = ${exited.customer}`.execute(admin);
     await fillIn(again, 'Green', '1977-07-17', lastName);
-    await submit(again);
     await providerAnswers(again);
+    await submit(again);
     // The mock gives this applicant its own document number: two people, but the MLRO looks.
     await workerDecides(again);
     expect(await applicantOf(again)).toMatchObject({
@@ -526,15 +526,15 @@ describe('C3-01 KYC wizard API', () => {
     const again = await newPerson(TENANT_B);
     const lastName = `Blok${blocked.customer.slice(0, 6)}`;
     await fillIn(blocked, 'Green', '1976-06-16', lastName);
-    await submit(blocked);
     await providerAnswers(blocked);
+    await submit(blocked);
     await workerDecides(blocked);
     const person = (await customer(blocked))?.person_identity_id;
     await sql`update customer.person_identity set status = 'BLOCKED'
               where id = ${person ?? null}::uuid`.execute(admin);
     await fillIn(again, 'Green', '1976-06-16', lastName);
-    await submit(again);
     await providerAnswers(again);
+    await submit(again);
     await workerDecides(again);
     expect(await applicantOf(again)).toMatchObject({
       status: 'PENDING_REVIEW',
