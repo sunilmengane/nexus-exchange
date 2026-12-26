@@ -16,8 +16,11 @@
     "@nexus/core": "workspace:*",
     "@nexus/db": "workspace:*",
     "@nexus/i18n": "workspace:*",
+    "@zxcvbn-ts/core": "4.3.0",
+    "@zxcvbn-ts/language-common": "4.2.0",
     "hono": "4.13.23",
     "jose": "6.2.18",
+    "libphonenumber-js": "1.13.19",
     "zod": "4.6.7"
   }
 }

@@ -30,6 +30,8 @@ export interface Actor {
   readonly aal: 'aal1' | 'aal2';
   /** CUSTOMER actors: the customer they act for (sets app.customer_id, 09 §0.3); null otherwise. */
   readonly customerId: string | null;
+  /** C2-06: the Supabase session of the access token (its session_id claim), when it has one. */
+  readonly sessionId?: string | null;
 }
 
 export interface AppEnv {

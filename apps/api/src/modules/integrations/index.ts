@@ -100,3 +100,6 @@ export type {
 export { accountsPort } from './accounts';
 export { MOCK_ACCOUNTS_PROVIDER, mockAccounts, type MockAccounts } from './mocks/mock-accounts';
 export type { AccountTransaction, AccountsPort } from './ports/accounts';
+export { breachedPasswordPort } from './breached-password';
+export { mockBreachedPassword } from './mocks/mock-breached-password';
+export type { BreachedPasswordPort } from './ports/breached-password';

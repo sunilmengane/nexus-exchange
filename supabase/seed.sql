@@ -181,3 +181,16 @@ select vault.create_secret('http://host.docker.internal:3002/internal/jobs/drain
 where not exists (select 1 from vault.secrets where name = 'jobs_drain_url');
 select vault.create_secret('local-only-fake-job-token-secret-0000', 'jobs_token_secret')
 where not exists (select 1 from vault.secrets where name = 'jobs_token_secret');
+
+-- C2-01: the platform's terms and privacy notice, version 1, for sign-up on the local stack. FAKE
+-- sample text, local only: the real documents are Legal's and reach hosted environments another way
+-- (OQ-111). Fixed ids so tests and fixtures can refer to them.
+insert into content.legal_document (id, tenant_id, type, version, body_md, effective_from)
+values
+  ('30000000-0000-4000-8000-000000000001', null, 'TERMS', 1,
+   E'# Terms and conditions (sample)\n\nSample text for local development only. Not the real terms.',
+   '2026-01-01T00:00:00Z'),
+  ('30000000-0000-4000-8000-000000000002', null, 'PRIVACY', 1,
+   E'# Privacy notice (sample)\n\nSample text for local development only. Not the real privacy notice.',
+   '2026-01-01T00:00:00Z')
+on conflict (id) do nothing;
