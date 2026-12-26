@@ -34,6 +34,8 @@ import {
   registerPasswordResetRoutes,
   type PasswordResetRouteDeps,
 } from './http/routes/me-password-reset';
+import { registerSignupRoutes, type SignupRouteDeps } from './http/routes/me-signup';
+import { registerPublicLegalRoutes, type PublicLegalDeps } from './http/routes/public-legal';
 import { registerStepUpRoutes, type StepUpRouteDeps } from './http/routes/step-up';
 import { registerMockCardRoutes, type MockCardRouteDeps } from './http/routes/mock-card';
 import { registerMockKycRoutes, type MockKycRouteDeps } from './http/routes/mock-kyc';
@@ -47,6 +49,8 @@ import { registerJobRoutes, type WorkerDeps } from './worker/routes';
 import { registerPlatformReconRoutes, type ReconPlatformRouteDeps } from './http/platform/recon';
 
 export interface AppDeps {
+  /** OQ-148: the customer website's shared secret; with it, X-Client-IP is the caller's address. */
+  bffSecret?: string;
   /** Dependency checks for /health/deep (database from P22-02, then queues and rates). */
   healthChecks?: readonly HealthCheck[];
   /** Test seam for RequestContext.receivedAt. */
@@ -76,6 +80,10 @@ export interface AppDeps {
   statements?: StatementRouteDeps;
   /** POST /v1/me/login (C2-03); without it the route refuses every request with 401. */
   customerLogin?: CustomerLoginDeps;
+  /** POST /v1/me/signup, /v1/me/verify-otp, /v1/me/otp/resend (C2-01); without it they answer 503. */
+  signup?: SignupRouteDeps;
+  /** GET /v1/public/legal/{type} (C2-01); without it every type is 404. */
+  publicLegal?: PublicLegalDeps;
   /** POST /v1/me/password-reset* (C2-05); without it the request answers 202 and does nothing. */
   passwordReset?: PasswordResetRouteDeps;
   /** POST /v1/me/step-up/{challengeId}/verify (P1-03); without it the route refuses every request with 401. */
@@ -115,7 +123,7 @@ export function createApp(deps: AppDeps = {}) {
     },
   });
 
-  app.use('*', requestContext(deps.now));
+  app.use('*', requestContext(deps.now, deps.bffSecret));
   app.openAPIRegistry.register('Problem', problemSchema);
   app.openAPIRegistry.registerComponent('securitySchemes', 'bearer', {
     type: 'http',
@@ -137,6 +145,8 @@ export function createApp(deps: AppDeps = {}) {
   // Mock file storage (CONNECTOR_MODE=mock only): plain routes, outside the public contract.
   if (deps.customer?.documents) registerMockStorageRoutes(app, deps.customer.documents.storage);
   registerCustomerLoginRoute(app, deps.customerLogin);
+  registerSignupRoutes(app, deps.signup);
+  registerPublicLegalRoutes(app, deps.publicLegal);
   registerPasswordResetRoutes(app, deps.passwordReset);
   registerStepUpRoutes(app, deps.stepUp);
   registerCustomerAccountRoutes(app, deps.account);

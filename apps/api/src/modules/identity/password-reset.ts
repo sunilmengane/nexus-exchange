@@ -4,7 +4,8 @@
 //       it replaces any open link, stores only the SHA-256 of the link token (30 minutes, once) and
 //       queues the email in jobs.outbox_event: the worker sends `${webUrl}/forgot-password/reset#<token>`
 //       (resetLinkEmail), so no provider call or provider failure shows in the answer (OQ-194). The
-//       token is derived from the link id with OTP_CODE_KEY (HMAC), so it is never stored anywhere,
+//       token is derived from the link id with the link key (HMAC; deriveKey(OTP_CODE_KEY,
+//       'pwreset-link'), OQ-160), so it is never stored anywhere,
 //       and the fragment never reaches a server log.
 //   sendResetCode() checks the link and sends a one-time code to the account's phone (issueOtp,
 //       purpose PASSWORD_RESET); without a phone the reset cannot be finished online (OQ-192).
@@ -32,8 +33,9 @@ const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 export const PASSWORD_RESET_REQUESTED = 'auth.password_reset.requested';
 
 /** The link token of one reset: 256 bits, from the random link id and the server key, never stored. */
-export const resetLinkToken = (codeKey: string, resetId: string) =>
-  createHmac('sha256', codeKey).update(`pwreset-link:${resetId}`).digest('base64url');
+/** The link token: HMAC of the link id with the link key (OQ-160), never the one-time code key. */
+export const resetLinkToken = (linkKey: string, resetId: string) =>
+  createHmac('sha256', linkKey).update(`pwreset-link:${resetId}`).digest('base64url');
 
 export interface PasswordResetDeps {
   readonly otp: OtpDeps;
@@ -42,6 +44,8 @@ export interface PasswordResetDeps {
   readonly setPassword: (authUserId: string, password: string) => Promise<void>;
   /** The customer website, e.g. https://send.brand.co.uk (CUSTOMER_WEB_URL). */
   readonly webUrl: string;
+  /** The link-token key: deriveKey(OTP_CODE_KEY, 'pwreset-link') (OQ-160). */
+  readonly linkKey: string;
 }
 
 const now = (deps: PasswordResetDeps) => (deps.otp.now ?? (() => new Date()))();
@@ -112,7 +116,7 @@ export async function requestPasswordReset(
     trx,
   );
   const id = randomUUID();
-  const token = resetLinkToken(deps.otp.codeKey, id);
+  const token = resetLinkToken(deps.linkKey, id);
   await sql`
     insert into identity.password_reset (id, tenant_id, account_id, token_hash, expires_at, created_at)
     values (${id}, ${input.tenantId}::uuid, ${account.id}::uuid, ${hashOf(token)},
@@ -138,7 +142,7 @@ export async function requestPasswordReset(
 export async function resetLinkEmail(
   trx: Transaction<unknown>,
   resetId: string,
-  deps: { codeKey: string; webUrl: string; now?: () => Date },
+  deps: { linkKey: string; webUrl: string; now?: () => Date },
 ): Promise<EmailMessage | null> {
   const at = (deps.now ?? (() => new Date()))();
   const { rows } = await sql<{ tenant_id: string; email_ci: string }>`
@@ -150,7 +154,7 @@ export async function resetLinkEmail(
   const row = rows[0];
   if (!row) return null;
   const brand = (await tenantBrandName(trx, row.tenant_id)) ?? '';
-  const token = resetLinkToken(deps.codeKey, resetId);
+  const token = resetLinkToken(deps.linkKey, resetId);
   const link = `${deps.webUrl.replace(/\/+$/, '')}/forgot-password/reset#${token}`;
   return {
     to: row.email_ci,
