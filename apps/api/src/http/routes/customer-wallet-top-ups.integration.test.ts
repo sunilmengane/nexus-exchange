@@ -21,6 +21,7 @@ import {
   createWalletWorld,
   customerCtx,
   destroyWalletWorld,
+  postAsPlatform,
   stubVerifier,
   type Person,
   type WalletWorld,
@@ -331,5 +332,31 @@ describe('POST /v1/customer/wallets/{ccy}/top-ups (C9-02, C9-08)', () => {
     expect(
       ((await limits.json()) as { pending: { amountMinor: string } }).pending.amountMinor,
     ).toBe('2000');
+  });
+
+  it('BR-WL-11 a capture that would take the balance over the cap is not credited: it raises the late_capture alert', async () => {
+    const p = await addPerson(w, { customer: true });
+    const res = await topUp(p, body(3_000n));
+    const { walletTxId } = (await res.json()) as { walletTxId: string };
+    // Meanwhile other money filled the wallet to £9,980.00 of its £10,000.00 cap.
+    await postAsPlatform(w, p, {
+      eventType: 'WALLET_TOPUP',
+      reference: { type: 'wallet_tx', id: randomUUID() },
+      currency: 'GBP',
+      minor: 998_000n,
+      direction: 'IN',
+    });
+    await drainPaymentEvents();
+    expect((await walletOf(p)).postedMinor).toBe(998_000n);
+    const { rows } = await sql<{ status: string; failure_code: string | null }>`
+      select status, failure_code from wallet.wallet_tx where id = ${walletTxId}::uuid`.execute(
+      w.admin,
+    );
+    expect(rows[0]).toEqual({ status: 'FAILED', failure_code: 'WALLET_CAP_EXCEEDED' });
+    const alerts = await sql<{ n: number }>`select count(*)::int as n from jobs.outbox_event
+      where aggregate_id = ${walletTxId} and event_type = 'wallet_tx.late_capture'`.execute(
+      w.admin,
+    );
+    expect(alerts.rows[0]?.n).toBe(1);
   });
 });
