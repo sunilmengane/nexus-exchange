@@ -6,3 +6,10 @@ export {
   type WalletBalance,
   type WalletStatus,
 } from './wallets';
+// C9-05, C12-01: activity and monthly statements from the ledger.
+export {
+  walletActivity,
+  walletStatement,
+  type WalletMovement,
+  type WalletStatement,
+} from './activity';

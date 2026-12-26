@@ -33,6 +33,7 @@ import {
   type LedgerProblemReason,
 } from '@nexus/core';
 import { sql, type RawBuilder, type Transaction } from '@nexus/db';
+import { customerAccountActivity, customerAccountMovements } from './customer-movements';
 
 /** Postgres errors raised by the ledger functions (see the P3-01b migration). */
 const REJECTED = 'NXL01';
@@ -592,6 +593,9 @@ async function platformAccountParties<DB>(
 /** CLAUDE.md rule 2: post only through LedgerService.post() (and postPlatform for platform work). */
 export const LedgerService = {
   balance,
+  // C9-05, C12-01: a customer's own wallet lines (customer sessions only, 10 §5).
+  customerAccountActivity,
+  customerAccountMovements,
   platformAccountMovements,
   platformAccountParties,
   platformAccountPosition,

@@ -7,4 +7,5 @@ export {
   type PlatformMovement,
   type ReferenceTotalQuery,
 } from './ledger-service';
+export type { CustomerMovement, CustomerStatementMovements } from './customer-movements';
 export { referenceHasReversal } from './reference-reversal';
