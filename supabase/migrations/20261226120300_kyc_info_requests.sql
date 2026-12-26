@@ -57,6 +57,9 @@ create table kyc.info_request (
   template_key text check (template_key ~ '^kyc\.info\.[a-z_]{1,60}$'),
   status text not null default 'OPEN' check (status in ('OPEN', 'DONE', 'CANCELLED')),
   document_id uuid,
+  -- The upload ticket (C3-04): the document made for this task by its own upload request; the task
+  -- is done only with it, so an older document, or one sent for something else, never completes it.
+  upload_document_id uuid,
   created_at timestamptz not null default now(),
   created_by uuid,
   completed_at timestamptz,
@@ -64,6 +67,7 @@ create table kyc.info_request (
   foreign key (applicant_id, tenant_id) references kyc.applicant (id, tenant_id),
   foreign key (customer_id, tenant_id) references customer.customer (id, tenant_id),
   foreign key (document_id, tenant_id) references document.document (id, tenant_id),
+  foreign key (upload_document_id, tenant_id) references document.document (id, tenant_id),
   check ((kind = 'UPLOAD') = (doc_type is not null)),
   check ((status = 'OPEN') = (completed_at is null)),
   check (status = 'DONE' or document_id is null)
@@ -84,7 +88,7 @@ declare
 begin
   if tg_op = 'INSERT' then
     if new.status <> 'OPEN' or new.version <> 0 or new.document_id is not null
-       or new.completed_at is not null then
+       or new.upload_document_id is not null or new.completed_at is not null then
       raise exception 'a task starts OPEN, without a document' using errcode = '23514';
     end if;
     return new;
@@ -98,6 +102,28 @@ begin
   if new.version <> old.version + 1 then
     raise exception 'task % was changed by someone else', old.id using errcode = '40001';
   end if;
+  -- An open upload task takes (or replaces) its ticket: the customer's own new document of its
+  -- type, made after the task was asked for.
+  if old.status = 'OPEN' and new.status = 'OPEN' then
+    if new.document_id is not null or new.completed_at is not null then
+      raise exception 'an open task has no document yet' using errcode = '23514';
+    end if;
+    if new.upload_document_id is distinct from old.upload_document_id then
+      select doc.tenant_id, doc.owner_type, doc.owner_id, doc.doc_type, doc.created_at into d
+      from document.document doc where doc.id = new.upload_document_id;
+      if new.kind <> 'UPLOAD' or new.upload_document_id is null or d is null
+         or d.tenant_id <> new.tenant_id or d.owner_type <> 'CUSTOMER'
+         or d.owner_id <> new.customer_id or d.doc_type <> new.doc_type
+         or d.created_at < old.created_at then
+        raise exception 'a task''s upload is the customer''s own new document of its type'
+          using errcode = '23514';
+      end if;
+    end if;
+    return new;
+  end if;
+  if new.upload_document_id is distinct from old.upload_document_id then
+    raise exception 'a task''s upload changes only while it is open' using errcode = '23514';
+  end if;
   if (old.status || '>' || new.status) not in ('OPEN>DONE', 'OPEN>CANCELLED') then
     raise exception 'a task cannot go from % to %', old.status, new.status using errcode = '23514';
   end if;
@@ -107,7 +133,8 @@ begin
   if new.status = 'DONE' and new.kind = 'UPLOAD' then
     select doc.tenant_id, doc.owner_type, doc.owner_id, doc.doc_type, doc.status into d
     from document.document doc where doc.id = new.document_id;
-    if new.document_id is null or d is null or d.tenant_id <> new.tenant_id
+    if new.document_id is null or new.document_id is distinct from old.upload_document_id
+       or d is null or d.tenant_id <> new.tenant_id
        or d.owner_type <> 'CUSTOMER' or d.owner_id <> new.customer_id
        or d.doc_type <> new.doc_type or d.status not in ('PENDING_REVIEW', 'APPROVED') then
       raise exception 'a task is done only with the customer''s own clean document of its type'
@@ -129,19 +156,29 @@ select app.enable_tenant_rls('kyc.info_request');
 create policy own_customer_only on kyc.info_request as restrictive for all to app_user
   using ((select app.actor_type()) is distinct from 'CUSTOMER'
          or customer_id = (select app.customer_id()));
--- A customer adds tasks only to their own upgrade while they prepare it (C3-02); information
--- requests are staff's (C3-04).
+-- A customer adds tasks only to their own upgrade while they prepare it, and only the uploads its
+-- target tier needs (C3-02, OQ-222: proof of address for tier 2; and proof of income for tier 3);
+-- information requests are staff's (C3-04).
 create policy customer_adds_upgrade_tasks_only on kyc.info_request as restrictive for insert
   to app_user
-  with check ((select app.actor_type()) is distinct from 'CUSTOMER' or exists (
+  with check ((select app.actor_type()) is distinct from 'CUSTOMER' or (
+    kind = 'UPLOAD' and template_key is null and exists (
     select from kyc.applicant a
     where a.id = applicant_id and a.kind = 'TIER_UPGRADE' and a.status = 'IN_PROGRESS'
-      and a.subject_type = 'CUSTOMER' and a.subject_id = customer_id));
+      and a.subject_type = 'CUSTOMER' and a.subject_id = customer_id
+      and (doc_type = 'PROOF_OF_ADDRESS'
+           or (doc_type = 'PROOF_OF_INCOME' and a.target_tier = 'T3')))));
 create policy platform_all on kyc.info_request for all to app_platform using (true) with check (true);
 create policy readonly_read on kyc.info_request for select to app_readonly using (true);
 
-grant select, insert on kyc.info_request to app_user, app_platform;
-grant update (status, document_id, completed_at, version) on kyc.info_request to app_user, app_platform;
+-- Rule 12: the reviewer's template is not readable on the tenant pool (column grants; the review
+-- events hold it for staff, kyc.review_event).
+grant select (id, tenant_id, applicant_id, customer_id, kind, doc_type, status, document_id,
+  upload_document_id, created_at, created_by, completed_at, version) on kyc.info_request to app_user;
+grant insert on kyc.info_request to app_user;
+grant select, insert on kyc.info_request to app_platform;
+grant update (status, document_id, upload_document_id, completed_at, version) on kyc.info_request
+  to app_user, app_platform;
 grant select on kyc.info_request to app_readonly;
 
 comment on table kyc.info_request is

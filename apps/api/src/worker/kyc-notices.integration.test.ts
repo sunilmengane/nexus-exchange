@@ -37,7 +37,10 @@ const emails = (to: string) => {
 };
 
 /** An ACTIVE T1 customer with their login, and an upgrade to T2 that a reviewer has just decided. */
-async function decidedUpgrade(outcome: 'APPROVED' | 'REJECTED' | 'INFO_REQUESTED') {
+async function decidedUpgrade(
+  outcome: 'APPROVED' | 'REJECTED' | 'INFO_REQUESTED',
+  kind: 'TIER_UPGRADE' | 'ONBOARDING' = 'TIER_UPGRADE',
+) {
   const customer = randomUUID();
   const authUser = randomUUID();
   const account = randomUUID();
@@ -53,8 +56,11 @@ async function decidedUpgrade(outcome: 'APPROVED' | 'REJECTED' | 'INFO_REQUESTED
             values (${customer}, ${account}, ${T})`.execute(admin);
   await sql`insert into kyc.applicant (id, tenant_id, subject_type, subject_id, external_ref,
               provider, level, kind, target_tier)
-            values (${applicant}, ${T}, 'CUSTOMER', ${customer}, ${`upgrade-${applicant}`},
-              'internal', 'tier-upgrade', 'TIER_UPGRADE', 'T2')`.execute(admin);
+            values (${applicant}, ${T}, 'CUSTOMER', ${customer},
+              ${kind === 'TIER_UPGRADE' ? `upgrade-${applicant}` : customer},
+              ${kind === 'TIER_UPGRADE' ? 'internal' : 'mock-kyc'},
+              ${kind === 'TIER_UPGRADE' ? 'tier-upgrade' : 'basic'}, ${kind},
+              ${kind === 'TIER_UPGRADE' ? 'T2' : null})`.execute(admin);
   for (const status of ['IN_PROGRESS', 'SUBMITTED', 'PENDING_REVIEW', outcome]) {
     await sql`update kyc.applicant set status = ${status}, version = version + 1
               where id = ${applicant}`.execute(admin);
@@ -117,5 +123,20 @@ describe('C3-02, C3-04 KYC notices', () => {
       { event_key: 'kyc.upgradeApproved', status: 'SENT' },
       { event_key: 'kyc.upgradeDeclined', status: 'SENT' },
     ]);
+  });
+
+  it('C3-04 an onboarding approval or rejection sends no email yet (OQ-225)', async () => {
+    const approved = await decidedUpgrade('APPROVED', 'ONBOARDING');
+    const rejected = await decidedUpgrade('REJECTED', 'ONBOARDING');
+    await tell();
+    expect(emails(approved.email)).toEqual([]);
+    expect(emails(rejected.email)).toEqual([]);
+    const rows = await sql<{ n: number }>`
+      select count(*)::int as n from notify.message
+      where source_event_id in (select id from jobs.outbox_event
+                                where aggregate_id in (${approved.applicant}, ${rejected.applicant}))`.execute(
+      admin,
+    );
+    expect(rows.rows[0]?.n).toBe(0);
   });
 });

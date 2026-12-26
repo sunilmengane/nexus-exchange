@@ -239,9 +239,9 @@ describe('business application steps (C4-03..C4-13)', () => {
   it('uploads go through the scan: clean is received, EICAR needs a new file', async () => {
     const today = new Date().toISOString().slice(0, 10);
     expect(await upload('CERT_OF_INCORPORATION', '%PDF-1.7 certificate')).toBe('received');
-    expect(await upload('OWNERSHIP_STRUCTURE', 'X5O EICAR-STANDARD-ANTIVIRUS-TEST-FILE!')).toBe(
-      'needsNewFile',
-    );
+    expect(
+      await upload('OWNERSHIP_STRUCTURE', '%PDF-1.7 X5O EICAR-STANDARD-ANTIVIRUS-TEST-FILE!'),
+    ).toBe('needsNewFile');
     expect(await upload('PROOF_OF_BUSINESS_ADDRESS', '%PDF-1.7 bill', today)).toBe('received');
     expect(await upload('BANK_STATEMENTS_3M', '%PDF-1.7 statements', today)).toBe('received');
     const list = await json<{

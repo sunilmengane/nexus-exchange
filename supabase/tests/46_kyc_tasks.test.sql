@@ -1,13 +1,15 @@
 -- C3-04, C3-02 · 09 §4 · rules 3, 4, 11, 12 · OQ-220..OQ-223: kyc.info_request (the customer's
 -- tasks: an information request, or the documents of a tier upgrade) is isolated per tenant (RLS
 -- enabled and forced) and per customer; a customer adds tasks only to their own upgrade while it is
--- being prepared, and marks a task done only with their own clean document of the asked type. A tier
--- upgrade is a kyc.applicant of kind TIER_UPGRADE: one open at a time, beside the onboarding one.
+-- being prepared (only the documents its tier needs), and marks a task done only with the document
+-- uploaded for it (its own ticket: their own, of the asked type, newer than the task) once clean.
+-- The reviewer's template is never readable on the tenant pool. A tier upgrade is a kyc.applicant
+-- of kind TIER_UPGRADE: one open at a time, beside the onboarding one.
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(18);
+select plan(25);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -40,6 +42,10 @@ insert into document.document (id, tenant_id, owner_type, owner_id, doc_type, st
    'c0000000-0000-4000-8000-00000000000a', 'PROOF_OF_ADDRESS', 'REJECTED'),
   ('e0000000-0000-4000-8000-0000000000a4', 'a0000000-0000-4000-8000-00000000000a', 'CUSTOMER',
    'c0000000-0000-4000-8000-0000000000a2', 'PROOF_OF_ADDRESS', 'PENDING_REVIEW');
+-- A proof of address the customer sent before (yesterday): never good for a newer task.
+insert into document.document (id, tenant_id, owner_type, owner_id, doc_type, status, created_at) values
+  ('e0000000-0000-4000-8000-0000000000a5', 'a0000000-0000-4000-8000-00000000000a', 'CUSTOMER',
+   'c0000000-0000-4000-8000-00000000000a', 'PROOF_OF_ADDRESS', 'PENDING_REVIEW', now() - interval '1 day');
 
 select ok(
   (select c.relrowsecurity and c.relforcerowsecurity from pg_class c
@@ -102,6 +108,22 @@ select throws_ok(
   '42501', null, 'C3-04 an information request is staff''s: a customer cannot add one to their onboarding'
 );
 select throws_ok(
+  $$ insert into kyc.info_request (tenant_id, applicant_id, customer_id, kind)
+     values ('a0000000-0000-4000-8000-00000000000a', 'd0000000-0000-4000-8000-0000000000a9',
+             'c0000000-0000-4000-8000-00000000000a', 'ID_CHECK') $$,
+  '42501', null, 'C3-02 a customer cannot add an ID check to their upgrade'
+);
+select throws_ok(
+  $$ insert into kyc.info_request (tenant_id, applicant_id, customer_id, kind, doc_type)
+     values ('a0000000-0000-4000-8000-00000000000a', 'd0000000-0000-4000-8000-0000000000a9',
+             'c0000000-0000-4000-8000-00000000000a', 'UPLOAD', 'PROOF_OF_INCOME') $$,
+  '42501', null, 'C3-02 a customer adds only the documents their target tier needs (tier 2: no proof of income)'
+);
+select throws_ok(
+  $$ select template_key from kyc.info_request $$,
+  '42501', null, 'rule 12: the reviewer''s template is not readable on the tenant pool'
+);
+select throws_ok(
   $$ update kyc.applicant set kind = 'ONBOARDING', target_tier = null, version = version + 1
      where id = 'd0000000-0000-4000-8000-0000000000a9' $$,
   '42501', null, 'an applicant''s kind and target tier never change'
@@ -112,10 +134,30 @@ select throws_ok(
   '23514', null, 'a task is done only with its document'
 );
 select throws_ok(
-  $$ update kyc.info_request set status = 'DONE', document_id = 'e0000000-0000-4000-8000-0000000000a2',
+  $$ update kyc.info_request set upload_document_id = 'e0000000-0000-4000-8000-0000000000a2', version = version + 1
+     where id = 'f0000000-0000-4000-8000-0000000000a9' $$,
+  '23514', null, 'a task''s upload is a document of the type it asks for'
+);
+select throws_ok(
+  $$ update kyc.info_request set upload_document_id = 'e0000000-0000-4000-8000-0000000000a4', version = version + 1
+     where id = 'f0000000-0000-4000-8000-0000000000a9' $$,
+  '23514', null, 'a task''s upload is never another customer''s document'
+);
+select throws_ok(
+  $$ update kyc.info_request set upload_document_id = 'e0000000-0000-4000-8000-0000000000a5', version = version + 1
+     where id = 'f0000000-0000-4000-8000-0000000000a9' $$,
+  '23514', null, 'C3-04 a document sent before the task was asked for is not its upload'
+);
+select throws_ok(
+  $$ update kyc.info_request set status = 'DONE', document_id = 'e0000000-0000-4000-8000-0000000000a1',
        completed_at = now(), version = version + 1
      where id = 'f0000000-0000-4000-8000-0000000000a9' $$,
-  '23514', null, 'a task is done only with a document of the type it asks for'
+  '23514', null, 'C3-04 a task is done only with the document uploaded through its own ticket'
+);
+select lives_ok(
+  $$ update kyc.info_request set upload_document_id = 'e0000000-0000-4000-8000-0000000000a3', version = version + 1
+     where id = 'f0000000-0000-4000-8000-0000000000a9' $$,
+  'the customer takes an upload ticket for the task (a new document of its type)'
 );
 select throws_ok(
   $$ update kyc.info_request set status = 'DONE', document_id = 'e0000000-0000-4000-8000-0000000000a3',
@@ -123,17 +165,16 @@ select throws_ok(
      where id = 'f0000000-0000-4000-8000-0000000000a9' $$,
   '23514', null, 'C3-04 a task is never done with a rejected (or infected) document'
 );
-select throws_ok(
-  $$ update kyc.info_request set status = 'DONE', document_id = 'e0000000-0000-4000-8000-0000000000a4',
-       completed_at = now(), version = version + 1
+select lives_ok(
+  $$ update kyc.info_request set upload_document_id = 'e0000000-0000-4000-8000-0000000000a1', version = version + 1
      where id = 'f0000000-0000-4000-8000-0000000000a9' $$,
-  '23514', null, 'a task is never done with another customer''s document'
+  'a new upload replaces the task''s ticket while it is open'
 );
 select lives_ok(
   $$ update kyc.info_request set status = 'DONE', document_id = 'e0000000-0000-4000-8000-0000000000a1',
        completed_at = now(), version = version + 1
      where id = 'f0000000-0000-4000-8000-0000000000a9' $$,
-  'C3-04 the customer completes their task with their own clean document'
+  'C3-04 the customer completes their task with the clean document uploaded for it'
 );
 select throws_ok(
   $$ update kyc.info_request set status = 'OPEN', document_id = null, completed_at = null, version = version + 1

@@ -4,23 +4,24 @@
 // app's route asks the API to scan it. A clean file completes the task; anything else asks for
 // another file. The file never passes through our web server.
 import { t } from '@nexus/i18n';
-import { Alert, Button, Input, Label } from '@nexus/ui';
+import { Alert, Button, FieldHint, Input, Label } from '@nexus/ui';
 import { useRouter } from 'next/navigation';
 import { useId, useState, type FormEvent } from 'react';
 
 type State = 'idle' | 'uploading' | 'done' | 'failed';
 
-const today = () => new Date().toISOString().slice(0, 10);
-
 export function TaskUpload({ taskId, document }: { taskId: string; document: string }) {
   const router = useRouter();
   const inputId = useId();
+  const dateId = useId();
   const [file, setFile] = useState<File | null>(null);
+  // The date printed on the document: the 3-month rule (BR-KYB-10, OQ-222) is checked on it.
+  const [issuedOn, setIssuedOn] = useState('');
   const [state, setState] = useState<State>('idle');
 
   async function upload(event: FormEvent) {
     event.preventDefault();
-    if (!file) return;
+    if (!file || !issuedOn) return;
     setState('uploading');
     try {
       const ticketRes = await fetch(`/api/kyc/tasks/${taskId}/documents`, {
@@ -30,7 +31,7 @@ export function TaskUpload({ taskId, document }: { taskId: string; document: str
           fileName: file.name,
           mime: file.type || 'application/octet-stream',
           sizeBytes: file.size,
-          issuedOn: today(),
+          issuedOn,
         }),
       });
       if (ticketRes.status !== 201) throw new Error('ticket');
@@ -72,9 +73,19 @@ export function TaskUpload({ taskId, document }: { taskId: string; document: str
         accept="application/pdf,image/jpeg,image/png"
         onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)}
       />
+      <Label htmlFor={dateId}>{t('kycDocs.issuedOn')}</Label>
+      <Input
+        id={dateId}
+        type="date"
+        required
+        aria-describedby={`${dateId}-hint`}
+        value={issuedOn}
+        onChange={(e) => setIssuedOn(e.currentTarget.value)}
+      />
+      <FieldHint id={`${dateId}-hint`}>{t('kycDocs.issuedOn.hint')}</FieldHint>
       {state === 'failed' ? <Alert tone="warning">{t('kycDocs.tryAgain')}</Alert> : null}
       <div>
-        <Button type="submit" disabled={!file || state === 'uploading'}>
+        <Button type="submit" disabled={!file || !issuedOn || state === 'uploading'}>
           {state === 'uploading' ? t('kycDocs.uploading') : t('kycDocs.upload')}
         </Button>
       </div>

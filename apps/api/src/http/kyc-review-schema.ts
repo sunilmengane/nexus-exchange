@@ -12,6 +12,7 @@ import {
   REVIEW_TIERS,
   reviewActions,
   applicantTasks,
+  infoTemplatesFor,
   reviewChecks,
   reviewEvents,
   type ReviewItem,
@@ -48,6 +49,10 @@ export const reviewItemSchema = z
     actions: z
       .array(z.enum(REVIEW_DECISIONS))
       .openapi({ description: 'What the caller may decide now (rule 14).' }),
+    infoTemplates: z.array(z.enum(INFO_TEMPLATES)).openapi({
+      description:
+        'The information requests REQUEST_INFO may make on this item (an upgrade: uploads only).',
+    }),
   })
   .openapi('KycReviewItem');
 
@@ -187,6 +192,7 @@ export async function itemsView(
     customerName: names.get(i.customerId) ?? '',
     nameUnavailable: unavailable.has(i.tenantId),
     actions: reviewActions(i, reviewer),
+    infoTemplates: infoTemplatesFor(i.kind),
   }));
 }
 
@@ -207,6 +213,7 @@ export async function detailView(
     customerName: summary?.name ?? '',
     nameUnavailable: false,
     actions: reviewActions(item, reviewer),
+    infoTemplates: infoTemplatesFor(item.kind),
     customer: {
       name: summary?.name ?? '',
       country: summary?.country ?? 'ZZ',

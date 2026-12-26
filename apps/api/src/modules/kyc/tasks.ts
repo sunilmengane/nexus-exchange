@@ -25,7 +25,13 @@ import { randomUUID } from 'node:crypto';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import { recordAudit, type AuditDb, type AuditRequestMeta } from '../audit';
 import { advanceCustomer, customerKycFacts } from '../customers';
-import { completeUpload, requestUpload, type UploadTicket } from '../documents';
+import {
+  UPLOAD_URL_SECONDS,
+  completeUpload,
+  recordUpload,
+  reissueUpload,
+  type UploadTicket,
+} from '../documents';
 import type { MalwareScanPort, ObjectStoragePort } from '../integrations';
 import { lockApplicant, moveApplicant, type Applicant } from './applicants';
 
@@ -48,6 +54,7 @@ interface TaskRow {
   doc_type: KycTaskDocType | null;
   status: KycTaskStatus;
   document_id: string | null;
+  upload_document_id: string | null;
   created_at: Date;
   completed_at: Date | null;
   version: number;
@@ -65,7 +72,7 @@ const toTask = (r: TaskRow): KycTask => ({
 });
 
 const TASK_COLUMNS = sql.raw(
-  'id, applicant_id, customer_id, kind, doc_type, status, document_id, created_at, completed_at, version',
+  'id, applicant_id, customer_id, kind, doc_type, status, document_id, upload_document_id, created_at, completed_at, version',
 );
 
 /** Statuses in which an applicant waits for its customer's tasks. */
@@ -148,7 +155,7 @@ export async function applicantTasks(
 export async function openTasks(trx: Transaction<unknown>, customerId: string): Promise<KycTask[]> {
   const { rows } = await sql<TaskRow>`
     select ${sql.raw(
-      't.id, t.applicant_id, t.customer_id, t.kind, t.doc_type, t.status, t.document_id, t.created_at, t.completed_at, t.version',
+      't.id, t.applicant_id, t.customer_id, t.kind, t.doc_type, t.status, t.document_id, t.upload_document_id, t.created_at, t.completed_at, t.version',
     )}
     from kyc.info_request t join kyc.applicant a on a.id = t.applicant_id
     where t.customer_id = ${customerId} and t.status = 'OPEN'
@@ -196,29 +203,43 @@ export async function requestTaskUpload(
   today: string,
   run: Run,
 ): Promise<UploadTicket> {
-  const docType = await run(async (trx) =>
-    uploadTask((await lockOpenTask(trx, customerId, taskId)).task),
-  );
-  return requestUpload(
-    storage,
-    ctx,
-    meta,
-    {
+  // In one transaction with the task locked: the same file again reuses the task's unscanned
+  // ticket; otherwise a new document is recorded and becomes the task's ticket (its only upload).
+  const recorded = await run(async (trx) => {
+    const { task } = await lockOpenTask(trx, customerId, taskId);
+    const req = {
       ...file,
-      docType,
-      ownerType: 'CUSTOMER',
+      docType: uploadTask(task),
+      ownerType: 'CUSTOMER' as const,
       ownerId: customerId,
       documentId: null,
       expiresOn: null,
-    },
-    today,
-    // Recorded only while the task is still open (locked with the upload's record).
-    (fn) =>
-      run(async (trx) => {
-        uploadTask((await lockOpenTask(trx, customerId, taskId)).task);
-        return fn(trx);
-      }),
-  );
+    };
+    if (task.upload_document_id) {
+      const again = await reissueUpload(
+        trx,
+        ctx,
+        meta,
+        { ...req, documentId: task.upload_document_id },
+        today,
+      );
+      if (again) return again;
+    }
+    const made = await recordUpload(trx, ctx, meta, req, today);
+    const { rows } = await sql<{ id: string }>`
+      update kyc.info_request set upload_document_id = ${made.documentId}, version = version + 1
+      where id = ${task.id} and version = ${task.version} returning id`.execute(trx);
+    if (!rows[0]) throw new AppError('CONFLICT_VERSION');
+    return made;
+  });
+  const upload = await storage.signedUploadUrl({
+    bucket: 'quarantine',
+    path: recorded.path,
+    mime: file.mime,
+    sizeBytes: file.sizeBytes,
+    expiresInSeconds: UPLOAD_URL_SECONDS,
+  });
+  return { documentId: recorded.documentId, version: recorded.version, upload };
 }
 
 /** The last task done: the applicant goes back to be decided (submitted again). */
@@ -256,7 +277,12 @@ export async function completeTaskUpload(
   documentId: string,
   run: Run,
 ): Promise<{ task: { status: KycTaskStatus }; document: ReturnType<typeof customerDocumentView> }> {
-  await run(async (trx) => uploadTask((await lockOpenTask(trx, customerId, taskId)).task));
+  await run(async (trx) => {
+    const { task } = await lockOpenTask(trx, customerId, taskId);
+    uploadTask(task);
+    // Only the document uploaded through this task's own ticket (never an older one, C3-04).
+    if (task.upload_document_id !== documentId) throw new AppError('NOT_FOUND');
+  });
   const status = await completeUpload(
     ports.storage,
     ports.scan,
@@ -292,6 +318,17 @@ export async function openUploads(trx: Transaction<unknown>, applicantId: string
   return rows[0]?.n ?? 0;
 }
 
+/** Open ID_CHECK tasks of an applicant (the wizard's SDK token and its ID check step). */
+export async function openIdChecks(
+  trx: Transaction<unknown>,
+  applicantId: string,
+): Promise<number> {
+  const { rows } = await sql<{ n: number }>`
+    select count(*)::int as n from kyc.info_request
+    where applicant_id = ${applicantId} and status = 'OPEN' and kind = 'ID_CHECK'`.execute(trx);
+  return rows[0]?.n ?? 0;
+}
+
 /** The wizard's submit after an information request: its ID check tasks are done. */
 export async function completeIdCheckTasks(
   trx: Transaction<unknown>,
@@ -306,9 +343,10 @@ export async function completeIdCheckTasks(
 }
 
 /**
- * The worker, for a submitted applicant (OQ-224): an upgrade, or an answer to an information
- * request that included a document upload, has no provider result to wait for and goes back to a
- * person (SUBMITTED -> PENDING_REVIEW). True when it did; otherwise the automatic decision follows.
+ * The worker, for a submitted applicant (OQ-224): an upgrade, or any case a person has already
+ * looked at (an answer to an information request, a new ID check included), goes back to a person
+ * (SUBMITTED -> PENDING_REVIEW), at the level its review events give it. True when it did;
+ * otherwise (a first provider answer) the automatic decision follows.
  */
 export async function routeSubmittedToReview(
   trx: Transaction<unknown>,
@@ -318,12 +356,14 @@ export async function routeSubmittedToReview(
   const applicant = await lockApplicant(trx, applicantId);
   if (!applicant || applicant.status !== 'SUBMITTED') return false;
   if (applicant.kind !== 'TIER_UPGRADE') {
+    // A case a person has already looked at (a review step, or an information request) goes back
+    // to a person, whatever the provider now says; its level comes from those events, so an MLRO's
+    // case stays the MLRO's (OQ-214). Only a first answer is decided automatically.
     const { rows } = await sql`
-      select 1 from kyc.info_request t
-      where t.applicant_id = ${applicantId} and t.kind = 'UPLOAD' and t.status = 'DONE'
-        and t.created_at >= coalesce((select max(h.at) from kyc.applicant_history h
-                                      where h.applicant_id = t.applicant_id
-                                        and h.to_status = 'INFO_REQUESTED'), 'infinity')
+      select 1 from kyc.review_event e where e.applicant_id = ${applicantId}
+      union all
+      select 1 from kyc.applicant_history h
+      where h.applicant_id = ${applicantId} and h.to_status = 'INFO_REQUESTED'
       limit 1`.execute(trx);
     if (rows.length === 0) return false;
   }

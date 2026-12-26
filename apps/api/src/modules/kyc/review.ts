@@ -14,7 +14,7 @@
 // C3-02, C3-04 (OQ-223): a TIER_UPGRADE item is decided the same way, but only at its target tier and
 // without moving the customer's status (they stay ACTIVE); an information request becomes the
 // customer's task (tasks.ts), and a decision cancels the tasks still open.
-import { AppError, type KycApplicantStatus } from '@nexus/core';
+import { AppError, kycTaskOfTemplate, type KycApplicantStatus } from '@nexus/core';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import { recordAudit, recordPlatformAudit, type AuditDb, type AuditRequestMeta } from '../audit';
 import { advanceCustomer, sendingProfile, setKycTier } from '../customers';
@@ -237,6 +237,19 @@ export async function getReview(
   return itemOf(row, firstLine.has(row.tenant_id), opts.sla, opts.now);
 }
 
+/**
+ * The information requests a reviewer may make on an item (rule 14: the console offers these). A
+ * tier upgrade asks for documents only: a new ID check would need the provider, which an upgrade
+ * never uses (C3-02, C3-04).
+ */
+export function infoTemplatesFor(
+  kind: 'ONBOARDING' | 'TIER_UPGRADE',
+): (typeof INFO_TEMPLATES)[number][] {
+  return kind === 'TIER_UPGRADE'
+    ? INFO_TEMPLATES.filter((key) => kycTaskOfTemplate(key)?.kind === 'UPLOAD')
+    : [...INFO_TEMPLATES];
+}
+
 /** What this reviewer may do now (rule 14: the console renders these). */
 export function reviewActions(item: ReviewItem, reviewer: Reviewer): ReviewDecision[] {
   if (item.status !== 'PENDING_REVIEW') return [];
@@ -307,6 +320,16 @@ export async function decideReview(
   if (upgrade && decision === 'APPROVE' && input.tier !== applicant.targetTier) {
     throw new AppError('VALIDATION_FAILED', {
       fields: [{ path: 'tier', code: 'NOT_THE_TARGET_TIER' }],
+    });
+  }
+  // An upgrade has no ID check to redo (its applicant is not the provider's): uploads only.
+  if (
+    decision === 'REQUEST_INFO' &&
+    input.templateKey &&
+    !infoTemplatesFor(applicant.kind).includes(input.templateKey)
+  ) {
+    throw new AppError('VALIDATION_FAILED', {
+      fields: [{ path: 'templateKey', code: 'NOT_FOR_THIS_ITEM' }],
     });
   }
   // 06 §6.1: tier 3 needs the MLRO's approval.

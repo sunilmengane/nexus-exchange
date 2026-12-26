@@ -39,7 +39,7 @@ import {
   startApplicant,
   type Applicant,
 } from './applicants';
-import { completeIdCheckTasks, openTasks, openUploads, type KycTask } from './tasks';
+import { completeIdCheckTasks, openIdChecks, openTasks, openUploads, type KycTask } from './tasks';
 
 export type KycStepKey = 'personal' | 'address' | 'purpose';
 
@@ -140,6 +140,9 @@ export async function kycOverview(
       ? 'APPROVED'
       : customerKycStatus(applicant && { status: applicant.status, result: retry ? 'RED' : null });
   const later = status !== 'NOT_STARTED' && status !== 'IN_PROGRESS' && status !== 'RETRY';
+  // C3-04: asked for a new ID check, the step is open again until the provider answers anew.
+  const idCheckAgain =
+    applicant?.status === 'INFO_REQUESTED' && (await openIdChecks(trx, applicant.id)) > 0;
   return {
     status,
     required:
@@ -151,7 +154,13 @@ export async function kycOverview(
       { key: 'personal', done: saved.personal !== null },
       { key: 'address', done: saved.address !== null },
       { key: 'purpose', done: saved.purpose !== null },
-      { key: 'identity', done: later || (await identityDone(trx, applicant, retry)) },
+      {
+        key: 'identity',
+        done:
+          applicant && idCheckAgain
+            ? await answeredSinceRequest(trx, applicant.id)
+            : later || (await identityDone(trx, applicant, retry)),
+      },
     ],
     tasks: (await openTasks(trx, customerId)).map((t) => ({
       id: t.id,
@@ -264,7 +273,9 @@ export async function kycSdkToken(
     const profile = await kycProfile(trx, await keysOf(trx), customerId);
     if (!profile.personal) invalid('step', 'PERSONAL_FIRST');
     const current = await applicantFor(trx, ctx, customerId);
-    if (!current || current.status !== 'IN_PROGRESS')
+    // C3-04: also when a reviewer asked for a new ID check (an open ID_CHECK task).
+    const again = current?.status === 'INFO_REQUESTED' && (await openIdChecks(trx, current.id)) > 0;
+    if (!current || (current.status !== 'IN_PROGRESS' && !again))
       throw new AppError('INVALID_STATE_TRANSITION');
     return {
       applicant: current,

@@ -85,7 +85,10 @@ export const kycSchema = z.object({
   steps: z.array(
     z.object({ key: z.enum(['personal', 'address', 'purpose', 'identity']), done: z.boolean() }),
   ),
-  tasks: z.array(z.object({ id: z.string(), kind: z.string() })),
+  // C3-04: what the customer is asked for (the document only, never why).
+  tasks: z.array(
+    z.object({ id: z.string(), kind: z.string(), docType: z.string().nullable().optional() }),
+  ),
   saved: z.object({
     personal: z
       .object({

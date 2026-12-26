@@ -1360,6 +1360,19 @@
               ]
             },
             "description": "What the caller may decide now (rule 14)."
+          },
+          "infoTemplates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "kyc.info.clearer_document",
+                "kyc.info.other_document",
+                "kyc.info.new_selfie",
+                "kyc.info.proof_of_address"
+              ]
+            },
+            "description": "The information requests REQUEST_INFO may make on this item (an upgrade: uploads only)."
           }
         },
         "required": [
@@ -1380,7 +1393,8 @@
           "mlroReferral",
           "escalated",
           "nameUnavailable",
-          "actions"
+          "actions",
+          "infoTemplates"
         ]
       },
       "KycReviewDetail": {

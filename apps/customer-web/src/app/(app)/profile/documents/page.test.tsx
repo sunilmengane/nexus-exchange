@@ -33,6 +33,9 @@ describe('Documents page (C3-04)', () => {
     render(await DocumentsPage());
     expect(screen.getByRole('region', { name: 'Do your ID check again' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Upload' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Do your ID check again' }).getAttribute('href')).toBe(
+      '/onboarding/kyc/document',
+    );
   });
 
   it('says when nothing is needed', async () => {

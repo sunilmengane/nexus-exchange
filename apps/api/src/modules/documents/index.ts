@@ -6,6 +6,7 @@ export {
   docTypes,
   ownerDocuments,
   recordUpload,
+  reissueUpload,
   requestUpload,
   viewDocument,
   storeFetchedFile,

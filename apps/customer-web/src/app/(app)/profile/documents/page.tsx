@@ -1,9 +1,10 @@
 // story: C3-04, C3-02 · screen: /profile/documents (23 §2 route map; no mockup, built from the design
 // system) · 11 §3.2 GET /customer/kyc/tasks · What the customer is asked to send: the document only,
 // never the reason or the reviewer's note (rule 12). Uploads go through the scan (TaskUpload); a new
-// ID check is done in the ID check itself. Design tokens and i18n keys only (rule 14).
+// ID check is done in the ID check itself (M05, /onboarding/kyc/document). Design tokens and i18n keys only (rule 14).
 import { t } from '@nexus/i18n';
-import { Card, CardDescription, CardTitle, PageHeader } from '@nexus/ui';
+import { Card, CardDescription, CardTitle, PageHeader, buttonVariants } from '@nexus/ui';
+import NextLink from 'next/link';
 import type { Metadata } from 'next';
 import { TaskUpload } from '../../../../components/kyc/task-upload';
 import { listKycTasks } from '../../../../lib/api/account-source';
@@ -40,6 +41,12 @@ export default async function DocumentsPage() {
                         {t('kycDocs.idCheck')}
                       </CardTitle>
                       <CardDescription>{t('kycDocs.idCheck.body')}</CardDescription>
+                      <NextLink
+                        href="/onboarding/kyc/document"
+                        className={buttonVariants({ className: 'mt-3' })}
+                      >
+                        {t('kycDocs.idCheck')}
+                      </NextLink>
                     </>
                   )}
                 </section>

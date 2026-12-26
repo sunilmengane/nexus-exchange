@@ -9,7 +9,6 @@ import type { Metadata } from 'next';
 import NextLink from 'next/link';
 import { KycQueue, KycReviewDetail } from '../../../../components/compliance/kyc-review';
 import {
-  KYC_INFO_TEMPLATES,
   KYC_REJECT_REASONS,
   KYC_TIERS,
   kycReviewSource,
@@ -74,7 +73,7 @@ export default async function PlatformKycReviewPage({
             now={now}
             tiers={KYC_TIERS}
             reasons={KYC_REJECT_REASONS}
-            templates={KYC_INFO_TEMPLATES}
+            templates={detail.infoTemplates}
             decide={decideKyc}
             openDocument={openKycDocument.bind(null, detail.id)}
           />

@@ -9,6 +9,7 @@ const limits = vi.hoisted(() => vi.fn());
 vi.mock('../../../../lib/api/account-source', () => ({ getLimits: limits }));
 vi.mock('./actions', () => ({ askForUpgrade: vi.fn() }));
 afterEach(cleanup);
+const NO_QUERY = { searchParams: Promise.resolve({}) };
 
 const gbp = (minor: bigint) => ({ minor, currency: 'GBP' as const });
 const window = (cap: bigint | null, used: bigint) => ({
@@ -32,7 +33,7 @@ const base = {
 describe('Limits page (P9-04)', () => {
   it('shows the tier, the most per transfer, and each window used and left', async () => {
     limits.mockResolvedValue(base);
-    render(await LimitsPage());
+    render(await LimitsPage(NO_QUERY));
     expect(screen.getByText('Tier 1')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Each transfer' }).textContent).toContain(
       '£1,000.00',
@@ -47,7 +48,7 @@ describe('Limits page (P9-04)', () => {
 
   it('a cap set per approval says so instead of a number', async () => {
     limits.mockResolvedValue({ ...base, tier: 'BUSINESS', rolling365: window(null, 0n) });
-    render(await LimitsPage());
+    render(await LimitsPage(NO_QUERY));
     expect(screen.getByRole('region', { name: 'Last 365 days' }).textContent).toContain(
       'Agreed with you',
     );
@@ -61,7 +62,7 @@ describe('Limits page (P9-04)', () => {
       rolling30: window(0n, 0n),
       rolling365: window(0n, 0n),
     });
-    render(await LimitsPage());
+    render(await LimitsPage(NO_QUERY));
     expect(screen.getByText('Verify your identity to start sending money.')).toBeTruthy();
   });
 
@@ -70,7 +71,7 @@ describe('Limits page (P9-04)', () => {
       ...base,
       upgrade: { nextTier: 'T2', requirements: ['PROOF_OF_ADDRESS'], request: null },
     });
-    render(await LimitsPage());
+    render(await LimitsPage(NO_QUERY));
     const card = screen.getByRole('region', { name: 'Raise your limit' });
     expect(card.textContent).toContain('Move up to Tier 2 to send more.');
     expect(card.textContent).toContain('Proof of address');
@@ -82,7 +83,7 @@ describe('Limits page (P9-04)', () => {
       ...base,
       upgrade: { nextTier: 'T2', requirements: [], request: { status: 'DOCUMENTS_NEEDED' } },
     });
-    render(await LimitsPage());
+    render(await LimitsPage(NO_QUERY));
     expect(screen.getByRole('link', { name: 'Send documents' }).getAttribute('href')).toBe(
       '/profile/documents',
     );
@@ -92,7 +93,7 @@ describe('Limits page (P9-04)', () => {
       ...base,
       upgrade: { nextTier: 'T2', requirements: [], request: { status: 'UNDER_REVIEW' } },
     });
-    render(await LimitsPage());
+    render(await LimitsPage(NO_QUERY));
     expect(screen.getByText(/We're looking at your request/)).toBeTruthy();
   });
 

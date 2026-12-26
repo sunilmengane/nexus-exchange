@@ -119,10 +119,10 @@ function UpgradeCard({ upgrade, failed }: { upgrade: Limits['upgrade']; failed: 
 export default async function LimitsPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ upgrade?: string }>;
-} = {}) {
+  searchParams: Promise<{ upgrade?: string }>;
+}) {
   const limits = await getLimits();
-  const failed = (await searchParams)?.upgrade === 'failed';
+  const failed = (await searchParams).upgrade === 'failed';
   const cannotSend = limits.perTransfer.minor === 0n;
   return (
     <>

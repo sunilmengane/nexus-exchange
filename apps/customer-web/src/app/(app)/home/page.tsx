@@ -24,6 +24,7 @@ import { getLimits, getProfile, listWallets } from '../../../lib/api/account-sou
 import { getKycOrNull } from '../../../lib/api/kyc-source';
 import { listRecipients } from '../../../lib/api/recipients-source';
 import { SetupChecklist } from '../../../components/kyc/setup-checklist';
+import { KycTasksBanner } from '../../../components/kyc/tasks-banner';
 import { nextKycPath } from '../../../lib/kyc/wizard';
 import { indicativeQuote } from '../../../lib/api/quotes-source';
 import type { CustomerTransfer } from '../../../lib/api/schemas';
@@ -84,6 +85,7 @@ export default async function HomePage() {
           </p>
         </Alert>
       ) : null}
+      {kyc ? <KycTasksBanner tasks={kyc.tasks} /> : null}
       {kyc?.status === 'UNDER_REVIEW' ? (
         <Alert tone="warning" className="mb-4">
           <Clock aria-hidden="true" />

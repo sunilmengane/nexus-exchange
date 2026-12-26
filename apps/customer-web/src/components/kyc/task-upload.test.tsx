@@ -14,12 +14,15 @@ afterEach(() => {
 const TASK = '5d0b6f0e-3c1a-4c55-9a3e-0b1a2c3d4e5f';
 const DOC = '7e1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7';
 
+const bodies: unknown[] = [];
 function stubFetch(taskStatus: string) {
   const calls: string[] = [];
+  bodies.length = 0;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? 'GET'} ${url}`);
+      bodies.push(init?.body);
       if (url.endsWith('/documents'))
         return Response.json(
           { documentId: DOC, upload: { url: 'https://storage.test/put', headers: {} } },
@@ -38,6 +41,11 @@ async function choose() {
   fireEvent.change(screen.getByLabelText('Choose a file: Proof of address'), {
     target: { files: [file] },
   });
+  // The date on the document (BR-KYB-10: the 3-month rule is checked on it), required.
+  const date = screen.getByLabelText('Date on the document');
+  expect(date.getAttribute('required')).not.toBeNull();
+  expect((screen.getByRole('button', { name: 'Upload' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(date, { target: { value: '2026-12-01' } });
   fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
 }
 
@@ -52,6 +60,7 @@ describe('TaskUpload (C3-04)', () => {
       `POST /api/kyc/tasks/${TASK}/documents/${DOC}/complete`,
     ]);
     expect(refresh).toHaveBeenCalled();
+    expect(JSON.parse(String(bodies[0]))).toMatchObject({ issuedOn: '2026-12-01' });
   });
 
   it('C3-04 a file that fails the scan asks for another one', async () => {

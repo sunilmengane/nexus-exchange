@@ -9,8 +9,15 @@ import { join } from 'node:path';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
-import { mockKyc, mockMalwareScan, mockObjectStorage } from '../../modules/integrations';
-import { routeSubmittedToReview } from '../../modules/kyc';
+import {
+  PROVIDER_EVENT_RECEIVED,
+  mockKyc,
+  mockMalwareScan,
+  mockObjectStorage,
+} from '../../modules/integrations';
+import { queueKycDecision, routeSubmittedToReview } from '../../modules/kyc';
+import type { OutboxMessage } from '../../worker';
+import { kycWebhookConsumer } from '../../worker/consumers';
 import {
   createPlatformSettingsLoader,
   createSettingsService,
@@ -37,6 +44,7 @@ const TENANT = randomUUID();
 const provider = envKeyProvider(randomBytes(32).toString('base64'));
 const keyring = tenantKeyring(provider);
 const REVIEWER = { auth: randomUUID(), account: randomUUID() };
+const port = mockKyc({ webhookSecret: 'local-mock-kyc-it-c304' });
 
 interface Person {
   customer: string;
@@ -61,7 +69,7 @@ async function keysOf() {
  * A personal customer and their onboarding applicant: waiting for a person (Amber), or verified and
  * ACTIVE at T1 (`active`).
  */
-async function person(opts: { active?: boolean } = {}): Promise<Person> {
+async function person(opts: { active?: boolean; tier?: 'T1' | 'T2' } = {}): Promise<Person> {
   const p: Person = { customer: randomUUID(), authUser: randomUUID(), applicant: randomUUID() };
   const account = randomUUID();
   const email = `${account}@test.invalid`;
@@ -72,7 +80,7 @@ async function person(opts: { active?: boolean } = {}): Promise<Person> {
             values (${p.customer}, ${TENANT}, 'INDIVIDUAL',
                     ${opts.active ? 'ACTIVE' : 'KYC_PENDING_REVIEW'},
                     ${`CUS-${randomInt(10_000_000, 99_999_999)}`},
-                    ${opts.active ? 'T1' : null})`.execute(admin);
+                    ${opts.active ? (opts.tier ?? 'T1') : null})`.execute(admin);
   await sql`insert into customer.customer_user (customer_id, user_id, tenant_id)
             values (${p.customer}, ${account}, ${TENANT})`.execute(admin);
   const keys = await keysOf();
@@ -96,7 +104,8 @@ async function person(opts: { active?: boolean } = {}): Promise<Person> {
             values (${p.applicant}, ${TENANT}, 'CUSTOMER', ${p.customer}, ${p.customer}, 'mock-kyc',
               'basic', ${account})`.execute(admin);
   for (const step of [
-    sql`status = 'IN_PROGRESS', provider_applicant_id = ${`mock-${p.applicant}`}`,
+    // The mock provider's own id for an Amber applicant (its SDK token and webhook read it).
+    sql`status = 'IN_PROGRESS', provider_applicant_id = ${`mockkyc_${randomBytes(12).toString('hex')}_a`}`,
     sql`status = 'SUBMITTED', result = 'AMBER', result_at = now()`,
     sql`status = 'PENDING_REVIEW'`,
     ...(opts.active ? [sql`status = 'APPROVED'`] : []),
@@ -143,14 +152,23 @@ const tasksOf = async (p: Person) => {
   return { text, tasks: (JSON.parse(text) as { data: Task[] }).data };
 };
 
-/** Uploads a file for a task and completes it (PUT to the signed URL, then the scan). */
-async function upload(p: Person, task: Task, content: string) {
+const PDF = '%PDF-1.7\n';
+const today = () => new Date().toISOString().slice(0, 10);
+
+/** Asks for a signed upload for a task. */
+async function ticketFor(p: Person, task: Task, content: string, issuedOn = today()) {
   const res = await call(p, 'POST', `/v1/customer/kyc/tasks/${task.id}/documents`, {
     fileName: 'statement.pdf',
     mime: 'application/pdf',
     sizeBytes: Buffer.byteLength(content),
-    issuedOn: new Date().toISOString().slice(0, 10),
+    issuedOn,
   });
+  return res;
+}
+
+/** Uploads exactly `content` for a task and asks to complete it; the complete call's answer. */
+async function sendFile(p: Person, task: Task, content: string) {
+  const res = await ticketFor(p, task, content);
   expect(res.status).toBe(201);
   const ticket = (await res.json()) as {
     documentId: string;
@@ -168,11 +186,59 @@ async function upload(p: Person, task: Task, content: string) {
     'POST',
     `/v1/customer/kyc/tasks/${task.id}/documents/${ticket.documentId}/complete`,
   );
+  return { documentId: ticket.documentId, done };
+}
+
+/** Uploads a PDF for a task and completes it (PUT to the signed URL, then the scan). */
+async function upload(p: Person, task: Task, text: string) {
+  const { documentId, done } = await sendFile(p, task, `${PDF}${text}`);
   expect(done.status).toBe(200);
   return {
-    documentId: ticket.documentId,
+    documentId,
     body: (await done.json()) as { task: { status: string }; document: { label: string } },
   };
+}
+
+/** The provider's webhook that the mock SDK page sent, through the worker's intake consumer. */
+async function providerWebhookRuns(providerApplicantId: string) {
+  const { rows } = await sql<OutboxMessage & { created_at: Date }>`
+    select o.id as event_id, o.event_type, o.tenant_id, o.aggregate_type, o.aggregate_id,
+           o.payload, o.created_at
+    from jobs.outbox_event o
+    where o.event_type = ${PROVIDER_EVENT_RECEIVED}
+      and o.aggregate_id in (select id::text from integration.provider_event
+                             where payload::text like ${`%${providerApplicantId}%`})
+    order by o.created_at`.execute(admin);
+  const c = kycWebhookConsumer({
+    provider: port.provider,
+    kyc: () => port,
+    documents: () => {
+      const storage = mockObjectStorage('http://localhost:3002', storageDir);
+      return { storage, scan: mockMalwareScan(storage) };
+    },
+    decide: queueKycDecision,
+  });
+  expect(rows.length).toBeGreaterThan(0);
+  for (const m of rows) {
+    await c.run?.({ ...m, created_at: new Date(m.created_at).toISOString() }, platform);
+  }
+}
+
+const providerIdOf = async (applicantId: string) =>
+  (
+    await sql<{ provider_applicant_id: string }>`
+      select provider_applicant_id from kyc.applicant where id = ${applicantId}`.execute(admin)
+  ).rows[0]?.provider_applicant_id ?? '';
+
+/** A reviewer asks for a proof of address; the customer's task. */
+async function askForAddress(p: Person) {
+  const asked = await decide(p.applicant, {
+    decision: 'REQUEST_INFO',
+    templateKey: 'kyc.info.proof_of_address',
+    rationale: 'Please send a proof of address',
+  });
+  expect(asked.status).toBe(200);
+  return (await tasksOf(p)).tasks[0] as Task;
 }
 
 const applicantRow = async (id: string) =>
@@ -239,8 +305,9 @@ beforeAll(async () => {
       auth,
       settings,
       documents,
-      kyc: mockKyc({ webhookSecret: 'local-mock-kyc-it-c304' }),
+      kyc: port,
     },
+    mockKyc: { platformDb: platform, kyc: port },
     account: { db, keyring, auth, settings },
     tenantKyc: { db, keyring, settings, storage, stepUp: recorded.stepUp },
   });
@@ -325,14 +392,129 @@ describe('C3-04, C3-02 KYC tasks and raising a limit', () => {
     });
     const { tasks } = await tasksOf(p);
     expect(tasks).toEqual([expect.objectContaining({ kind: 'ID_CHECK', docType: null })]);
+    // The wizard sends the customer back to the ID check: its step is not done again yet.
+    const before = (await (await call(p, 'GET', '/v1/customer/kyc')).json()) as {
+      steps: { key: string; done: boolean }[];
+    };
+    expect(before.steps.find((st) => st.key === 'identity')?.done).toBe(false);
     // Not before the provider has a new answer.
-    const early = await call(p, 'POST', '/v1/customer/kyc/submit');
-    expect(early.status).toBe(400);
-    await sql`update kyc.applicant set result = 'GREEN', result_at = now() + interval '1 second',
-                version = version + 1 where id = ${p.applicant}`.execute(admin);
+    expect((await call(p, 'POST', '/v1/customer/kyc/submit')).status).toBe(400);
+    // The SDK again (its token), the mock SDK page finishing, the provider's webhook.
+    const tokenRes = await call(p, 'POST', '/v1/customer/kyc/sdk-token');
+    expect(tokenRes.status).toBe(200);
+    const { token } = (await tokenRes.json()) as { token: string };
+    const done = await app.request('/v1/internal/mocks/kyc/complete', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    expect(done.status).toBe(200);
+    await providerWebhookRuns(await providerIdOf(p.applicant));
     expect((await call(p, 'POST', '/v1/customer/kyc/submit')).status).toBe(202);
     expect(await applicantRow(p.applicant)).toMatchObject({ status: 'SUBMITTED' });
     expect((await tasksOf(p)).tasks).toEqual([]);
+    // A case a person has looked at goes back to a person, never to the automatic decision.
+    expect(await worker(p.applicant)).toBe(true);
+    expect(await applicantRow(p.applicant)).toMatchObject({ status: 'PENDING_REVIEW' });
+  });
+
+  it('C3-04 an answered case the MLRO asked about goes back to the MLRO', async () => {
+    const p = await person();
+    // The MLRO asked for a proof of address (their platform route; written here as it records it).
+    await sql`update kyc.applicant set status = 'INFO_REQUESTED', version = version + 1
+              where id = ${p.applicant}`.execute(admin);
+    await sql`update customer.customer set status = 'KYC_IN_PROGRESS' where id = ${p.customer}`.execute(
+      admin,
+    );
+    await sql`insert into kyc.review_event (tenant_id, applicant_id, type, level, template_key,
+                rationale, actor_type, actor_id)
+              values (${TENANT}, ${p.applicant}, 'INFO_REQUESTED', 'MLRO', 'kyc.info.proof_of_address',
+                'The MLRO wants a proof of address', 'PLATFORM_STAFF', ${randomUUID()})`.execute(
+      admin,
+    );
+    await sql`insert into kyc.info_request (tenant_id, applicant_id, customer_id, kind, doc_type,
+                template_key, created_by)
+              values (${TENANT}, ${p.applicant}, ${p.customer}, 'UPLOAD', 'PROOF_OF_ADDRESS',
+                'kyc.info.proof_of_address', ${randomUUID()})`.execute(admin);
+    const task = (await tasksOf(p)).tasks[0] as Task;
+    await upload(p, task, 'a council tax bill, fake');
+    expect(await worker(p.applicant)).toBe(true);
+    expect(await applicantRow(p.applicant)).toMatchObject({ status: 'PENDING_REVIEW' });
+    // Still the MLRO's: the first line neither lists nor opens it.
+    expect((await call(REVIEWER, 'GET', `/v1/tenant/compliance/kyc/${p.applicant}`)).status).toBe(
+      404,
+    );
+    const queue = (await (await call(REVIEWER, 'GET', '/v1/tenant/compliance/kyc')).json()) as {
+      data: { id: string }[];
+    };
+    expect(queue.data.map((i) => i.id)).not.toContain(p.applicant);
+  });
+
+  it('C3-04 a document older than the request cannot complete it', async () => {
+    const p = await person();
+    const first = await askForAddress(p);
+    const { documentId: old } = await upload(p, first, 'a gas bill, fake');
+    await worker(p.applicant);
+    const second = await askForAddress(p);
+    expect(second.id).not.toBe(first.id);
+    const res = await call(
+      p,
+      'POST',
+      `/v1/customer/kyc/tasks/${second.id}/documents/${old}/complete`,
+    );
+    expect(res.status).toBe(404);
+    expect((await tasksOf(p)).tasks).toEqual([expect.objectContaining({ status: 'OPEN' })]);
+  });
+
+  it('C3-04 a document issued more than 3 months ago is refused', async () => {
+    const p = await person();
+    const task = await askForAddress(p);
+    const issued = new Date();
+    issued.setUTCMonth(issued.getUTCMonth() - 4);
+    const res = await ticketFor(p, task, `${PDF}old`, issued.toISOString().slice(0, 10));
+    expect(res.status).toBe(422);
+    expect(JSON.stringify(await res.json())).toContain('TOO_OLD');
+  });
+
+  it('C3-04 a file that is not the type it says is refused', async () => {
+    const p = await person();
+    const task = await askForAddress(p);
+    const { done } = await sendFile(p, task, 'GIF89a not really a pdf');
+    expect(done.status).toBe(422);
+    expect(JSON.stringify(await done.json())).toContain('TYPE_MISMATCH');
+    expect((await tasksOf(p)).tasks).toEqual([expect.objectContaining({ status: 'OPEN' })]);
+  });
+
+  it('C3-04 asking twice for the same upload reuses the ticket not yet used', async () => {
+    const p = await person();
+    const task = await askForAddress(p);
+    const one = (await (await ticketFor(p, task, `${PDF}x`)).json()) as { documentId: string };
+    const two = (await (await ticketFor(p, task, `${PDF}x`)).json()) as { documentId: string };
+    expect(two.documentId).toBe(one.documentId);
+    // Another file is a new document, and becomes the task's upload.
+    const three = (await (await ticketFor(p, task, `${PDF}xyz`)).json()) as { documentId: string };
+    expect(three.documentId).not.toBe(one.documentId);
+  });
+
+  it('C3-04 an ID check is never asked on an upgrade', async () => {
+    const p = await person({ active: true });
+    const asked = await call(p, 'POST', '/v1/customer/kyc/upgrade-requests', { targetTier: 'T2' });
+    const { id } = (await asked.json()) as { id: string };
+    await upload(p, (await tasksOf(p)).tasks[0] as Task, 'a bank letter, fake');
+    await worker(id);
+    const detail = (await (
+      await call(REVIEWER, 'GET', `/v1/tenant/compliance/kyc/${id}`)
+    ).json()) as {
+      infoTemplates: string[];
+    };
+    expect(detail.infoTemplates).toEqual(['kyc.info.proof_of_address']);
+    const res = await decide(id, {
+      decision: 'REQUEST_INFO',
+      templateKey: 'kyc.info.new_selfie',
+      rationale: 'The selfie is too dark to compare',
+    });
+    expect(res.status).toBe(400);
+    expect(await applicantRow(id)).toMatchObject({ status: 'PENDING_REVIEW' });
   });
 
   it('C3-02 the limits page shows usage and what the next tier needs', async () => {
@@ -413,5 +595,38 @@ describe('C3-04, C3-02 KYC tasks and raising a limit', () => {
     const p = await person();
     const res = await call(p, 'POST', '/v1/customer/kyc/upgrade-requests', { targetTier: 'T2' });
     expect(res.status).toBe(409);
+  });
+
+  it('C3-02 a declined upgrade leaves the customer ACTIVE at tier 1', async () => {
+    const p = await person({ active: true });
+    const { id } = (await (
+      await call(p, 'POST', '/v1/customer/kyc/upgrade-requests', { targetTier: 'T2' })
+    ).json()) as { id: string };
+    await upload(p, (await tasksOf(p)).tasks[0] as Task, 'a bank letter, fake');
+    await worker(id);
+    const res = await decide(id, {
+      decision: 'REJECT',
+      reasonCode: 'DOCUMENT_UNREADABLE',
+      rationale: 'The letter cannot be read at all',
+    });
+    expect(res.status).toBe(200);
+    expect(await applicantRow(id)).toMatchObject({ status: 'REJECTED' });
+    expect(await customerRow(p.customer)).toEqual({ status: 'ACTIVE', kyc_tier: 'T1' });
+  });
+
+  it('C3-02 the first line cannot approve tier 3', async () => {
+    const p = await person({ active: true, tier: 'T2' });
+    const { id } = (await (
+      await call(p, 'POST', '/v1/customer/kyc/upgrade-requests', { targetTier: 'T3' })
+    ).json()) as { id: string };
+    for (const task of (await tasksOf(p)).tasks) await upload(p, task, 'a payslip, fake');
+    await worker(id);
+    const res = await decide(id, {
+      decision: 'APPROVE',
+      tier: 'T3',
+      rationale: 'Income and address are both evidenced',
+    });
+    expect(res.status).toBe(403);
+    expect(await customerRow(p.customer)).toEqual({ status: 'ACTIVE', kyc_tier: 'T2' });
   });
 });
