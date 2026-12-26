@@ -16,6 +16,7 @@ import {
   House,
   LogOut,
   Send,
+  ShieldCheck,
   Users,
   Wallet,
   Zap,
@@ -58,6 +59,12 @@ const sections: NavSection[] = [
         icon: <ArrowRightLeft />,
       },
       { id: 'wallet', label: t('customer.nav.wallet'), href: '/wallet', icon: <Wallet /> },
+      {
+        id: 'security',
+        label: t('customer.nav.security'),
+        href: '/profile/security',
+        icon: <ShieldCheck />,
+      },
     ],
   },
 ];

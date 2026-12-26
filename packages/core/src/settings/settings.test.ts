@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { SETTING_KEYS, isSettingKey, parseSetting, settingDefault, toStoredValue } from './index';
 
 describe('registry', () => {
-  it('holds all 91 settings of 25 §2, keyed category.name', () => {
-    expect(SETTING_KEYS).toHaveLength(91);
+  it('holds all 95 settings of 25 §2, keyed category.name', () => {
+    expect(SETTING_KEYS).toHaveLength(95);
     for (const key of SETTING_KEYS) expect(key).toMatch(/^[a-z]+\.[a-z0-9_]+$/);
   });
 
@@ -38,6 +38,13 @@ describe('registry', () => {
         'kyc.tier3_yearly',
       ].map((key) => pounds(key as Parameters<typeof settingDefault>[0])),
     ).toEqual([1_000n, 12_000n, 15_000n, 100_000n, 25_000n, 60_000n, 500_000n]);
+  });
+
+  it('C2-01 (BR-SE-02): one-time codes are valid 10 minutes, 5 tries, resend after 60 s, 5 an hour', () => {
+    expect(settingDefault('security.otp_ttl_seconds')).toBe(600);
+    expect(settingDefault('security.otp_max_attempts')).toBe(5);
+    expect(settingDefault('security.otp_resend_seconds')).toBe(60);
+    expect(settingDefault('security.otp_max_per_hour')).toBe(5);
   });
 
   it('P13-02 (OQ-96 a): the reconciliation match window is 1 business day by default', () => {
