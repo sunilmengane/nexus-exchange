@@ -30,7 +30,7 @@ import type { SettingsService } from '../platform-settings';
 import { prepareQuoteLock, type QuoteView } from '../pricing';
 import { pinnedRecipient, recipientForTransfer } from '../recipients';
 import type { TenantKeys } from '../../security';
-import { sendUsage } from './send-usage';
+import { lockSendUsage, sendUsage } from './send-usage';
 
 export const PURPOSES = [
   'FAMILY_SUPPORT',
@@ -148,7 +148,9 @@ export async function createTransfer(
     if (!profile) throw new AppError('FORBIDDEN');
     if (profile.status === 'FROZEN') throw new AppError('CUSTOMER_FROZEN');
     if (profile.status !== 'ACTIVE') throw new AppError('CUSTOMER_NOT_ACTIVE');
-    // P9-04: tier and limits, across every customer of the same person (BR-KYC-01).
+    // P9-04: tier and limits, across every customer of the same person (BR-KYC-01). The person's
+    // lock first: a second transfer of theirs waits here until this one commits, then counts it.
+    await lockSendUsage(trx, ctx.customerId ?? '');
     const limits = await limitsFor(
       { settings: deps.settings, usage: sendUsage, now: () => now },
       trx,

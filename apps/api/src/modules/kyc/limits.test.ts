@@ -99,9 +99,21 @@ describe('limitBreach', () => {
     });
   });
 
-  it('a cap that is per approval (null) or in another currency is not applied here', () => {
+  it('a cap that is per approval (null) is not applied here', () => {
     const l = limits({ rolling365: { cap: null, used: gbp(9_999_999n), remaining: null } });
     expect(limitBreach(l, gbp(1_000n))).toBeNull();
-    expect(limitBreach(limits(), { minor: 900_000n, currency: 'EUR' })).toBeNull();
+  });
+
+  it('review fix (OQ-182): a transfer in a currency with no cap is refused, fail closed', () => {
+    expect(() => limitBreach(limits(), { minor: 900_000n, currency: 'EUR' })).toThrow(
+      expect.objectContaining({ code: 'LIMIT_NOT_CONFIGURED' }),
+    );
+    // One window in another currency is enough to refuse.
+    const l = limits({
+      rolling365: { cap: { minor: 1n, currency: 'EUR' }, used: gbp(0n), remaining: gbp(0n) },
+    });
+    expect(() => limitBreach(l, gbp(1_000n))).toThrow(
+      expect.objectContaining({ code: 'LIMIT_NOT_CONFIGURED' }),
+    );
   });
 });

@@ -150,15 +150,20 @@ export type LimitWindowName = 'PER_TRANSFER' | 'ROLLING_30_DAYS' | 'ROLLING_365_
 
 /**
  * The first window a new transfer of `amount` would pass, with what is left there (11 §4
- * LIMIT_EXCEEDED `limitWindow`, `remainingMinor`); null when it fits. A cap in another currency
- * than the transfer is not applied here (OQ-182). Tier 0 is refused before this (canSend).
+ * LIMIT_EXCEEDED `limitWindow`, `remainingMinor`); null when it fits. Tier 0 is refused before
+ * this (canSend). OQ-182, fail closed: when a cap is not in the transfer's currency there is no
+ * limit to check against, so the transfer is refused (LIMIT_NOT_CONFIGURED), never let through.
  */
 export function limitBreach(
   limits: Limits,
   amount: Money,
 ): { limitWindow: LimitWindowName; remainingMinor: string } | null {
   const { perTransfer } = limits;
-  if (perTransfer.currency === amount.currency && amount.minor > perTransfer.minor) {
+  const caps = [perTransfer, limits.rolling30.cap, limits.rolling365.cap];
+  if (caps.some((cap) => cap !== null && cap.currency !== amount.currency)) {
+    throw new AppError('LIMIT_NOT_CONFIGURED');
+  }
+  if (amount.minor > perTransfer.minor) {
     return { limitWindow: 'PER_TRANSFER', remainingMinor: perTransfer.minor.toString() };
   }
   for (const [name, window] of [
@@ -166,7 +171,7 @@ export function limitBreach(
     ['ROLLING_365_DAYS', limits.rolling365],
   ] as const) {
     const { cap, used, remaining } = window;
-    if (!cap || !remaining || cap.currency !== amount.currency) continue;
+    if (!cap || !remaining) continue;
     if (used.minor + amount.minor > cap.minor) {
       return { limitWindow: name, remainingMinor: remaining.minor.toString() };
     }

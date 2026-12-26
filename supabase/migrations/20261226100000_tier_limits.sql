@@ -9,6 +9,9 @@
 --       Which customers are one person is the customers module's answer (rule 13), the transfer
 --       sums are the transfers module's, as transfer.customer_paid_minor asks ledger.received_minor.
 --   (3) an index for the rolling sums (09 §257).
+--   (4) one person's transfers are created one at a time (a transaction-scoped advisory lock on
+--       the person, or the customer when none is linked), so two at once cannot both fit a cap.
+-- Without a tenant in the session these functions refuse (never read as 0).
 
 -- (1)
 insert into platform.setting
@@ -46,20 +49,30 @@ values
 
 -- (2) The customers who are the same person as p_customer, in any tenant, p_customer included; only
 -- p_customer when no person is linked. Empty unless the session may ask about p_customer: it is a
--- customer of the session's tenant and, for a customer actor, the caller's own customer.
+-- customer of the session's tenant and, for a customer actor, the caller's own customer. A session
+-- without a tenant is refused (42501), so a missing context never reads as "sent nothing".
 -- No grant: only other security definer functions (run as the owner) call it, so the ids of
 -- customers in other tenants never reach tenant code.
 create function customer.linked_customer_ids(p_customer uuid)
   returns uuid[]
-  language sql stable security definer set search_path = ''
+  language plpgsql stable security definer set search_path = ''
   as $$
-  select coalesce(array_agg(o.id), array[]::uuid[])
+declare
+  v_tenant uuid := app.tenant_id();
+  v_ids uuid[];
+begin
+  if v_tenant is null then
+    raise exception 'send usage needs a tenant' using errcode = '42501';
+  end if;
+  select coalesce(array_agg(o.id), array[]::uuid[]) into v_ids
   from customer.customer c
   join customer.customer o
     on o.id = c.id or (c.person_identity_id is not null and o.person_identity_id = c.person_identity_id)
   where c.id = p_customer
-    and c.tenant_id = (select app.tenant_id())
-    and ((select app.actor_type()) is distinct from 'CUSTOMER' or c.id = (select app.customer_id()))
+    and c.tenant_id = v_tenant
+    and (app.actor_type() is distinct from 'CUSTOMER' or c.id = app.customer_id());
+  return v_ids;
+end;
 $$;
 comment on function customer.linked_customer_ids(uuid) is
   'BR-KYC-01: the customers linked to the same person_identity as this one, in any tenant (P9-04). Definer functions only.';
@@ -84,6 +97,36 @@ comment on function transfer.send_usage(uuid, text, timestamptz) is
   'BR-KYC-01: sent in the last 30 and 365 days across the linked customers of one person (P9-04).';
 revoke execute on function transfer.send_usage(uuid, text, timestamptz) from public, anon, authenticated;
 grant execute on function transfer.send_usage(uuid, text, timestamptz) to app_user, app_platform;
+
+-- (4) The usage lock of the person behind p_customer (the customer itself when no person is linked),
+-- held until the transaction ends. Same checks as the usage: the session's tenant, and a customer
+-- only for themselves; anything else is refused.
+create function transfer.lock_send_usage(p_customer uuid)
+  returns void
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+declare
+  v_tenant uuid := app.tenant_id();
+  v_key uuid;
+begin
+  if v_tenant is null then
+    raise exception 'send usage needs a tenant' using errcode = '42501';
+  end if;
+  select coalesce(c.person_identity_id, c.id) into v_key
+  from customer.customer c
+  where c.id = p_customer
+    and c.tenant_id = v_tenant
+    and (app.actor_type() is distinct from 'CUSTOMER' or c.id = app.customer_id());
+  if v_key is null then
+    raise exception 'no such customer for this session' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('transfer.send_usage:' || v_key::text, 0));
+end;
+$$;
+comment on function transfer.lock_send_usage(uuid) is
+  'BR-KYC-01: serialises one person''s new transfers across tenants before usage is read (P9-04).';
+revoke execute on function transfer.lock_send_usage(uuid) from public, anon, authenticated;
+grant execute on function transfer.lock_send_usage(uuid) to app_user, app_platform;
 
 -- (3)
 create index transfer_customer_usage on transfer.transfer (customer_id, send_currency, created_at)
