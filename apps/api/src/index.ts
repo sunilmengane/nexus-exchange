@@ -41,7 +41,7 @@ import { requiredBffSecret } from './security/startup-secrets';
 import { assertJobSecrets, consumers } from './worker';
 
 const env = process.env;
-// OQ-158: no start without the website's shared secret, except with mock connectors.
+// OQ-158: no start on Vercel without the website's shared secret, nor anywhere with a short one.
 const bffSecret = requiredBffSecret(env);
 const db = env.DATABASE_URL ? createDatabase({ connectionString: env.DATABASE_URL }) : null;
 const platformDb = env.DATABASE_URL_PLATFORM

@@ -4,6 +4,7 @@
 // code went and the resend wait), sealed with AES-256-GCM (./seal) so it can be neither read nor
 // changed; the API decides everything anyway. Gone after 30 minutes or once they log in.
 import { cookies } from 'next/headers';
+import { signupCookieSecret } from '../secrets';
 import { openSealed, seal } from './seal';
 
 export const SIGNUP_COOKIE = 'nx_signup';
@@ -22,7 +23,8 @@ export interface SignupProgressCookie {
   readonly resendSeconds: number;
 }
 
-const secret = () => process.env.SIGNUP_COOKIE_SECRET ?? '';
+// SIGNUP_COOKIE_SECRET, or off Vercel the dev-only fallback (OQ-158).
+const secret = () => signupCookieSecret(process.env);
 
 export async function readProgress(): Promise<SignupProgressCookie | null> {
   const raw = (await cookies()).get(SIGNUP_COOKIE)?.value;
