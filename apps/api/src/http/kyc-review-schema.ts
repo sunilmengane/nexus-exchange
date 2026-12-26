@@ -37,6 +37,9 @@ export const reviewItemSchema = z
     screening: z.enum(['CLEAR', 'POTENTIAL_MATCH']).nullable(),
     mlroReferral: z.string().nullable(),
     escalated: z.boolean(),
+    nameUnavailable: z.boolean().openapi({
+      description: 'The customer name could not be read (the tenant’s key); customerName is empty.',
+    }),
     actions: z
       .array(z.enum(REVIEW_DECISIONS))
       .openapi({ description: 'What the caller may decide now (rule 14).' }),
@@ -125,7 +128,11 @@ function shownTo(item: ReviewItem, reviewer: Reviewer): ReviewItem {
   return { ...item, providerResult: null, providerLabels: [], screening: null, mlroReferral: null };
 }
 
-/** The queue rows with the customers' names (one query per tenant). */
+/**
+ * The queue rows with the customers' names (one query per tenant). A tenant whose names cannot be
+ * read (its key does not unwrap) does not blank the queue: its items come with an empty name and
+ * `nameUnavailable`, and the failure is logged at error level (ids only, no personal data).
+ */
 export async function itemsView(
   trx: Transaction<unknown>,
   keysOf: (tenantId: string) => Promise<TenantKeys>,
@@ -133,15 +140,30 @@ export async function itemsView(
   reviewer: Reviewer,
 ) {
   const names = new Map<string, string>();
+  const unavailable = new Set<string>();
   for (const tenantId of new Set(items.map((i) => i.tenantId))) {
     const ids = items.filter((i) => i.tenantId === tenantId).map((i) => i.customerId);
-    const found = await customerSummaries(trx, await keysOf(tenantId), tenantId, ids);
-    for (const [id, s] of found) names.set(id, s.name);
+    try {
+      const found = await customerSummaries(trx, await keysOf(tenantId), tenantId, ids);
+      for (const [id, s] of found) names.set(id, s.name);
+    } catch (err) {
+      unavailable.add(tenantId);
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          msg: 'kyc review: customer names unavailable for a tenant',
+          tenantId,
+          items: ids.length,
+          error: err instanceof Error ? err.name : 'unknown',
+        }),
+      );
+    }
   }
   return items.map((i) => ({
     ...shownTo(i, reviewer),
     providerLabels: [...shownTo(i, reviewer).providerLabels],
     customerName: names.get(i.customerId) ?? '',
+    nameUnavailable: unavailable.has(i.tenantId),
     actions: reviewActions(i, reviewer),
   }));
 }
@@ -161,6 +183,7 @@ export async function detailView(
     ...shownTo(item, reviewer),
     providerLabels: [...shownTo(item, reviewer).providerLabels],
     customerName: summary?.name ?? '',
+    nameUnavailable: false,
     actions: reviewActions(item, reviewer),
     customer: {
       name: summary?.name ?? '',
@@ -173,6 +196,7 @@ export async function detailView(
       documentId: string | null;
       at: string;
     }[],
-    events: await reviewEvents(trx, item.id),
+    // Rule 12: the first line never reads the MLRO's events.
+    events: await reviewEvents(trx, item.id, reviewer),
   };
 }

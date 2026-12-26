@@ -47,6 +47,8 @@ export const kycItemSchema = z.object({
   screening: z.enum(['CLEAR', 'POTENTIAL_MATCH']).nullable(),
   mlroReferral: z.string().nullable(),
   escalated: z.boolean(),
+  /** The tenant's names could not be read: the name is empty (T4-01 review fix). */
+  nameUnavailable: z.boolean().default(false),
   actions: z.array(z.enum(KYC_DECISIONS)),
 });
 export type KycItem = z.infer<typeof kycItemSchema>;

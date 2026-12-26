@@ -155,16 +155,18 @@ export function registerTenantKycReviewRoutes(app: OpenAPIHono<AppEnv>, deps?: T
   };
 
   app.openapi(listRoute, async (c) => {
-    const { deps: d, ctx, now } = setup(c);
+    const { deps: d, ctx, meta, now } = setup(c);
     const sla = await slaHoursOf(d.settings);
-    const data = await withTenant(d.db, ctx, async (trx) =>
-      itemsView(
-        trx,
-        (tenantId) => d.keyring.forTenant(trx, tenantId),
-        await listReviews(trx, { sla, now, level: 'FIRST_LINE' }),
-        FIRST_LINE,
-      ),
-    );
+    const data = await withTenant(d.db, ctx, async (trx) => {
+      const items = await listReviews(trx, { sla, now, level: 'FIRST_LINE' });
+      // A sensitive read (rule 11): who looked at the queue, and how many items it showed.
+      await recordAudit(trx as Transaction<AuditDb>, ctx, meta, {
+        action: 'kyc.review.list',
+        targetType: 'kyc_applicant',
+        after: { level: 'FIRST_LINE', count: items.length },
+      });
+      return itemsView(trx, (tenantId) => d.keyring.forTenant(trx, tenantId), items, FIRST_LINE);
+    });
     return c.json({ data }, 200);
   });
 

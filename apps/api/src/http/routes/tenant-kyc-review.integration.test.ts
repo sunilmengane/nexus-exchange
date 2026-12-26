@@ -8,9 +8,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
 import { mockKyc, mockObjectStorage } from '../../modules/integrations';
+import { listReviews } from '../../modules/kyc';
 import {
   createPlatformSettingsLoader,
   createSettingsService,
@@ -37,6 +38,8 @@ function env(name: string): string {
 const TENANT_A = randomUUID();
 const TENANT_B = randomUUID();
 const TENANT_S = randomUUID(); // STATUS_ONLY: its applicants go straight to the MLRO.
+// STATUS_ONLY too; its data key is later replaced by one no master key here unwraps.
+const TENANT_K = randomUUID();
 const provider = envKeyProvider(randomBytes(32).toString('base64'));
 const keyring = tenantKeyring(provider);
 
@@ -187,6 +190,7 @@ beforeAll(async () => {
     [TENANT_A, 'FIRST_LINE'],
     [TENANT_B, 'FIRST_LINE'],
     [TENANT_S, 'STATUS_ONLY'],
+    [TENANT_K, 'STATUS_ONLY'],
   ] as const) {
     await sql`insert into tenancy.tenant (id, slug, legal_name, brand_name, country, compliance_mode)
               values (${id}, ${`it-kycr-${id.slice(0, 8)}`}, 'IT', 'IT', 'GB', ${mode})`.execute(
@@ -229,7 +233,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   // KYC records, history, review events and audit are append-only by design; the run's ids are fresh.
-  const tenants = [TENANT_A, TENANT_B, TENANT_S];
+  const tenants = [TENANT_A, TENANT_B, TENANT_S, TENANT_K];
   await sql`delete from jobs.outbox_event where tenant_id = any(${tenants}::uuid[])`.execute(admin);
   await sql`delete from identity.step_up_challenge where tenant_id = any(${tenants}::uuid[])`.execute(
     admin,
@@ -509,5 +513,99 @@ describe('T4-01 KYC review queue', () => {
     for (const who of [REVIEWER_A, SUPPORT_A]) {
       expect((await call(who, 'GET', PLATFORM_BASE)).status).toBe(403);
     }
+  });
+  it('review fix (rule 12): after the MLRO decides a first-line item, the first line reads no MLRO reason or rationale', async () => {
+    const p = await pending();
+    const decided = await call(MLRO, 'POST', `${PLATFORM_BASE}/${p.applicant}/decision`, {
+      decision: 'REJECT',
+      reasonCode: 'SCREENING_MATCH',
+      rationale: 'Confidential MLRO rationale on this person',
+    });
+    expect(decided.status).toBe(200);
+    const detail = await call(REVIEWER_A, 'GET', `${TENANT_BASE}/${p.applicant}`);
+    // Either no longer the first line's (404) or shown without the MLRO's step; never an error.
+    expect([200, 404]).toContain(detail.status);
+    const text = await detail.text();
+    expect(text).not.toContain('Confidential MLRO rationale');
+    expect(text).not.toContain('SCREENING_MATCH');
+    const list = await (await call(REVIEWER_A, 'GET', TENANT_BASE)).text();
+    expect(list).not.toContain(p.applicant);
+  });
+
+  it('review fix: a first-line decision stays the first line’s after its SLA would have passed', async () => {
+    const p = await pending(TENANT_A, {
+      since: new Date(Date.now() - 20 * 3_600_000).toISOString(),
+    });
+    const res = await decide(REVIEWER_A, p.applicant, {
+      decision: 'APPROVE',
+      tier: 'T1',
+      rationale: 'Document readable on second look',
+    });
+    expect(res.status).toBe(200);
+    // Time passes: it waited 20 hours and was decided 10 hours ago (inside the 24-hour SLA).
+    await sql`update kyc.applicant_history set at = now() - interval '30 hours'
+              where applicant_id = ${p.applicant} and to_status = 'PENDING_REVIEW'`.execute(admin);
+    await sql`update kyc.review_event set at = now() - interval '10 hours'
+              where applicant_id = ${p.applicant}`.execute(admin);
+    const detail = await call(REVIEWER_A, 'GET', `${TENANT_BASE}/${p.applicant}`);
+    expect(detail.status).toBe(200);
+    expect(((await detail.json()) as Item).level).toBe('FIRST_LINE');
+  });
+
+  it('review fix: one tenant whose key cannot be read does not blank the MLRO queue', async () => {
+    const good = await pending(TENANT_S);
+    const broken = await pending(TENANT_K);
+    const other = envKeyProvider(randomBytes(32).toString('base64'));
+    await sql`update platform.tenant_data_key set wrapped_key = ${await other.wrap(randomBytes(32))}
+              where tenant_id = ${TENANT_K}`.execute(admin);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await call(MLRO, 'GET', `${PLATFORM_BASE}?level=MLRO`);
+      expect(res.status).toBe(200);
+      const { data } = (await res.json()) as {
+        data: (Item & { customerName: string; nameUnavailable: boolean })[];
+      };
+      expect(data.find((i) => i.id === broken.applicant)).toMatchObject({
+        customerName: '',
+        nameUnavailable: true,
+      });
+      expect(data.find((i) => i.id === good.applicant)).toMatchObject({
+        customerName: expect.stringContaining('Amber'),
+        nameUnavailable: false,
+      });
+      const lines = logged.mock.calls.map((c) => String(c[0]));
+      expect(lines.some((l) => l.includes(TENANT_K) && l.includes('"level":"error"'))).toBe(true);
+      // No personal data in the log line.
+      expect(lines.join('\n')).not.toMatch(/Amber|Okafor|1990/);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it('review fix: reading the tenant queue writes a kyc.review.list audit event', async () => {
+    expect((await call(REVIEWER_A, 'GET', TENANT_BASE)).status).toBe(200);
+    const { rows } = await sql<{ tenant_id: string | null }>`
+      select tenant_id from audit.audit_event
+      where action = 'kyc.review.list' and actor_id = ${REVIEWER_A.account}::uuid`.execute(admin);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => r.tenant_id === TENANT_A)).toBe(true);
+  });
+
+  it('review fix: the level filter is applied before the queue limit (paged)', async () => {
+    await pending(TENANT_A);
+    const read = (pageSize?: number) =>
+      // The platform pool, as the MLRO's routes read it.
+      platform.transaction().execute((trx) =>
+        listReviews(trx, {
+          sla: { firstLine: 24, mlro: 24 },
+          now: new Date(),
+          level: 'FIRST_LINE',
+          tenantId: TENANT_A,
+          ...(pageSize ? { pageSize } : {}),
+        }),
+      );
+    const all = (await read()).map((i) => i.id);
+    expect(all.length).toBeGreaterThan(1);
+    expect((await read(1)).map((i) => i.id)).toEqual(all);
   });
 });

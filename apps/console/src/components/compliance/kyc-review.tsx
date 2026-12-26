@@ -56,11 +56,13 @@ export function KycQueue({
               <NextLink
                 href={hrefFor(i.id)}
                 scroll={false}
-                aria-label={t('console.kyc.open', { name: i.customerName })}
+                aria-label={t('console.kyc.open', {
+                  name: i.nameUnavailable ? t('console.kyc.nameUnavailable') : i.customerName,
+                })}
                 aria-current={i.id === selectedId ? 'true' : undefined}
                 className="focus-visible:ring-ring rounded-sm after:absolute after:inset-0 focus-visible:ring-2 focus-visible:outline-none"
               >
-                {i.customerName}
+                {i.nameUnavailable ? t('console.kyc.nameUnavailable') : i.customerName}
               </NextLink>
             </TableCell>
             <TableCell>{t(LEVEL[i.level])}</TableCell>

@@ -1325,6 +1325,10 @@
           "escalated": {
             "type": "boolean"
           },
+          "nameUnavailable": {
+            "type": "boolean",
+            "description": "The customer name could not be read (the tenant’s key); customerName is empty."
+          },
           "actions": {
             "type": "array",
             "items": {
@@ -1354,6 +1358,7 @@
           "screening",
           "mlroReferral",
           "escalated",
+          "nameUnavailable",
           "actions"
         ]
       },

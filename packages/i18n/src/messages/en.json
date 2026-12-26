@@ -819,6 +819,7 @@
   "console.kyc.col.waiting": "Waiting since",
   "console.kyc.col.due": "Decide by",
   "console.kyc.open": "Open the ID check of {name}",
+  "console.kyc.nameUnavailable": "Name unavailable",
   "console.kyc.overdue": "Overdue",
   "console.kyc.level.FIRST_LINE": "First line",
   "console.kyc.level.MLRO": "MLRO",
