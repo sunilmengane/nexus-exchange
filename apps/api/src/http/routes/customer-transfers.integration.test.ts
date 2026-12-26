@@ -62,7 +62,54 @@ const PEOPLE = {
     'c9000000-0000-4000-8000-000000000004',
     'ACTIVE',
   ],
+  // P9-04, Review Focus 4: signed up, ID check not finished or waiting for a person.
+  registered: [
+    'e9000000-0000-4000-8000-000000000005',
+    'f9000000-0000-4000-8000-000000000005',
+    'CUSTOMER',
+    'c9000000-0000-4000-8000-000000000005',
+    'REGISTERED',
+  ],
+  pending: [
+    'e9000000-0000-4000-8000-000000000006',
+    'f9000000-0000-4000-8000-000000000006',
+    'CUSTOMER',
+    'c9000000-0000-4000-8000-000000000006',
+    'KYC_PENDING_REVIEW',
+  ],
+  // P9-04: tier 0 (cannot send), and one person (BR-KYC-01) with a tier 1 customer at each tenant.
+  tierZero: [
+    'e9000000-0000-4000-8000-000000000007',
+    'f9000000-0000-4000-8000-000000000007',
+    'CUSTOMER',
+    'c9000000-0000-4000-8000-000000000007',
+    'ACTIVE',
+  ],
+  kemi: [
+    'e9000000-0000-4000-8000-000000000008',
+    'f9000000-0000-4000-8000-000000000008',
+    'CUSTOMER',
+    'c9000000-0000-4000-8000-000000000008',
+    'ACTIVE',
+  ],
+  kemiAway: [
+    'e9000000-0000-4000-8000-000000000009',
+    'f9000000-0000-4000-8000-000000000009',
+    'CUSTOMER',
+    'c9000000-0000-4000-8000-000000000009',
+    'ACTIVE',
+  ],
 } as const;
+/** Tier by person (everyone else T2), and who belongs to the other tenant. */
+const TIER: Partial<Record<keyof typeof PEOPLE, string>> = {
+  tierZero: 'T0',
+  kemi: 'T1',
+  kemiAway: 'T1',
+};
+const AWAY = new Set<string>(['zed', 'kemiAway']);
+/** BR-KYC-01: Kemi's two customers are linked to one person (G-09). */
+const KEMI_PERSON = '99000000-0000-4000-8000-000000000001';
+const KEMI_MAMA = 'd9000000-0000-4000-8000-000000000004';
 const MAMA = 'd9000000-0000-4000-8000-000000000001';
 const BLOCKED = 'd9000000-0000-4000-8000-000000000002';
 const AUNTY = 'd9000000-0000-4000-8000-000000000003';
@@ -101,6 +148,11 @@ const SETTINGS: Record<string, unknown> = {
   'limits.requote_tolerance_bps': 25, // the registry default (BR-TR-12)
   'transfer.payment_timeout_hours': 24,
   'kyc.tier2': usd(100_000n), // $1,000 in 30 days (test value)
+  'kyc.tier2_per_transfer': usd(2_500_000n),
+  'kyc.tier2_yearly': usd(10_000_000n),
+  'kyc.tier1': usd(100_000n), // $1,000 in 30 days (test value)
+  'kyc.tier1_per_transfer': usd(70_000n), // $700 a transfer (test value)
+  'kyc.tier1_yearly': usd(1_200_000n),
   'payin.ob': true,
   'payin.card': false,
   'payin.walletpay': true,
@@ -139,21 +191,23 @@ beforeAll(async () => {
   await admin.transaction().execute((trx) => ensureTenantDataKey(trx, provider, OTHER_TENANT));
   let ref = 99001;
   for (const [who, [authUser, account, actorType, customer, status]] of Object.entries(PEOPLE)) {
-    const tenant = who === 'zed' ? OTHER_TENANT : TENANT;
+    const tenant = AWAY.has(who) ? OTHER_TENANT : TENANT;
     const email = `${account}@test.invalid`;
     await sql`insert into auth.users (id, email) values (${authUser}, ${email})`.execute(admin);
     await sql`insert into identity.user_account (id, auth_user_id, actor_type, tenant_id, email_ci)
               values (${account}, ${authUser}, ${actorType}, ${tenant}, ${email})`.execute(admin);
-    await sql`insert into customer.customer (id, tenant_id, type, status, customer_ref, kyc_tier)
-              values (${customer}, ${tenant}, 'INDIVIDUAL', ${status}, ${`CUS-${ref++}`}, 'T2')`.execute(
-      admin,
-    );
+    await sql`insert into customer.customer (id, tenant_id, type, status, customer_ref, kyc_tier,
+                person_identity_id)
+              values (${customer}, ${tenant}, 'INDIVIDUAL', ${status}, ${`CUS-${ref++}`},
+                      ${TIER[who as keyof typeof PEOPLE] ?? 'T2'},
+                      ${who.startsWith('kemi') ? KEMI_PERSON : null})`.execute(admin);
     await sql`insert into customer.customer_user (customer_id, user_id, tenant_id)
               values (${customer}, ${account}, ${tenant})`.execute(admin);
   }
   await addRecipient(MAMA, 'VERIFIED', 'Mama', '0123456785');
   await addRecipient(BLOCKED, 'BLOCKED', 'Blocked', '0987654326');
   await addRecipient(AUNTY, 'VERIFIED', 'Aunty', '0112233445', PEOPLE.ada[3]);
+  await addRecipient(KEMI_MAMA, 'VERIFIED', 'Mama', '0223344556', PEOPLE.kemi[3]);
   await sql`insert into pricing.corridor (id, code, source_country, source_currency, dest_country,
               dest_currency, payout_method, status, min_minor, max_minor, delivery_rules)
             values (${CORRIDOR}, 'US-USD_NG-NGN_BANK', 'US', 'USD', 'NG', 'NGN', 'BANK', 'ACTIVE', 200,
@@ -197,6 +251,7 @@ beforeAll(async () => {
   const recorded = recordedStepUp(db);
   stepUpSent = recorded.sent;
   app = createApp({
+    account: { db, auth, settings, keyring: tenantKeyring(provider) },
     stepUp: { db, auth, stepUp: recorded.stepUp },
     quotes: { db, auth, rates, settings },
     transfers: {
@@ -427,6 +482,138 @@ describe('POST /v1/customer/transfers (C7-07)', () => {
       key(),
     );
     expect(now.status).toBe(201);
+  });
+});
+
+describe('tiers and limits (P9-04, 06 §6.1)', () => {
+  const KEMI = PEOPLE.kemi[0];
+  const kemiOrder = (quoteId: string) => order(quoteId, { recipientId: KEMI_MAMA });
+
+  it('T0 cannot send', async () => {
+    const res = await post(
+      PEOPLE.tierZero[0],
+      '/v1/customer/transfers',
+      order(await indicative('1000', PEOPLE.tierZero[0])),
+      key(),
+    );
+    expect([res.status, await codeOf(res)]).toEqual([403, 'KYC_TIER_INSUFFICIENT']);
+  });
+
+  it('BR-KYC-01 a T1 customer is refused a transfer above the per-transfer limit', async () => {
+    const res = await post(
+      KEMI,
+      '/v1/customer/transfers',
+      kemiOrder(await indicative('80000', KEMI)),
+      key(),
+    );
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ code: 'LIMIT_EXCEEDED', limitWindow: 'PER_TRANSFER' });
+  });
+
+  it("BR-KYC-01 a T1 customer's second transfer over the 30-day cap is refused", async () => {
+    const first = await post(
+      KEMI,
+      '/v1/customer/transfers',
+      kemiOrder(await indicative('60000', KEMI)),
+      key(),
+    );
+    expect(first.status).toBe(201);
+    const second = await post(
+      KEMI,
+      '/v1/customer/transfers',
+      kemiOrder(await indicative('50000', KEMI)),
+      key(),
+    );
+    expect(second.status).toBe(422);
+    // $1,000 in 30 days − $600 = $400 left.
+    expect(await second.json()).toMatchObject({
+      code: 'LIMIT_EXCEEDED',
+      limitWindow: 'ROLLING_30_DAYS',
+      remainingMinor: '40000',
+    });
+  });
+
+  it('BR-KYC-01 usage at a linked customer of another tenant counts', async () => {
+    // Kemi's customer at the other tenant has sent nothing itself, yet reads what she sent here.
+    const res = await app.request('/v1/me/limits', {
+      headers: { authorization: `Bearer x.${PEOPLE.kemiAway[0]}.y` },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      tier: 'T1',
+      used: { amountMinor: '60000', currency: 'USD' },
+      rolling30: {
+        cap: { amountMinor: '100000', currency: 'USD' },
+        used: { amountMinor: '60000', currency: 'USD' },
+        remaining: { amountMinor: '40000', currency: 'USD' },
+      },
+      rolling365: { used: { amountMinor: '60000', currency: 'USD' } },
+    });
+    // A customer with no linked person counts only their own (Ada has sent nothing).
+    const ada = await app.request('/v1/me/limits', {
+      headers: { authorization: `Bearer x.${PEOPLE.ada[0]}.y` },
+    });
+    expect(await ada.json()).toMatchObject({ used: { amountMinor: '0', currency: 'USD' } });
+  });
+
+  it('review fix: two transfers at once where only one fits under the cap: exactly one is created', async () => {
+    // Kemi has $400 left in 30 days; two $300 transfers race.
+    const [q1, q2] = [await indicative('30000', KEMI), await indicative('30000', KEMI)];
+    const results = await Promise.all([
+      post(KEMI, '/v1/customer/transfers', kemiOrder(q1), key()),
+      post(KEMI, '/v1/customer/transfers', kemiOrder(q2), key()),
+    ]);
+    const statuses = results.map((r) => r.status).sort();
+    expect(statuses).toEqual([201, 422]);
+    const refused = results.find((r) => r.status === 422);
+    expect(await refused?.json()).toMatchObject({
+      code: 'LIMIT_EXCEEDED',
+      limitWindow: 'ROLLING_30_DAYS',
+    });
+  });
+
+  it('review fix (OQ-182): a transfer in a currency with no cap configured is refused, fail closed', async () => {
+    const saved = { ...SETTINGS };
+    const gbp = (minor: bigint): Money => ({ minor, currency: 'GBP' });
+    // The caps are in GBP; the corridor sends USD.
+    SETTINGS['kyc.tier2'] = gbp(100_000n);
+    SETTINGS['kyc.tier2_per_transfer'] = gbp(2_500_000n);
+    SETTINGS['kyc.tier2_yearly'] = gbp(10_000_000n);
+    try {
+      const quoteId = await indicative('1000', PEOPLE.ada[0]);
+      const res = await post(
+        PEOPLE.ada[0],
+        '/v1/customer/transfers',
+        order(quoteId, { recipientId: AUNTY }),
+        key(),
+      );
+      expect([res.status, await codeOf(res)]).toEqual([422, 'LIMIT_NOT_CONFIGURED']);
+      const made =
+        await sql`select 1 from transfer.transfer where customer_id = ${PEOPLE.ada[3]}`.execute(
+          admin,
+        );
+      expect(made.rows).toHaveLength(0);
+    } finally {
+      Object.assign(SETTINGS, saved);
+    }
+  });
+
+  it('Review Focus 4: a REGISTERED or KYC_PENDING_REVIEW customer gets CUSTOMER_NOT_ACTIVE from the transfer route, and nothing is created', async () => {
+    for (const who of [PEOPLE.registered, PEOPLE.pending]) {
+      // The quote route refuses them, so they priced it while still active (a status that changed
+      // after the quote, or a direct call with a quote of their own).
+      await sql`update customer.customer set status = 'ACTIVE' where id = ${who[3]}`.execute(admin);
+      const quoteId = await indicative('1000', who[0]);
+      await sql`update customer.customer set status = ${who[4]} where id = ${who[3]}`.execute(
+        admin,
+      );
+      const res = await post(who[0], '/v1/customer/transfers', order(quoteId), key());
+      expect([res.status, await codeOf(res)]).toEqual([403, 'CUSTOMER_NOT_ACTIVE']);
+      const made = await sql`select 1 from transfer.transfer where customer_id = ${who[3]}`.execute(
+        admin,
+      );
+      expect(made.rows).toHaveLength(0);
+    }
   });
 });
 

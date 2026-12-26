@@ -2311,7 +2311,7 @@
               "amountMinor",
               "currency"
             ],
-            "description": "null when set per approval (tier 3)"
+            "description": "The rolling 30-day cap"
           },
           "used": {
             "type": "object",
@@ -2347,6 +2347,175 @@
               "amountMinor",
               "currency"
             ]
+          },
+          "perTransfer": {
+            "type": "object",
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              "currency": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ],
+            "description": "The most one transfer may be; 0 for tier 0"
+          },
+          "rolling30": {
+            "type": "object",
+            "properties": {
+              "cap": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "amountMinor": {
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  "currency": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "amountMinor",
+                  "currency"
+                ],
+                "description": "null when set per approval"
+              },
+              "used": {
+                "type": "object",
+                "properties": {
+                  "amountMinor": {
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  "currency": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "amountMinor",
+                  "currency"
+                ],
+                "description": "Across every customer of the same person (BR-KYC-01)"
+              },
+              "remaining": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "amountMinor": {
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  "currency": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "amountMinor",
+                  "currency"
+                ]
+              }
+            },
+            "required": [
+              "cap",
+              "used",
+              "remaining"
+            ]
+          },
+          "rolling365": {
+            "type": "object",
+            "properties": {
+              "cap": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "amountMinor": {
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  "currency": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "amountMinor",
+                  "currency"
+                ],
+                "description": "null when set per approval"
+              },
+              "used": {
+                "type": "object",
+                "properties": {
+                  "amountMinor": {
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  "currency": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "amountMinor",
+                  "currency"
+                ],
+                "description": "Across every customer of the same person (BR-KYC-01)"
+              },
+              "remaining": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "amountMinor": {
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  "currency": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "amountMinor",
+                  "currency"
+                ]
+              }
+            },
+            "required": [
+              "cap",
+              "used",
+              "remaining"
+            ]
+          },
+          "atoCap": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              "currency": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ],
+            "description": "A lower cap for a while after a password reset (BR-AML-16)"
           }
         },
         "required": [
@@ -2354,7 +2523,11 @@
           "period",
           "limit",
           "used",
-          "remaining"
+          "remaining",
+          "perTransfer",
+          "rolling30",
+          "rolling365",
+          "atoCap"
         ]
       },
       "CustomerSessionList": {
@@ -5315,7 +5488,7 @@
             }
           },
           "403": {
-            "description": "Not a customer, or STEP_UP_REQUIRED (🔐: verify the emailed code, repeat with X-Step-Up-Token)",
+            "description": "Not a customer, CUSTOMER_NOT_ACTIVE, CUSTOMER_FROZEN, or STEP_UP_REQUIRED (🔐: verify the emailed code, repeat with X-Step-Up-Token)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5529,7 +5702,7 @@
             }
           },
           "403": {
-            "description": "Not a customer",
+            "description": "Not a customer, CUSTOMER_NOT_ACTIVE or CUSTOMER_FROZEN",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8422,7 +8595,7 @@
         "tags": [
           "customer"
         ],
-        "summary": "Tier, amount sent in the last 30 days and what is left (W01, W02)",
+        "summary": "Tier, limits per transfer and over 30 and 365 days, used and left (W01, W02, P9-04)",
         "security": [
           {
             "bearer": []
@@ -8655,7 +8828,7 @@
             }
           },
           "403": {
-            "description": "Not a customer",
+            "description": "Not a customer, CUSTOMER_NOT_ACTIVE or CUSTOMER_FROZEN",
             "content": {
               "application/problem+json": {
                 "schema": {
