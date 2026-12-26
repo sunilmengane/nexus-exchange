@@ -117,3 +117,28 @@ export async function topUpByCard(
   const { status, redirectUrl } = topUpOutcomeSchema.parse(await res.json());
   return redirectUrl ? { status, redirectUrl } : { status };
 }
+
+const walletPaySchema = z.object({
+  status: z.enum(['PAID', 'SHORTFALL']),
+  shortfall: z.object({ amountMinor: z.string(), currency: z.string() }).optional(),
+});
+export type WalletPayOutcome = z.infer<typeof walletPaySchema>;
+
+/** C9-07 (M23): pays the transfer from the wallet (🔐); a shortfall comes back as SHORTFALL. */
+export async function payFromWallet(
+  transferId: string,
+  idempotencyKey: string,
+  stepUpToken?: string,
+): Promise<WalletPayOutcome> {
+  const res = await fetch('/api/wallet/pay', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'idempotency-key': idempotencyKey,
+      ...(stepUpToken ? { 'x-step-up-token': stepUpToken } : {}),
+    },
+    body: JSON.stringify({ transferId }),
+  });
+  if (!res.ok) throw await problemOf(res);
+  return walletPaySchema.parse(await res.json());
+}

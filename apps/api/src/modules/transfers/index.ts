@@ -26,6 +26,8 @@ export {
 } from './customer-queries';
 export { payTransferByCard, type PayTransferDeps } from './pay-transfer';
 export { advanceTransfer, type TransferPatch } from './advance';
+// C9-07: paying a transfer from the wallet.
+export { claimForWalletPayment, fundFromWallet, type WalletPaymentClaim } from './wallet-payment';
 export {
   handlePaymentEvent,
   onPaymentEvent,
