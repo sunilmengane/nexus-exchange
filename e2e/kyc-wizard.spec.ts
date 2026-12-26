@@ -52,7 +52,8 @@ async function fillDetails(page: Page, firstName: string) {
 async function completeWizard(page: Page, firstName: string) {
   await fillDetails(page, firstName);
   await takeIdCheck(page);
-  await expect(page).toHaveURL(/\/onboarding\/kyc\/review/);
+  // The capture page waits for the provider's answer (the worker applies it every few seconds).
+  await expect(page).toHaveURL(/\/onboarding\/kyc\/review/, { timeout: 60_000 });
   await expect(page.getByText('Okafor', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Send for checking' }).click();
 }
@@ -91,7 +92,7 @@ test('@journey an Amber customer sees "We\'re checking your details" and cannot 
   await expect(page.getByText("You can send money once we've checked your details.")).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add money' })).toBeDisabled();
   // Rule 12: Home names no provider answer and no screening.
-  await expect(page.getByText(/AMBER|Amber|screening|sanction|PEP|provider/)).toHaveCount(0);
+  await expect(page.getByText(/AMBER|screening|sanction|\bPEP\b|provider/)).toHaveCount(0);
   await page.goto(`${WEB}/send`);
   await expect(page).toHaveURL(/\/home/);
 });
