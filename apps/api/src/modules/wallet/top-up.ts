@@ -17,6 +17,7 @@
 import {
   AppError,
   checkTopUpCap,
+  walletCapSettingKey,
   withdrawableAfter,
   type Money,
   type WalletCurrency,
@@ -37,7 +38,7 @@ import { listVerifiedDomains } from '../tenancy';
 import type { TenantKeys } from '../../security';
 import { walletLimits } from './limits';
 import { findWallet, openWallet } from './wallets';
-import { insertWalletTx, lockWalletTx, moveWalletTx, outbox } from './wallet-tx';
+import { insertWalletTx, lockWalletTx, moveWalletTx, outbox, type WalletTx } from './wallet-tx';
 
 export interface TopUpDeps {
   readonly card?: CardPort;
@@ -164,6 +165,20 @@ export async function startTopUp(
   return { walletTxId: req.walletTxId, outcome };
 }
 
+/** Would crediting this top-up take the wallet past its tier cap (BR-WL-11)? */
+async function overCap(trx: Transaction<unknown>, tx: WalletTx): Promise<boolean> {
+  const profile = await sendingProfile(trx, tx.customerId);
+  const cap = await readSetting(trx, walletCapSettingKey(profile?.kycTier ?? null));
+  const capMinor = cap.currency === tx.currency ? cap.minor : 0n;
+  const account = await LedgerService.resolvePlatformAccount(trx, 'CUSTOMER_WALLET', {
+    currency: tx.currency,
+    tenantId: tx.tenantId,
+    customerId: tx.customerId,
+  });
+  const posted = (await LedgerService.balance(trx, account.id))?.postedMinor ?? 0n;
+  return posted + tx.amountMinor > capMinor;
+}
+
 /** The payment ended without money (07 §2): the top-up fails (OQ-285: expired or cancelled too). */
 export const FAILED_EVENTS: ReadonlySet<string> = new Set([
   'payment.failed',
@@ -199,21 +214,24 @@ export async function onTopUpPaymentEvent(
   if (!intent || intent.purpose !== 'WALLET_TOPUP') return;
   const tx = await lockWalletTx(trx, tenantId, intent.purposeId);
   if (!tx || tx.type !== 'TOPUP') return;
-  if (tx.status === 'FAILED' && event.event_type === 'payment.captured') {
-    // OQ-286: money taken for a top-up already failed. Never credited automatically: a persisted
-    // alert for Ops and reconciliation (the money waits in PAYIN_CLEARING), raised once.
+  // OQ-286: money taken for a top-up that cannot be credited. Never credited automatically: a
+  // persisted alert for Ops and reconciliation (the money waits in PAYIN_CLEARING), raised once.
+  const lateCapture = async (failed: typeof tx, reason: string) => {
     const { rows } = await sql<{ n: number }>`
       select count(*)::int as n from jobs.outbox_event
-      where aggregate_type = 'wallet_tx' and aggregate_id = ${tx.id}
+      where aggregate_type = 'wallet_tx' and aggregate_id = ${failed.id}
         and event_type = 'wallet_tx.late_capture'`.execute(trx);
-    if ((rows[0]?.n ?? 0) === 0) {
-      await outbox(trx, tx, 'wallet_tx.late_capture', {
-        paymentIntentId: intentId,
-        amountMinor: intent.amount.minor.toString(),
-        currency: intent.amount.currency,
-        provider: intent.provider,
-      });
-    }
+    if ((rows[0]?.n ?? 0) > 0) return;
+    await outbox(trx, failed, 'wallet_tx.late_capture', {
+      paymentIntentId: intentId,
+      amountMinor: intent.amount.minor.toString(),
+      currency: intent.amount.currency,
+      provider: intent.provider,
+      reason,
+    });
+  };
+  if (tx.status === 'FAILED' && event.event_type === 'payment.captured') {
+    await lateCapture(tx, 'TOP_UP_FAILED');
     return;
   }
   if (tx.status !== 'PENDING') return; // replayed, or already decided
@@ -227,6 +245,12 @@ export async function onTopUpPaymentEvent(
   if (intent.status !== 'CAPTURED' && intent.status !== 'SETTLED') return;
   if (intent.amount.minor !== tx.amountMinor || intent.amount.currency !== tx.currency) {
     throw new Error(`top-up ${tx.id}: the payment is not the amount of the top-up`);
+  }
+  // BR-WL-11 checked again: money that arrived meanwhile may have filled the cap (OQ-288).
+  if (await overCap(trx, tx)) {
+    const failed = await moveWalletTx(trx, tx, 'FAILED', { failureCode: 'WALLET_CAP_EXCEEDED' });
+    await lateCapture(failed, 'WALLET_CAP_EXCEEDED');
+    return;
   }
   const clearing = await LedgerService.resolvePlatformAccount(trx, 'PAYIN_CLEARING', {
     currency: tx.currency,
