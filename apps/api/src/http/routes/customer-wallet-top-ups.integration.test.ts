@@ -42,6 +42,7 @@ const SETTINGS: Record<string, unknown> = {
   'payin.card': true,
   'payin.credit': false,
   'limits.card_declines_block': 5,
+  'payments.card_unconfirmed_max_hours': 24,
 };
 
 function body(minor: bigint, pan = '4242424242424242') {
@@ -264,5 +265,71 @@ describe('POST /v1/customer/wallets/{ccy}/top-ups (C9-02, C9-08)', () => {
     } finally {
       walletOn = true;
     }
+  });
+
+  it('EC-PI-13 BR-WL-12 a credit card is refused for a top-up even where the tenant allows credit cards', async () => {
+    SETTINGS['payin.credit'] = true;
+    try {
+      const p = await addPerson(w, { customer: true });
+      const res = await topUp(p, body(1_000n, '5555555555554444'));
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as { code: string }).code).toBe('PAYMENT_METHOD_UNAVAILABLE');
+      expect((await walletOf(p)).postedMinor).toBe(0n);
+    } finally {
+      SETTINGS['payin.credit'] = false;
+    }
+  });
+
+  it('a top-up whose payment expired fails, and a capture arriving after that raises a persisted Ops alert', async () => {
+    const p = await addPerson(w, { customer: true });
+    const res = await topUp(p, body(3_000n));
+    const { walletTxId } = (await res.json()) as { walletTxId: string };
+    const { rows: intents } = await sql<{ id: string }>`
+      select id from payment.payment_intent where purpose_id = ${walletTxId}::uuid`.execute(
+      w.admin,
+    );
+    const intentId = intents[0]?.id ?? '';
+    // The expiry is applied first (events can arrive out of order).
+    await w.platformDb.transaction().execute(async (trx) => {
+      await sql`select set_config('app.actor_type', 'SYSTEM', true)`.execute(trx);
+      await onTopUpPaymentEvent(trx, {
+        event_type: 'payment.expired',
+        tenant_id: w.tenant,
+        payload: { paymentIntentId: intentId, purpose: 'WALLET_TOPUP', purposeId: walletTxId },
+      });
+    });
+    expect((await txs(p)).map((r) => r.status)).toEqual(['FAILED']);
+    await drainPaymentEvents(); // the real payment.captured: too late
+    expect((await walletOf(p)).postedMinor).toBe(0n);
+    const { rows } = await sql<{ event_type: string; payload: Record<string, unknown> }>`
+      select event_type, payload from jobs.outbox_event
+      where aggregate_id = ${walletTxId} and event_type = 'wallet_tx.late_capture'`.execute(
+      w.admin,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.payload).toMatchObject({ paymentIntentId: intentId, amountMinor: '3000' });
+  });
+
+  it('a top-up stuck PENDING past payments.card_unconfirmed_max_hours no longer eats cap headroom', async () => {
+    const p = await addPerson(w, { customer: true });
+    await topUp(p, body(1_000n, '4000000000000002')); // opens the wallet
+    await drainPaymentEvents(); // and fails
+    const { wallet } = await walletOf(p);
+    await w.admin.transaction().execute(async (trx) => {
+      await sql`set local session_replication_role = replica`.execute(trx);
+      for (const [minor, age] of [
+        [40_000n, '25 hours'],
+        [2_000n, '1 hour'],
+      ] as const) {
+        await sql`insert into wallet.wallet_tx (tenant_id, customer_id, wallet_id, type, status,
+            amount_minor, currency, method, created_at)
+          values (${p.tenant}::uuid, ${p.customer}::uuid, ${wallet?.id}::uuid, 'TOPUP', 'PENDING',
+            ${minor}, 'GBP', 'CARD', now() - ${age}::interval)`.execute(trx);
+      }
+    });
+    const limits = await app.request('/v1/me/wallet/limits', { headers: bearer(p) });
+    expect(
+      ((await limits.json()) as { pending: { amountMinor: string } }).pending.amountMinor,
+    ).toBe('2000');
   });
 });
