@@ -7199,8 +7199,28 @@
               }
             }
           },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION: another sign-up for this email is finishing; the same code can be sent again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "422": {
             "description": "CODE_INVALID (also for an unknown sign-up), CODE_EXPIRED or CODE_LOCKED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PROVIDER_UNAVAILABLE: the login could not be finished; the same code can be sent again",
             "content": {
               "application/problem+json": {
                 "schema": {

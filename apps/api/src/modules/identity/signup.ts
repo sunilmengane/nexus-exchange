@@ -6,11 +6,15 @@
 //   signup()            counts the attempt (per IP and per email, 429 over the limits), checks the
 //                       form (phone, sending country, the Terms and Privacy notice in force, password
 //                       policy), expires stale sign-ups, then:
-//                       - new email: makes the Supabase login under a per-sign-up alias (before any
-//                         transaction), then the sign-up row and both codes in one transaction, and
-//                         sends the codes after the commit;
-//                       - email with an account: a decoy sign-up with the same two codes, sent to
-//                         nobody, and a note to the owner that someone tried (C2-01 AC3).
+//                       - the sign-up row is written and committed first (OQ-156), so a login made
+//                         next can always be found again from it;
+//                       - new email: makes the Supabase login under a per-sign-up alias (outside
+//                         any transaction), then fills in the row and makes both codes in one
+//                         transaction, and sends the codes after the commit;
+//                       - email with an account: a decoy sign-up with the same two codes. Its SMS
+//                         code goes to the phone given and verifies as usual (review A1, so the
+//                         phone tells nothing); its email code goes to nobody, so it can never
+//                         finish; the owner gets a note that someone tried (C2-01 AC3).
 //                       Both answer { signupId }; resend and verify then behave the same for both.
 //                       An unfinished sign-up never blocks a later one for the same email (OQ-145).
 //   verifySignupCode()  checks a code (the outcome is committed before any refusal, verifyOtp's
@@ -231,31 +235,44 @@ export async function signup(
   const expiresAt = new Date(
     now.getTime() + (await numberSetting(deps, 'security.signup_pending_hours')) * HOUR_MS,
   );
-  // The login is made outside any transaction (no network call while a lock is held), under an
-  // alias of this sign-up; it is removed again if the database step fails.
-  const authUserId = existing
-    ? null
-    : (await deps.authAdmin.createUser(pendingAlias(deps, tenantId, signupId), input.password)).id;
+  const real = existing === null;
+  // (5) The row first, committed (OQ-156): if the API stops right after making the login, the
+  // login is still found from the row (its alias comes from the sign-up id) and removed at expiry.
+  await withTenant(deps.db, ctx, async (trx) => {
+    await sql`
+      insert into identity.signup
+        (id, tenant_id, decoy, email_ci, phone_e164, customer_type, residence_country,
+         marketing_consent, legal_document_ids, auth_user_id, expires_at, created_at)
+      values (${signupId}::uuid, ${tenantId}::uuid, ${!real},
+              ${real ? email : null}, ${phone},
+              ${real ? input.type : null}, ${real ? input.residenceCountry : null},
+              ${real ? input.marketingConsent : null},
+              ${real ? [legal.terms.id, legal.privacy.id] : null}::uuid[],
+              null, ${expiresAt}, ${now})`.execute(trx);
+    await recordAudit(trx as Transaction<AuditDb>, ctx, meta, {
+      action: real ? 'auth.signup.started' : 'auth.signup.duplicate',
+      targetType: real ? 'signup' : 'account',
+      targetId: existing ?? signupId,
+      after: real ? { type: input.type, residenceCountry: input.residenceCountry } : { signupId },
+    });
+  });
+  let authUserId: string | null = null;
   try {
+    // (6) The login, outside any transaction (no network call while a lock is held), under an
+    // alias of this sign-up; it is removed again if a later step fails.
+    if (real) {
+      authUserId = (
+        await deps.authAdmin.createUser(pendingAlias(deps, tenantId, signupId), input.password)
+      ).id;
+    }
     const sends = await withTenant(deps.db, ctx, async (trx) => {
-      const real = existing === null;
-      await sql`
-        insert into identity.signup
-          (id, tenant_id, decoy, email_ci, phone_e164, customer_type, residence_country,
-           marketing_consent, legal_document_ids, auth_user_id, expires_at, created_at)
-        values (${signupId}::uuid, ${tenantId}::uuid, ${!real},
-                ${real ? email : null}, ${real ? phone : null},
-                ${real ? input.type : null}, ${real ? input.residenceCountry : null},
-                ${real ? input.marketingConsent : null},
-                ${real ? [legal.terms.id, legal.privacy.id] : null}::uuid[],
-                ${authUserId}::uuid, ${expiresAt}, ${now})`.execute(trx);
-      await recordAudit(trx as Transaction<AuditDb>, ctx, meta, {
-        action: real ? 'auth.signup.started' : 'auth.signup.duplicate',
-        targetType: real ? 'signup' : 'account',
-        targetId: existing ?? signupId,
-        after: real ? { type: input.type, residenceCountry: input.residenceCountry } : { signupId },
-      });
-      const to = real ? { email, phone } : null;
+      if (authUserId) {
+        await sql`update identity.signup set auth_user_id = ${authUserId}::uuid
+          where id = ${signupId}::uuid`.execute(trx);
+      }
+      // A decoy's SMS code goes to the phone given, like any other (review A1); its email code
+      // goes nowhere.
+      const to = { email: real ? email : null, phone };
       const out: (() => Promise<void>)[] = [];
       for (const channel of ['EMAIL', 'SMS'] as const) {
         const { send } = await issueOtp(
@@ -273,9 +290,21 @@ export async function signup(
     await sendAll(sends);
   } catch (error) {
     if (authUserId) await removeLogin(deps, authUserId, tenantId);
+    await closeFailed(deps, ctx, signupId);
     throw error;
   }
   return { signupId };
+}
+
+/** OQ-156: a sign-up whose later steps failed is closed, so it can never be finished. */
+async function closeFailed(deps: SignupDeps, ctx: TenantContext, signupId: string): Promise<void> {
+  await withTenant(deps.db, ctx, (trx) =>
+    sql`update identity.signup set status = 'EXPIRED'
+      where id = ${signupId}::uuid and status = 'PENDING'`.execute(trx),
+  ).catch((e: unknown) => {
+    // It expires by itself after security.signup_pending_hours.
+    logError('sign-up: could not close a failed sign-up', e, { signupId });
+  });
 }
 
 /** C2-01 AC3: the owner of an existing account hears that someone tried to sign up with it. */
@@ -299,17 +328,28 @@ async function tellOwner(deps: SignupDeps, tenantId: string, email: string): Pro
 
 /** OQ-145: pending sign-ups past their time expire; their logins are removed after the commit. */
 async function expireStale(deps: SignupDeps, ctx: TenantContext, now: Date): Promise<void> {
-  const logins = await withTenant(deps.db, ctx, async (trx) => {
-    const { rows } = await sql<{ auth_user_id: string | null }>`
+  const expired = await withTenant(deps.db, ctx, async (trx) => {
+    const { rows } = await sql<{ id: string; decoy: boolean; auth_user_id: string | null }>`
       update identity.signup set status = 'EXPIRED'
       where id in (select id from identity.signup
                    where tenant_id = ${ctx.tenantId}::uuid and status = 'PENDING'
                      and expires_at < ${now}
                    order by expires_at limit ${EXPIRE_BATCH} for update skip locked)
-      returning auth_user_id`.execute(trx);
-    return rows.map((r) => r.auth_user_id).filter((id): id is string => id !== null);
+      returning id, decoy, auth_user_id`.execute(trx);
+    return rows;
   });
-  for (const id of logins) await removeLogin(deps, id, ctx.tenantId);
+  for (const row of expired) {
+    if (row.auth_user_id) {
+      await removeLogin(deps, row.auth_user_id, ctx.tenantId);
+    } else if (!row.decoy) {
+      // OQ-156: the API stopped between making the login and filling in the row; the login is
+      // found by the alias the sign-up id gives it.
+      const login = await deps.authAdmin
+        .findUserIdByEmail(pendingAlias(deps, ctx.tenantId, row.id))
+        .catch(() => null);
+      if (login) await removeLogin(deps, login, ctx.tenantId);
+    }
+  }
 }
 
 interface SignupRow {
@@ -405,6 +445,17 @@ export async function verifySignupCode(
   }
 }
 
+/** Review A3: true when this login belongs to another sign-up that is still open. */
+async function loginInProgress(deps: SignupDeps, ctx: TenantContext, authUserId: string) {
+  return withTenant(deps.db, ctx, async (trx) => {
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from identity.signup
+      where auth_user_id = ${authUserId}::uuid and status = 'PENDING'
+        and expires_at > now()`.execute(trx);
+    return (rows[0]?.n ?? 0) > 0;
+  });
+}
+
 /** True when a user_account uses this login. */
 async function loginHasAccount(deps: SignupDeps, ctx: TenantContext, authUserId: string) {
   return withTenant(deps.db, ctx, async (trx) => {
@@ -432,21 +483,49 @@ async function completeSignup(
 ): Promise<void> {
   const tenantId = ctx.tenantId;
   const email = row.email_ci ?? '';
-  const authUserId = row.auth_user_id ?? '';
+  // Codes are made only after the login is filled in (OQ-156), so this is always set here.
+  if (!row.auth_user_id) throw new AppError('PROVIDER_UNAVAILABLE');
+  const authUserId = row.auth_user_id;
   const realAlias = loginAlias(tenantId, email, deps.aliasKey, deps.platformDomain);
+  const backToPending = (alert: string) =>
+    deps.authAdmin
+      .updateUserEmail(authUserId, pendingAlias(deps, tenantId, row.id))
+      .catch((e: unknown) =>
+        logError('sign-up: could not return a login to its pending alias', e, {
+          alert,
+          authUserId,
+          tenantId,
+        }),
+      );
   try {
     await deps.authAdmin.updateUserEmail(authUserId, realAlias);
   } catch (error) {
     if (!isTaken(error)) throw error;
-    // OQ-142: the real alias is taken. A login with no account is an orphan of an earlier failure:
-    // remove it and try again. One with an account means the email has finished signing up.
+    // OQ-142, OQ-157: the real alias is taken. Who holds it decides.
     const holder = await deps.authAdmin.findUserIdByEmail(realAlias);
-    if (holder && holder !== authUserId && !(await loginHasAccount(deps, ctx, holder))) {
+    if (holder === null) {
+      // Taken, yet no login has it: nothing to judge by, so give up nothing. The codes stay
+      // verified and the same code finishes the sign-up later (review A2).
+      logError('sign-up: the email alias is taken but no login holds it', error, {
+        alert: 'signup.alias_unresolved',
+        authUserId,
+        tenantId,
+      });
+      await backToPending('signup.alias_unresolved');
+      throw new AppError('PROVIDER_UNAVAILABLE');
+    }
+    if (holder !== authUserId) {
+      // A login with an account: the email has finished signing up.
+      if (await loginHasAccount(deps, ctx, holder)) {
+        await supersede(deps, ctx, row.id, authUserId);
+        return;
+      }
+      // Another sign-up still open is finishing with it (review A3): never delete it; this one
+      // can try again with the same code.
+      if (await loginInProgress(deps, ctx, holder)) throw new AppError('INVALID_STATE_TRANSITION');
+      // An orphan of an earlier failure: remove it and try again.
       await deps.authAdmin.deleteUser(holder);
       await deps.authAdmin.updateUserEmail(authUserId, realAlias);
-    } else if (holder !== authUserId) {
-      await supersede(deps, ctx, row.id, authUserId);
-      return;
     }
   }
 
@@ -492,15 +571,7 @@ async function completeSignup(
     if (superseded) await supersede(deps, ctx, row.id, authUserId);
   } catch (error) {
     // Put the login back under its pending alias, so the email's alias is free for a retry.
-    await deps.authAdmin
-      .updateUserEmail(authUserId, pendingAlias(deps, tenantId, row.id))
-      .catch((e: unknown) =>
-        logError('sign-up: could not return a login to its pending alias', e, {
-          alert: 'signup.orphan_auth_user',
-          authUserId,
-          tenantId,
-        }),
-      );
+    await backToPending('signup.orphan_auth_user');
     throw error;
   }
 }
@@ -568,10 +639,8 @@ export async function resendSignupCode(
     if (row?.status !== 'PENDING' || row.expires_at < now) return null;
     const progress = await progressOf(trx, row.id);
     if (input.channel === 'EMAIL' ? progress.emailVerified : progress.phoneVerified) return null;
-    const to =
-      row.decoy || !row.email_ci || !row.phone_e164
-        ? null
-        : { email: row.email_ci, phone: row.phone_e164 };
+    // A decoy's SMS code goes to the phone given (review A1); its email code goes nowhere.
+    const to = { email: row.decoy ? null : row.email_ci, phone: row.phone_e164 };
     const issued = await issueOtp(
       trx,
       { tenantId, signup: { id: row.id, to }, channel: input.channel, purpose: 'SIGNUP', meta },

@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(24);
+select plan(27);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -97,6 +97,25 @@ select throws_ok(
   $$ insert into identity.signup (id, tenant_id, decoy, expires_at)
      values (gen_random_uuid(), 'a0000000-0000-4000-8000-00000000000a', false, now()) $$,
   '23514', null, 'a real sign-up carries everything the account is made from'
+);
+select lives_ok(
+  $$ insert into identity.signup (id, tenant_id, decoy, phone_e164, expires_at)
+     values (gen_random_uuid(), 'a0000000-0000-4000-8000-00000000000a', true, '+447700900654',
+             now() + interval '1 day') $$,
+  'a decoy keeps the phone its SMS code goes to (review A1)'
+);
+select lives_ok(
+  $$ insert into identity.signup (id, tenant_id, decoy, email_ci, phone_e164, customer_type,
+       residence_country, marketing_consent, legal_document_ids, auth_user_id, expires_at)
+     values ('d0000000-0000-4000-8000-0000000000a3', 'a0000000-0000-4000-8000-00000000000a', false,
+       'a3@test.invalid', '+447700900123', 'INDIVIDUAL', 'GB', false, '{}', null,
+       now() + interval '1 day') $$,
+  'a real sign-up is written before its login is made (OQ-156)'
+);
+select lives_ok(
+  $$ update identity.signup set auth_user_id = 'e0000000-0000-4000-8000-0000000000a3'
+     where id = 'd0000000-0000-4000-8000-0000000000a3' $$,
+  'and gets the login''s id once it exists'
 );
 select is(
   identity.activate_customer_account('f0000000-0000-4000-8000-0000000000a1', 0,
