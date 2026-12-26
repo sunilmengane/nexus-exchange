@@ -57,7 +57,27 @@ const PEOPLE = {
     'TENANT_STAFF',
     null,
   ],
+  // Review Focus 4 (P9-04): signed up, ID check not finished or waiting for a person.
+  registered: [
+    'e7000000-0000-4000-8000-000000000005',
+    'f7000000-0000-4000-8000-000000000005',
+    TENANT_A,
+    'CUSTOMER',
+    'c7000000-0000-4000-8000-000000000005',
+  ],
+  pending: [
+    'e7000000-0000-4000-8000-000000000006',
+    'f7000000-0000-4000-8000-000000000006',
+    TENANT_A,
+    'CUSTOMER',
+    'c7000000-0000-4000-8000-000000000006',
+  ],
 } as const;
+/** Customer status by person; everyone else is ACTIVE. */
+const STATUS: Partial<Record<keyof typeof PEOPLE, string>> = {
+  registered: 'REGISTERED',
+  pending: 'KYC_PENDING_REVIEW',
+};
 
 const provider = envKeyProvider(randomBytes(32).toString('base64'));
 let admin: Kysely<unknown>;
@@ -110,14 +130,15 @@ beforeAll(async () => {
     await admin.transaction().execute((trx) => ensureTenantDataKey(trx, provider, id));
   }
   let ref = 97001;
-  for (const [authUser, account, tenant, actorType, customer] of Object.values(PEOPLE)) {
+  for (const [who, [authUser, account, tenant, actorType, customer]] of Object.entries(PEOPLE)) {
     const email = `${account}@test.invalid`;
     await sql`insert into auth.users (id, email) values (${authUser}, ${email})`.execute(admin);
     await sql`insert into identity.user_account (id, auth_user_id, actor_type, tenant_id, email_ci)
               values (${account}, ${authUser}, ${actorType}, ${tenant}, ${email})`.execute(admin);
     if (customer) {
       await sql`insert into customer.customer (id, tenant_id, type, status, customer_ref, kyc_tier)
-                values (${customer}, ${tenant}, 'INDIVIDUAL', 'ACTIVE', ${`CUS-${ref++}`}, 'T2')`.execute(
+                values (${customer}, ${tenant}, 'INDIVIDUAL',
+                        ${STATUS[who as keyof typeof PEOPLE] ?? 'ACTIVE'}, ${`CUS-${ref++}`}, 'T2')`.execute(
         admin,
       );
       await sql`insert into customer.customer_user (customer_id, user_id, tenant_id)
@@ -292,6 +313,47 @@ describe('adding a recipient (C6-02)', () => {
     expect(res.status).toBe(200);
     const { data } = (await res.json()) as { data: { code: string; name: string }[] };
     expect(data).toContainEqual({ code: '058', name: 'GTBank' });
+  });
+
+  it('Review Focus 4: a REGISTERED or KYC_PENDING_REVIEW customer gets CUSTOMER_NOT_ACTIVE: no name enquiry, no step-up code, nothing saved', async () => {
+    autoStepUp = false;
+    try {
+      for (const who of [PEOPLE.registered, PEOPLE.pending]) {
+        const sentBefore = stepUpSent.length;
+        const check = await post(who[0], '/v1/customer/recipients/name-enquiry', {
+          country: 'NG',
+          bankCode: '058',
+          accountNumber: account,
+        });
+        expect([check.status, ((await check.json()) as { code: string }).code]).toEqual([
+          403,
+          'CUSTOMER_NOT_ACTIVE',
+        ]);
+        const add = await post(
+          who[0],
+          '/v1/customer/recipients',
+          {
+            country: 'NG',
+            bankCode: '058',
+            accountNumber: account,
+            firstName: 'Mama',
+            lastName: 'Adebayo',
+            relationship: 'FAMILY',
+          },
+          `it-rf4-${who[4]}`,
+        );
+        expect([add.status, ((await add.json()) as { code: string }).code]).toEqual([
+          403,
+          'CUSTOMER_NOT_ACTIVE',
+        ]);
+        expect(stepUpSent.length).toBe(sentBefore);
+        const { rows } =
+          await sql`select 1 from recipient.recipient where customer_id = ${who[4]}`.execute(admin);
+        expect(rows).toHaveLength(0);
+      }
+    } finally {
+      autoStepUp = true;
+    }
   });
 
   it('BR-RC-02/03: the name enquiry checks the number first, then returns the bank’s name', async () => {

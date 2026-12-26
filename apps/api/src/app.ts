@@ -34,6 +34,7 @@ import { registerSignupRoutes, type SignupRouteDeps } from './http/routes/me-sig
 import { registerPublicLegalRoutes, type PublicLegalDeps } from './http/routes/public-legal';
 import { registerStepUpRoutes, type StepUpRouteDeps } from './http/routes/step-up';
 import { registerMockCardRoutes, type MockCardRouteDeps } from './http/routes/mock-card';
+import { registerMockKycRoutes, type MockKycRouteDeps } from './http/routes/mock-kyc';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
 import { registerTenantTransferRoutes } from './http/routes/tenant-transfers';
 import {
@@ -61,6 +62,8 @@ export interface AppDeps {
   cards?: CardRouteDeps;
   /** Dev/UAT only: the mock card acquirer's hosted fields and 3-D Secure page (C8-02, 12 §6). */
   mockCard?: MockCardRouteDeps;
+  /** P9-01: the mock ID provider's "complete" call (mock mode only). */
+  mockKyc?: MockKycRouteDeps;
   /** /v1/customer/* (C6-01): auth, the app_user pool and the keyring. Without it the routes still
    *  exist (and are in the contract) but refuse every request with 401. */
   customer?: CustomerRouteDeps;
@@ -150,6 +153,7 @@ export function createApp(deps: AppDeps = {}) {
   // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).
   if (deps.worker) registerJobRoutes(app, deps.worker);
   if (deps.mockCard) registerMockCardRoutes(app, deps.mockCard);
+  if (deps.mockKyc) registerMockKycRoutes(app, deps.mockKyc);
 
   app.notFound((c) => problem(c, new AppError('NOT_FOUND')));
   app.onError((error, c) => {
