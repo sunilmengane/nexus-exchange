@@ -23,10 +23,15 @@ export type KycApplicantStatus = (typeof KYC_APPLICANT_STATUSES)[number];
 
 /**
  * Review Focus 3: the only states in which a provider result is still taken. IN_PROGRESS keeps the
- * result for the decision at submit; SUBMITTED is decided at once. Any later state is a decision
+ * result for the decision at submit; SUBMITTED is decided at once; INFO_REQUESTED stores the answer
+ * to the new evidence for the decision at resubmit (OQ-215). Any later state is a decision
  * (automatic or a person's) or waits for a person, and a late or repeated webhook changes nothing.
  */
-export const KYC_RESULT_OPEN_STATUSES: readonly KycApplicantStatus[] = ['IN_PROGRESS', 'SUBMITTED'];
+export const KYC_RESULT_OPEN_STATUSES: readonly KycApplicantStatus[] = [
+  'IN_PROGRESS',
+  'SUBMITTED',
+  'INFO_REQUESTED',
+];
 
 export function acceptsProviderResult(status: KycApplicantStatus): boolean {
   return KYC_RESULT_OPEN_STATUSES.includes(status);

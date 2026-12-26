@@ -7,7 +7,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(42);
+select plan(43);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -135,6 +135,22 @@ select results_eq(
   $$ select result is null and result_at is null and cardinality(reject_labels) = 0
      from kyc.applicant where id = 'd0000000-0000-4000-8000-0000000000a2' $$,
   array[true], 'back from an information request (INFO_REQUESTED -> SUBMITTED) the earlier result is cleared'
+);
+-- Review fix: the provider's answer to the information request often comes before the customer
+-- resubmits. A result newer than the request is kept for the decision at resubmit.
+update kyc.applicant set status = 'PENDING_REVIEW', version = version + 1
+  where id = 'd0000000-0000-4000-8000-0000000000a2';
+update kyc.applicant set status = 'INFO_REQUESTED', version = version + 1
+  where id = 'd0000000-0000-4000-8000-0000000000a2';
+update kyc.applicant_history set at = now() - interval '1 hour'
+  where applicant_id = 'd0000000-0000-4000-8000-0000000000a2' and to_status = 'INFO_REQUESTED';
+update kyc.applicant set result = 'RED', result_at = now(), version = version + 1
+  where id = 'd0000000-0000-4000-8000-0000000000a2';
+update kyc.applicant set status = 'SUBMITTED', version = version + 1
+  where id = 'd0000000-0000-4000-8000-0000000000a2';
+select results_eq(
+  $$ select result from kyc.applicant where id = 'd0000000-0000-4000-8000-0000000000a2' $$,
+  array['RED'], 'a result that came after the information request is kept at resubmit'
 );
 update kyc.applicant set result = 'GREEN', result_at = now(), version = version + 1
   where id = 'd0000000-0000-4000-8000-0000000000a2';
