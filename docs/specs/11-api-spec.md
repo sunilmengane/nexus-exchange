@@ -92,9 +92,9 @@ The OpenAPI 3.1 document `packages/api-contract/openapi.json` is **generated** f
 | POST | `/customer/wallets/{ccy}/top-ups` 🔐 | |
 | POST | `/customer/wallets/convert` 🔐 | quote + execute |
 | POST | `/customer/wallets/{ccy}/withdrawals` 🔐 | |
-| GET | `/customer/wallets/{ccy}/transactions` | |
+| GET | `/customer/wallets/{ccy}/transactions?cursor&limit` | C9-05: ledger movements, newest first |
 | **Statements/notifications/support** | | |
-| GET | `/customer/statements?month=2026-11` (PDF/CSV) | |
+| GET | `/customer/statements?month=2026-11&format=json\|csv` | C9-05, C12-01: from the ledger, London month; PDF not built (OQ-270) |
 | GET/POST | `/customer/notifications`, `/customer/notifications/{id}/read` | |
 | GET/POST | `/customer/tickets`, `/customer/tickets/{id}/messages` | |
 | POST | `/customer/complaints` | |
