@@ -55,6 +55,8 @@ export const ERRORS = define({
   CUSTOMER_FROZEN: { status: 403, title: 'Account needs attention' },
   KYC_TIER_INSUFFICIENT: { status: 403, title: 'Verification level too low' },
   LIMIT_EXCEEDED: { status: 422, title: 'Limit exceeded' },
+  /** P9-04 · OQ-182: no tier cap is set in the transfer's currency, so it is refused (fail closed). */
+  LIMIT_NOT_CONFIGURED: { status: 422, title: 'No limit is set for this currency' },
   AMOUNT_BELOW_MIN: { status: 422, title: 'Amount below the minimum' },
   AMOUNT_ABOVE_MAX: { status: 422, title: 'Amount above the maximum' },
   CORRIDOR_DISABLED: { status: 422, title: 'Corridor not available' },
