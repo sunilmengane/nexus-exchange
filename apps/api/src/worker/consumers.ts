@@ -56,7 +56,11 @@ import {
   type RefundJobDeps,
   transferNoticeFacts,
 } from '../modules/transfers';
-import { accountContactForMessage } from '../modules/identity';
+import {
+  PASSWORD_RESET_REQUESTED,
+  accountContactForMessage,
+  resetLinkEmail,
+} from '../modules/identity';
 import { tenantBrandName } from '../modules/tenancy';
 import {
   failUnsentNotices,
@@ -663,6 +667,55 @@ export function transferNoticeConsumer(deps: {
   };
 }
 
+/**
+ * C2-05 (OQ-194): the forgot-password link email, sent by the worker so the request answers the same
+ * for every email address whether the provider is up or not. The link is re-checked first (a used,
+ * replaced or expired link is not sent); the reference is deterministic, so a retry after a timeout
+ * cannot send two different links. A send failure fails the run and the queue tries again; after the
+ * last attempt the dead letter alerts (ids only).
+ */
+export function passwordResetLinkConsumer(deps: {
+  messaging: () => MessagingPorts;
+  /** OTP_CODE_KEY: the link token is derived from it (resetLinkToken). */
+  codeKey: () => string | undefined;
+  /** CUSTOMER_WEB_URL. */
+  webUrl: () => string | undefined;
+  now?: () => Date;
+  sendTimeoutMs?: number;
+}): RunConsumer {
+  return {
+    name: 'identity.password-reset-link',
+    queue: 'q_notifications',
+    eventTypes: [PASSWORD_RESET_REQUESTED],
+    run: async (event, db) => {
+      const codeKey = deps.codeKey();
+      const webUrl = deps.webUrl();
+      if (!codeKey || !webUrl) throw new Error('OTP_CODE_KEY and CUSTOMER_WEB_URL are required');
+      const resetId = String(event.payload['resetId'] ?? event.aggregate_id);
+      const message = await withPlatform(db, { actorType: 'SYSTEM', actorId: null }, (trx) =>
+        resetLinkEmail(trx, resetId, { codeKey, webUrl, ...(deps.now ? { now: deps.now } : {}) }),
+      );
+      if (!message) return;
+      await sendWithin(
+        deps.messaging().email.send(message),
+        deps.sendTimeoutMs ?? NOTICE_SEND_TIMEOUT_MS,
+      );
+    },
+    onDeadLetter: async (event) => {
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          msg: 'forgot-password link not sent',
+          alert: 'auth.password_reset.link_failed',
+          tenantId: event.tenant_id,
+          resetId: event.aggregate_id,
+          eventId: event.event_id,
+        }),
+      );
+    },
+  };
+}
+
 // The mock trade book lives as long as the worker instance.
 let workerTrades: FxTradePort | undefined;
 
@@ -746,4 +799,9 @@ export const consumers: readonly Consumer[] = [
   unmatchedRefundConsumer({ card: cardFromEnv }),
   transferNoticeConsumer({ messaging: messagingFromEnv }),
   kycWebhookConsumer({ provider: MOCK_KYC_PROVIDER, kyc: kycFromEnv, documents: documentsFromEnv }),
+  passwordResetLinkConsumer({
+    messaging: messagingFromEnv,
+    codeKey: () => process.env.OTP_CODE_KEY,
+    webUrl: () => process.env.CUSTOMER_WEB_URL,
+  }),
 ];

@@ -1,7 +1,7 @@
 /**
  * Module boundaries (08 §3-4, CLAUDE.md rule 13). Runs in `pnpm lint`.
- * The service-client rule (only packages/db/admin, G-SB-04) is added with the first story that
- * creates the Supabase service client; packages/db does not create one yet.
+ * The service-client rule (G-SB-04): only packages/db/admin talks to Supabase with the service key,
+ * and only the API's wiring (apps/api/src/index.ts) may import it (C2-05).
  */
 module.exports = {
   forbidden: [
@@ -61,6 +61,15 @@ module.exports = {
         ],
       },
       to: { path: '^packages/db/src/platform\\.ts$' },
+    },
+    {
+      name: 'service-client-only-in-api-wiring',
+      comment:
+        'The Supabase service (admin) client, @nexus/db/admin, only in the API entry point, which ' +
+        'hands narrow functions (setPassword) to the modules (G-SB-04, C2-05).',
+      severity: 'error',
+      from: { pathNot: ['^packages/db/', '^apps/api/src/index\\.ts$'] },
+      to: { path: '^packages/db/src/admin\\.ts$' },
     },
   ],
   options: {

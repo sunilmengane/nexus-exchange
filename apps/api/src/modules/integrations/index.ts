@@ -120,3 +120,6 @@ export {
   type KycPort,
   type KycResult,
 } from './ports/kyc';
+export { breachedPasswordPort } from './breached-password';
+export { mockBreachedPassword } from './mocks/mock-breached-password';
+export type { BreachedPasswordPort } from './ports/breached-password';
