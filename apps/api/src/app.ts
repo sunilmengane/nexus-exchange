@@ -26,6 +26,10 @@ import { registerCustomerBusinessRoutes } from './http/routes/customer-business'
 import { registerCustomerBusinessStepRoutes } from './http/routes/customer-business-steps';
 import { registerMockStorageRoutes } from './http/routes/mock-storage';
 import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
+import {
+  registerPasswordResetRoutes,
+  type PasswordResetRouteDeps,
+} from './http/routes/me-password-reset';
 import { registerSignupRoutes, type SignupRouteDeps } from './http/routes/me-signup';
 import { registerPublicLegalRoutes, type PublicLegalDeps } from './http/routes/public-legal';
 import { registerStepUpRoutes, type StepUpRouteDeps } from './http/routes/step-up';
@@ -71,6 +75,8 @@ export interface AppDeps {
   signup?: SignupRouteDeps;
   /** GET /v1/public/legal/{type} (C2-01); without it every type is 404. */
   publicLegal?: PublicLegalDeps;
+  /** POST /v1/me/password-reset* (C2-05); without it the request answers 202 and does nothing. */
+  passwordReset?: PasswordResetRouteDeps;
   /** POST /v1/me/step-up/{challengeId}/verify (P1-03); without it the route refuses every request with 401. */
   stepUp?: StepUpRouteDeps;
   /** Supabase Auth Send Email / Send SMS hooks (P22-04); without them both answer 401. */
@@ -131,6 +137,7 @@ export function createApp(deps: AppDeps = {}) {
   registerCustomerLoginRoute(app, deps.customerLogin);
   registerSignupRoutes(app, deps.signup);
   registerPublicLegalRoutes(app, deps.publicLegal);
+  registerPasswordResetRoutes(app, deps.passwordReset);
   registerStepUpRoutes(app, deps.stepUp);
   registerCustomerAccountRoutes(app, deps.account);
   registerCustomerSessionRoutes(app, deps.account);

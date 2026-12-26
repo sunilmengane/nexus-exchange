@@ -12,8 +12,8 @@ export interface AuthMiddlewareOptions {
   /** Default '/login/two-step'. */
   readonly twoStepPath?: string;
   /**
-   * Pages anyone may open, with or without a session (C2-01 sign-up). Each covers itself and the
-   * pages under it (`/signup` covers `/signup/two-step`, not `/signupx`).
+   * Pages anyone may open, with or without a session (C2-01 sign-up, C2-05 forgot password). Whole
+   * path segments: '/a' covers '/a' and '/a/b', never '/ab' (`/signup` covers `/signup/two-step`).
    */
   readonly publicPaths?: readonly string[];
 }
