@@ -556,6 +556,48 @@ describe('tiers and limits (P9-04, 06 §6.1)', () => {
     expect(await ada.json()).toMatchObject({ used: { amountMinor: '0', currency: 'USD' } });
   });
 
+  it('review fix: two transfers at once where only one fits under the cap: exactly one is created', async () => {
+    // Kemi has $400 left in 30 days; two $300 transfers race.
+    const [q1, q2] = [await indicative('30000', KEMI), await indicative('30000', KEMI)];
+    const results = await Promise.all([
+      post(KEMI, '/v1/customer/transfers', kemiOrder(q1), key()),
+      post(KEMI, '/v1/customer/transfers', kemiOrder(q2), key()),
+    ]);
+    const statuses = results.map((r) => r.status).sort();
+    expect(statuses).toEqual([201, 422]);
+    const refused = results.find((r) => r.status === 422);
+    expect(await refused?.json()).toMatchObject({
+      code: 'LIMIT_EXCEEDED',
+      limitWindow: 'ROLLING_30_DAYS',
+    });
+  });
+
+  it('review fix (OQ-182): a transfer in a currency with no cap configured is refused, fail closed', async () => {
+    const saved = { ...SETTINGS };
+    const gbp = (minor: bigint): Money => ({ minor, currency: 'GBP' });
+    // The caps are in GBP; the corridor sends USD.
+    SETTINGS['kyc.tier2'] = gbp(100_000n);
+    SETTINGS['kyc.tier2_per_transfer'] = gbp(2_500_000n);
+    SETTINGS['kyc.tier2_yearly'] = gbp(10_000_000n);
+    try {
+      const quoteId = await indicative('1000', PEOPLE.ada[0]);
+      const res = await post(
+        PEOPLE.ada[0],
+        '/v1/customer/transfers',
+        order(quoteId, { recipientId: AUNTY }),
+        key(),
+      );
+      expect([res.status, await codeOf(res)]).toEqual([422, 'LIMIT_NOT_CONFIGURED']);
+      const made =
+        await sql`select 1 from transfer.transfer where customer_id = ${PEOPLE.ada[3]}`.execute(
+          admin,
+        );
+      expect(made.rows).toHaveLength(0);
+    } finally {
+      Object.assign(SETTINGS, saved);
+    }
+  });
+
   it('Review Focus 4: a REGISTERED or KYC_PENDING_REVIEW customer gets CUSTOMER_NOT_ACTIVE from the transfer route, and nothing is created', async () => {
     for (const who of [PEOPLE.registered, PEOPLE.pending]) {
       // The quote route refuses them, so they priced it while still active (a status that changed

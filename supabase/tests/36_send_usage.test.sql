@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(11);
+select plan(13);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -72,6 +72,8 @@ select is(pg_temp.usage('c0000000-0000-4000-8000-0000000000c3'), '0/0'::text,
   'a customer asking for another customer reads 0'::text);
 select is((select count(*)::int from transfer.transfer), 4,
   'RLS still shows the customer only their own transfers');
+select lives_ok($$ select transfer.lock_send_usage('c0000000-0000-4000-8000-0000000000c1') $$,
+  'a customer takes the usage lock of their own person before a transfer');
 
 select set_config('app.actor_type', 'TENANT_STAFF', true);
 select set_config('app.customer_id', '', true);
@@ -87,8 +89,10 @@ select is(pg_temp.usage('c0000000-0000-4000-8000-0000000000c2'), '80000/100000':
   'the same person reads the same usage from the other tenant'::text);
 
 select set_config('app.tenant_id', '', true);
-select is(pg_temp.usage('c0000000-0000-4000-8000-0000000000c2'), '0/0'::text,
-  'no tenant context reads 0'::text);
+select throws_ok($$ select pg_temp.usage('c0000000-0000-4000-8000-0000000000c2') $$, '42501', null,
+  'review fix: no tenant context is refused, never read as 0');
+select throws_ok($$ select transfer.lock_send_usage('c0000000-0000-4000-8000-0000000000c2') $$,
+  '42501', null, 'and so is the usage lock');
 
 reset role;
 select has_index('transfer', 'transfer', 'transfer_customer_usage',
