@@ -41,6 +41,7 @@ const SETTINGS: Record<string, unknown> = {
   'payin.card': true,
   'payin.credit': false,
   'limits.card_declines_block': 5,
+  'payments.card_unconfirmed_max_hours': 24,
 };
 
 type PayResult = {
