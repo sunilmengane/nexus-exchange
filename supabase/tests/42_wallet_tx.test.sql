@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(19);
+select plan(21);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a8000000-0000-4000-8000-00000000000a', 'w8-brand-a', 'A', 'A', 'GB'),
@@ -141,6 +141,22 @@ select throws_ok(
   $$ delete from wallet.wallet_tx where id = 'e8000000-0000-4000-8000-0000000000b1' $$,
   '42501', null, 'wallet transactions are never deleted'
 );
+
+-- OQ-288: the worker reads a wallet account's posted balance to check the cap again, through one
+-- narrow door (app_platform has no select on ledger.balance).
+grant app_platform to postgres;
+set local role app_platform;
+select is(
+  ledger.platform_wallet_posted((select ledger_account_id from wallet.wallet where id = 'd8000000-0000-4000-8000-00000000000a')),
+  0::bigint, 'the worker reads a wallet account''s posted balance (0: nothing posted yet)'
+);
+reset role;
+set local role app_user;
+select throws_ok(
+  $$ select ledger.platform_wallet_posted(gen_random_uuid()) $$,
+  '42501', null, 'only the worker may use that door'
+);
+reset role;
 
 select * from finish();
 rollback;

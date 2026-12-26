@@ -187,3 +187,18 @@ insert into jobs.event_route (event_type, queue) values
   ('payment.expired', 'q_transfer_steps'),
   ('payment.cancelled', 'q_transfer_steps')
 on conflict do nothing;
+
+-- 6. BR-WL-11 is checked again when a card capture arrives (C9-02 re-check, OQ-288): the worker
+--    (app_platform, which has no select on ledger.balance) reads the posted balance of one
+--    CUSTOMER_WALLET account through this door. The amount only; any other account answers 0.
+create function ledger.platform_wallet_posted(p_account uuid) returns bigint
+language sql stable security definer set search_path = '' as $$
+  select coalesce((
+    select b.posted_minor from ledger.balance b
+    join ledger.account a on a.id = b.account_id
+    where b.account_id = p_account and a.purpose = 'CUSTOMER_WALLET'), 0)::bigint
+$$;
+comment on function ledger.platform_wallet_posted(uuid) is
+  'Platform work only: the posted balance of a CUSTOMER_WALLET account (C9-02, BR-WL-11).';
+revoke execute on function ledger.platform_wallet_posted(uuid) from public, anon, authenticated;
+grant execute on function ledger.platform_wallet_posted(uuid) to app_platform;
