@@ -175,7 +175,7 @@ async function overCap(trx: Transaction<unknown>, tx: WalletTx): Promise<boolean
     tenantId: tx.tenantId,
     customerId: tx.customerId,
   });
-  const posted = (await LedgerService.balance(trx, account.id))?.postedMinor ?? 0n;
+  const posted = await LedgerService.platformWalletPosted(trx, account.id);
   return posted + tx.amountMinor > capMinor;
 }
 

@@ -564,6 +564,13 @@ async function platformAccountMovements<DB>(
   }));
 }
 
+/** Platform work only: the posted balance of a customer's wallet account (C9-02, BR-WL-11). */
+async function platformWalletPosted<DB>(trx: Transaction<DB>, accountId: string): Promise<bigint> {
+  const { rows } = await sql<{ posted: string }>`
+    select ledger.platform_wallet_posted(${accountId}::uuid)::text as posted`.execute(trx);
+  return BigInt(rows[0]?.posted ?? '0');
+}
+
 /** Platform work only: debits less credits on a PLATFORM account up to a value date. */
 async function platformAccountPosition<DB>(
   trx: Transaction<DB>,
@@ -599,6 +606,7 @@ export const LedgerService = {
   platformAccountMovements,
   platformAccountParties,
   platformAccountPosition,
+  platformWalletPosted,
   referenceTotal,
   journalByKey,
   journalEntries,
