@@ -94,7 +94,7 @@ async function askForProofOfAddress(browser: Browser, applicantId: string) {
   await context.close();
 }
 
-/** Uploads a fake PDF for the first open document on /profile/documents. */
+/** Uploads a fake PDF for the only open document on /profile/documents; the page then refreshes. */
 async function uploadOnDocumentsPage(page: Page, document: string) {
   await expect(page).toHaveURL(/\/profile\/documents/);
   await page.getByLabel(`Choose a file: ${document}`).setInputFiles({
@@ -104,7 +104,8 @@ async function uploadOnDocumentsPage(page: Page, document: string) {
   });
   await page.getByLabel('Date on the document').first().fill(new Date().toISOString().slice(0, 10));
   await page.getByRole('button', { name: 'Upload' }).first().click();
-  await expect(page.getByText('Received. Thank you.')).toBeVisible(WAIT);
+  // Done: the page refreshes without the task (its card, and its "Received" line, go with it).
+  await expect(page.getByText("There's nothing we need from you right now.")).toBeVisible(WAIT);
 }
 
 test('@journey C3-04 a reviewer asks for proof of address; the customer sends it; it is back with a person', async ({
@@ -129,8 +130,6 @@ test('@journey C3-04 a reviewer asks for proof of address; the customer sends it
 
   // The answer goes back to a person (OQ-224), never to the automatic decision.
   await applicantReaches(who.email, 'PENDING_REVIEW');
-  await page.goto(`${WEB}/profile/documents`);
-  await expect(page.getByText("There's nothing we need from you right now.")).toBeVisible();
 });
 
 test('@journey C3-02 a verified customer asks to raise their limit and is asked for documents', async ({
@@ -151,6 +150,8 @@ test('@journey C3-02 a verified customer asks to raise their limit and is asked 
   await expect(page).toHaveURL(/\/profile\/documents/, WAIT);
   await expect(page.getByRole('region', { name: 'Proof of address' })).toBeVisible();
   await page.goto(`${WEB}/profile/limits`);
-  await expect(page.getByText('Send the documents we asked for to finish your request.')).toBeVisible();
+  await expect(
+    page.getByText('Send the documents we asked for to finish your request.'),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Raise my limit' })).toHaveCount(0);
 });
