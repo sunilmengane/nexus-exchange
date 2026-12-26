@@ -11,12 +11,20 @@ export interface AuthMiddlewareOptions {
   readonly loginPath?: string;
   /** Default '/login/two-step'. */
   readonly twoStepPath?: string;
+  /**
+   * C2-05: pages anyone may open, signed in or not (forgot password). Whole path segments: '/a'
+   * covers '/a' and '/a/b', never '/ab'.
+   */
+  readonly publicPaths?: readonly string[];
 }
 
 export function createAuthMiddleware({
   loginPath = '/login',
   twoStepPath = '/login/two-step',
+  publicPaths = [],
 }: AuthMiddlewareOptions = {}) {
+  const isPublic = (path: string) =>
+    publicPaths.some((p) => path === p || path.startsWith(`${p}/`));
   return async function authMiddleware(request: NextRequest): Promise<NextResponse> {
     const { url, key } = supabaseConfig();
     let response = NextResponse.next({ request });
@@ -44,6 +52,7 @@ export function createAuthMiddleware({
       return res;
     };
 
+    if (isPublic(path)) return response;
     if (!user) {
       return path === loginPath
         ? response

@@ -141,6 +141,17 @@ export const SETTINGS = {
   // long asking again reuses the open challenge instead of sending a second code.
   'security.stepup_max_challenges_per_hour': whole('int', 10, { min: 3, max: 30 }),
   'security.stepup_reuse_window_seconds': whole('int', 60, { min: 10, max: 300 }),
+  // C2-01 (BR-SE-02): one-time codes for sign-up and password reset: valid 10 minutes, 5 tries,
+  // resend after 60 s, at most 5 an hour per person and channel (guessing across resends). The
+  // guard rails are ours (OQ-110).
+  'security.otp_ttl_seconds': whole('int', 600, { min: 120, max: 1800 }),
+  'security.otp_max_attempts': whole('int', 5, { min: 3, max: 10 }),
+  'security.otp_resend_seconds': whole('int', 60, { min: 30, max: 300 }),
+  'security.otp_max_per_hour': whole('int', 5, { min: 3, max: 20 }),
+  // C2-05 (BR-AML-16 [CONFIG], Placeholders): after a security change, transfers are capped at
+  // security.ato_limit for security.ato_hours.
+  'security.ato_hours': whole('int', 24, { min: 1, max: 168 }),
+  'security.ato_limit': gbp(50_000n),
   // 2.8 Notifications
   'notify.email': bool(true),
   'notify.sms': bool(true),

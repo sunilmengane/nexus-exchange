@@ -25,3 +25,49 @@ export {
   type VerifyOutcome,
 } from './step-up';
 export { platformStaffHolds } from './platform-staff';
+export {
+  endAllMySessions,
+  endMySession,
+  listMySessions,
+  type CustomerSession,
+} from './customer-sessions';
+export type { DeviceType } from './session-device';
+export {
+  issueOtp,
+  verifyOtp,
+  type IssueOtpInput,
+  type OtpChannel,
+  type OtpDeps,
+  type OtpOutcome,
+  type OtpPurpose,
+  type VerifyOtpInput,
+} from './otp';
+export {
+  MIN_PASSWORD_SCORE,
+  checkPassword,
+  type PasswordCheck,
+  type PasswordCheckOptions,
+  type PasswordRefusal,
+} from './password-policy';
+export { normalisePhone } from './phone';
+export {
+  PASSWORD_RESET_REQUESTED,
+  RESET_LINK_MINUTES,
+  completePasswordReset,
+  notifyPasswordChanged,
+  refusedCodeError,
+  requestPasswordReset,
+  resetLinkEmail,
+  resetLinkToken,
+  sendResetCode,
+  storeNewPassword,
+  type CompletedReset,
+  type PasswordResetDeps,
+  type RefusedCode,
+} from './password-reset';
+export {
+  atoWindow,
+  recordSecurityChange,
+  type AtoWindow,
+  type SecurityChangeKind,
+} from './security-events';
