@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { SETTING_KEYS, isSettingKey, parseSetting, settingDefault, toStoredValue } from './index';
 
 describe('registry', () => {
-  it('holds all 92 settings of 25 §2, keyed category.name', () => {
-    expect(SETTING_KEYS).toHaveLength(92);
+  it('holds all 95 settings of 25 §2, keyed category.name', () => {
+    expect(SETTING_KEYS).toHaveLength(95);
     for (const key of SETTING_KEYS) expect(key).toMatch(/^[a-z]+\.[a-z0-9_]+$/);
   });
 
@@ -29,6 +29,11 @@ describe('registry', () => {
     expect(settingDefault('security.otp_max_attempts')).toBe(5);
     expect(settingDefault('security.otp_resend_seconds')).toBe(60);
     expect(settingDefault('security.otp_max_per_hour')).toBe(5);
+  });
+
+  it('C2-05 (BR-AML-16 [CONFIG]): a security change caps transfers at £500 for 24 hours', () => {
+    expect(settingDefault('security.ato_hours')).toBe(24);
+    expect(settingDefault('security.ato_limit')).toEqual({ minor: 50_000n, currency: 'GBP' });
   });
 
   it('P13-02 (OQ-96 a): the reconciliation match window is 1 business day by default', () => {

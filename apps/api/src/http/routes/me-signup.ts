@@ -111,7 +111,13 @@ const verifyRoute = createRoute({
     200: { description: 'Verified', content: { 'application/json': { schema: progress } } },
     400: problem('Invalid request'),
     404: problem('Unknown or not live hostname'),
+    409: problem(
+      'INVALID_STATE_TRANSITION: another sign-up for this email is finishing; the same code can be sent again',
+    ),
     422: problem('CODE_INVALID (also for an unknown sign-up), CODE_EXPIRED or CODE_LOCKED'),
+    503: problem(
+      'PROVIDER_UNAVAILABLE: the login could not be finished; the same code can be sent again',
+    ),
   },
 });
 
@@ -165,6 +171,7 @@ export function registerSignupRoutes(app: OpenAPIHono<AppEnv>, deps?: SignupRout
     const meta = c.get('ctx');
     const result = await verifySignupCode(
       d,
+      hooks,
       c.req.valid('json'),
       hostOf(c.req.valid('header')['x-tenant-host'], c.req.header('host')),
       { requestId: meta.requestId, ip: meta.ip, userAgent: meta.userAgent },

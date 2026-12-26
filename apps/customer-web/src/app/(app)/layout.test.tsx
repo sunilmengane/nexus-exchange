@@ -6,6 +6,14 @@ import SignedInLayout from './layout';
 
 const source = vi.hoisted(() => ({ getProfile: vi.fn() }));
 vi.mock('../../lib/api/account-source', () => source);
+// C2-08: the layout must not call the sessions source (one API call per page, not two).
+const sessions = vi.hoisted(() => ({ listSessions: vi.fn() }));
+vi.mock('../../lib/api/sessions-source', () => sessions);
+vi.mock('../../components/session/idle-guard', () => ({
+  IdleGuard: ({ timeoutMinutes }: { timeoutMinutes: number }) => (
+    <p data-testid="idle-guard">{timeoutMinutes}</p>
+  ),
+}));
 vi.mock('next/navigation', async (original) => ({
   ...(await original<typeof import('next/navigation')>()),
   usePathname: () => '/home',
@@ -28,6 +36,24 @@ describe('signed-in layout', () => {
     expect(screen.getByText('My account')).toBeTruthy();
     expect(screen.getByText('MA')).toBeTruthy();
     expect(screen.getByText('page')).toBeTruthy();
+  });
+
+  it('C2-08 guards every signed-in page with the idle time the profile carries (no extra call)', async () => {
+    source.getProfile.mockResolvedValue({
+      customerType: 'PERSONAL',
+      displayName: 'Ada Person',
+      idleTimeoutMinutes: 30,
+    });
+    await show();
+    expect(screen.getByTestId('idle-guard').textContent).toBe('30');
+    expect(sessions.listSessions).not.toHaveBeenCalled();
+    expect(source.getProfile).toHaveBeenCalled();
+  });
+
+  it('C2-08 keeps the guard on with the default when the profile cannot be read', async () => {
+    source.getProfile.mockRejectedValue(new Error('/v1/me/profile answered 500'));
+    await show();
+    expect(screen.getByTestId('idle-guard').textContent).toBe('15');
   });
 
   it('lets a redirect to sign-in through', async () => {

@@ -1,0 +1,5 @@
+# Known false positives: made-up test passwords in tests (C2-05), not secrets.
+ff6688a8a0a4fb0ca390fc1697bea373af1b6de5:apps/customer-web/src/components/password-reset/reset-password-form.test.tsx:generic-api-key:53
+ff6688a8a0a4fb0ca390fc1697bea373af1b6de5:packages/db/src/admin.test.ts:generic-api-key:20
+c3c68abdfbdca9b765b03c911235759a71aba99c:e2e/password-reset.spec.ts:generic-api-key:17
+ff6688a8a0a4fb0ca390fc1697bea373af1b6de5:apps/api/src/http/routes/me-password-reset.integration.test.ts:generic-api-key:21
