@@ -7398,6 +7398,244 @@
         }
       }
     },
+    "/v1/me/password-reset": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Forgot password: email a reset link valid 30 minutes, once (C2-05)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 260,
+              "description": "Hostname the customer is on; the customer website passes it (default: Host)."
+            },
+            "required": false,
+            "description": "Hostname the customer is on; the customer website passes it (default: Host).",
+            "name": "x-tenant-host",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "maxLength": 254,
+                    "format": "email"
+                  }
+                },
+                "required": [
+                  "email"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted (the same answer whether or not the email has an account)"
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/password-reset/code": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Send the reset code to the phone of the account the link belongs to (C2-05)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 260,
+              "description": "Hostname the customer is on; the customer website passes it (default: Host)."
+            },
+            "required": false,
+            "description": "Hostname the customer is on; the customer website passes it (default: Host).",
+            "name": "x-tenant-host",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "description": "From the emailed link"
+                  }
+                },
+                "required": [
+                  "token"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Code sent"
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No phone number: the reset cannot be finished online",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Link expired, already used, replaced by a newer one, or unknown",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many codes",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/password-reset/complete": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Set the new password; every session ends (C2-05, BR-AML-16)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 260,
+              "description": "Hostname the customer is on; the customer website passes it (default: Host)."
+            },
+            "required": false,
+            "description": "Hostname the customer is on; the customer website passes it (default: Host).",
+            "name": "x-tenant-host",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "description": "From the emailed link"
+                  },
+                  "smsCode": {
+                    "type": "string",
+                    "pattern": "^\\d{6}$"
+                  },
+                  "newPassword": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "token",
+                  "smsCode",
+                  "newPassword"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Password changed; log in again"
+          },
+          "400": {
+            "description": "Invalid request, wrong code (fields smsCode) or password refused (fields newPassword)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Link expired, already used, replaced by a newer one, or unknown",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes: ask for a new one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The new password could not be stored: ask for a new link (the old password still works)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/me/step-up/{challengeId}/verify": {
       "post": {
         "tags": [

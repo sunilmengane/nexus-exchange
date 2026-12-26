@@ -3,7 +3,10 @@
 // session belongs to is the API's decision (EC-RT-05).
 import { createAuthMiddleware } from '@nexus/web-auth';
 
-export const middleware = createAuthMiddleware();
+// C2-05: forgot password is for people who cannot sign in.
+export const middleware = createAuthMiddleware({
+  publicPaths: ['/forgot-password', '/api/password-reset'],
+});
 
 export const config = {
   // Everything except Next's own assets, the icon and the health check used by monitors and e2e.
