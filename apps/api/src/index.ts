@@ -5,6 +5,7 @@
 // (app_platform) with JOB_TOKEN_SECRET and CRON_SECRET enables the worker at /internal/jobs/*;
 // DATABASE_URL with AUTH_HOOK_SECRET and CONNECTOR_MODE enables the Supabase Auth hooks (P22-04).
 import { createDatabase, databaseHealthCheck, type Kysely } from '@nexus/db';
+import { createAuthAdmin } from '@nexus/db/admin';
 import { createApp } from './app';
 import { databaseActorResolver, supabaseTokenVerifier } from './http/auth';
 import { accountRecipientResolver } from './http/routes/auth-hooks';
@@ -13,6 +14,7 @@ import { hookSecretKey } from './http/standard-webhook';
 import {
   MockInProductionError,
   accountsPort,
+  breachedPasswordPort,
   cardPort,
   fxRatePort,
   companyRegistryPort,
@@ -93,6 +95,50 @@ function authHooksOrNothing(database: NonNullable<typeof db>) {
       JSON.stringify({
         level: 'error',
         msg: 'auth hooks not configured',
+        name: error instanceof Error ? error.name : typeof error,
+      }),
+    );
+    return {};
+  }
+}
+
+/**
+ * C2-05: forgot password needs the messaging and breached-password ports, the one-time code key
+ * (OTP_CODE_KEY, OQ-110) and the Supabase admin client (SUPABASE_SERVICE_ROLE_KEY, G-SB-04: here
+ * only). Without any of them the routes answer as if switched off.
+ */
+function passwordResetOrNothing(database: NonNullable<typeof db>) {
+  if (
+    !env.CONNECTOR_MODE ||
+    !env.OTP_CODE_KEY ||
+    !env.SUPABASE_URL ||
+    !env.SUPABASE_SERVICE_ROLE_KEY ||
+    !env.CUSTOMER_WEB_URL
+  ) {
+    return {};
+  }
+  try {
+    const messaging = messagingPorts(env.CONNECTOR_MODE, env.MOCK_OUTBOX_DIR || undefined);
+    const admin = createAuthAdmin({
+      supabaseUrl: env.SUPABASE_URL,
+      serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
+    });
+    return {
+      passwordReset: {
+        db: database,
+        webUrl: env.CUSTOMER_WEB_URL,
+        otp: { ...messaging, codeKey: env.OTP_CODE_KEY, ...(settings ? { settings } : {}) },
+        breached: breachedPasswordPort(env.CONNECTOR_MODE),
+        setPassword: (authUserId: string, password: string) =>
+          admin.setPassword(authUserId, password),
+      },
+    };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        msg: 'password reset not configured',
         name: error instanceof Error ? error.name : typeof error,
       }),
     );
@@ -369,6 +415,8 @@ const app = createApp({
         },
       }
     : {}),
+  // C2-05: forgot password (email link, code to the phone, every session ended).
+  ...(db ? passwordResetOrNothing(db) : {}),
   // P22-04: Supabase Auth delivers its codes through these hooks (messaging ports).
   ...(db && env.AUTH_HOOK_SECRET && env.CONNECTOR_MODE ? authHooksOrNothing(db) : {}),
   // C7-09 (OQ-71): the card acquirer's webhooks are verified by its port, stored once and applied

@@ -50,3 +50,24 @@ export {
   type PasswordRefusal,
 } from './password-policy';
 export { normalisePhone } from './phone';
+export {
+  PASSWORD_RESET_REQUESTED,
+  RESET_LINK_MINUTES,
+  completePasswordReset,
+  notifyPasswordChanged,
+  refusedCodeError,
+  requestPasswordReset,
+  resetLinkEmail,
+  resetLinkToken,
+  sendResetCode,
+  storeNewPassword,
+  type CompletedReset,
+  type PasswordResetDeps,
+  type RefusedCode,
+} from './password-reset';
+export {
+  atoWindow,
+  recordSecurityChange,
+  type AtoWindow,
+  type SecurityChangeKind,
+} from './security-events';
