@@ -729,6 +729,73 @@ describe('POST /v1/me/signup (C2-01)', () => {
     expect(deletedAuthUsers).toContain(login);
   });
 
+  it('review R1 (OQ-156): a login made by Auth whose answer was lost is found by its alias and removed', async () => {
+    const base = deps().authAdmin;
+    let made: string | null = null;
+    const lossy = app({
+      authAdmin: {
+        ...base,
+        createUser: async (email, password) => {
+          made = (await base.createUser(email, password)).id;
+          throw new Error('connection reset after the login was made');
+        },
+      },
+    });
+    const res = await lossy.request('/v1/me/signup', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-tenant-host': HOST_A,
+        'x-real-ip': nextIp(),
+      },
+      body: JSON.stringify(form(mail('lost-answer'))),
+    });
+    expect(res.status).toBe(500);
+    expect(made).not.toBeNull();
+    expect(deletedAuthUsers).toContain(made);
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from auth.users where id = ${made ?? randomUUID()}`.execute(admin);
+    expect(rows[0]?.n).toBe(0);
+  });
+
+  it('review R1: a failed lookup in the expiry sweep is logged for Ops, not swallowed', async () => {
+    const spy = vi.spyOn(console, 'error');
+    try {
+      const signupId = randomUUID();
+      await sql`insert into identity.signup
+          (id, tenant_id, decoy, email_ci, phone_e164, customer_type, residence_country,
+           marketing_consent, legal_document_ids, auth_user_id, expires_at)
+        values (${signupId}, ${TENANT_A}, false, ${mail('sweep-down')}, '+447700900123',
+                'INDIVIDUAL', 'GB', false, ${legalIds}::uuid[], null,
+                now() - interval '1 minute')`.execute(admin);
+      const base = deps().authAdmin;
+      const res = await app({
+        authAdmin: {
+          ...base,
+          findUserIdByEmail: async () => {
+            throw new Error('auth admin down');
+          },
+        },
+      }).request('/v1/me/signup', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-tenant-host': HOST_A,
+          'x-real-ip': nextIp(),
+        },
+        body: JSON.stringify(form(mail('after-sweep-down'))),
+      });
+      expect(res.status).toBe(202);
+      expect((await signupOf(signupId))?.status).toBe('EXPIRED');
+      const lines = spy.mock.calls.map((c) => String(c[0]));
+      expect(lines.some((l) => l.includes('signup.orphan_auth_user') && l.includes(signupId))).toBe(
+        true,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('too many sign-ups from one IP are refused with 429', async () => {
     const ip = '203.0.113.77';
     const statuses: number[] = [];
