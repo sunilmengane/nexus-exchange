@@ -24,10 +24,11 @@ afterEach(() => {
   push.mockClear();
 });
 
-const renderForm = (availableMinor: string) =>
+const renderForm = (availableMinor: string, currency: 'GBP' | 'EUR' = 'GBP') =>
   render(
     <WalletPayForm
       transferId={TRANSFER}
+      currency={currency}
       totalMinor="30240"
       availableMinor={availableMinor}
       recipientName="Ngozi Adeyemi"
@@ -35,6 +36,12 @@ const renderForm = (availableMinor: string) =>
   );
 
 describe('Pay from wallet (M23)', () => {
+  it("shows the amounts in the wallet's own currency", () => {
+    renderForm('482055', 'EUR');
+    expect(screen.getByText('−€302.40')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Pay €302.40 from wallet' })).toBeTruthy();
+  });
+
   it('shows the balance now, this transfer and what is left after', () => {
     renderForm('482055');
     expect(screen.getByText('£4,820.55')).toBeTruthy();

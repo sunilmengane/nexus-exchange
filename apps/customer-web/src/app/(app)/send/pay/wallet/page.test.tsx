@@ -35,8 +35,18 @@ describe('Pay from wallet page (M23)', () => {
     expect(form.mock.calls[0]?.[0]).toMatchObject({
       transferId: T,
       totalMinor: '30240',
+      currency: 'GBP',
       availableMinor: '482055',
     });
+  });
+
+  it('an EUR transfer is paid from the EUR wallet', async () => {
+    render(
+      await PayFromWalletPage({
+        searchParams: Promise.resolve({ transfer: T, total: '30240', currency: 'EUR' }),
+      }),
+    );
+    expect(form.mock.calls[0]?.[0]).toMatchObject({ currency: 'EUR', availableMinor: '9' });
   });
 
   it('a link without a transfer cannot pay', async () => {
