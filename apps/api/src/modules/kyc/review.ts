@@ -358,11 +358,12 @@ export async function decideReview(
 /**
  * The review events of one applicant, oldest first (staff only). The first line never reads the
  * MLRO's events (their reasons and rationale, rule 12): `reviewer` FIRST_LINE leaves them out.
+ * The reviewer is required, so no caller reads the MLRO's view by default.
  */
 export async function reviewEvents(
   trx: Transaction<unknown>,
   applicantId: string,
-  reviewer: Reviewer = { level: 'MLRO' },
+  reviewer: Reviewer,
 ): Promise<
   {
     type: string;

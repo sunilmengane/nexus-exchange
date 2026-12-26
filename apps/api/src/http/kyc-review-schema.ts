@@ -3,7 +3,7 @@
 // read for staff: provider labels and screening are shown (staff only), personal data masked.
 import { maskDateOfBirth } from '@nexus/core';
 import { z } from '@hono/zod-openapi';
-import type { Transaction } from '@nexus/db';
+import { sql, type Transaction } from '@nexus/db';
 import { customerSummaries, kycProfile } from '../modules/customers';
 import {
   INFO_TEMPLATES,
@@ -130,7 +130,7 @@ function shownTo(item: ReviewItem, reviewer: Reviewer): ReviewItem {
 
 /**
  * The queue rows with the customers' names (one query per tenant). A tenant whose names cannot be
- * read (its key does not unwrap) does not blank the queue: its items come with an empty name and
+ * read (its key does not unwrap, or a query fails) does not blank the queue: its items come with an empty name and
  * `nameUnavailable`, and the failure is logged at error level (ids only, no personal data).
  */
 export async function itemsView(
@@ -143,10 +143,16 @@ export async function itemsView(
   const unavailable = new Set<string>();
   for (const tenantId of new Set(items.map((i) => i.tenantId))) {
     const ids = items.filter((i) => i.tenantId === tenantId).map((i) => i.customerId);
+    // A savepoint per tenant: a SQL error in one lookup rolls back only that lookup, and the
+    // transaction goes on (the route still writes its audit row).
+    await sql`savepoint kyc_review_names`.execute(trx);
     try {
       const found = await customerSummaries(trx, await keysOf(tenantId), tenantId, ids);
+      await sql`release savepoint kyc_review_names`.execute(trx);
       for (const [id, s] of found) names.set(id, s.name);
     } catch (err) {
+      await sql`rollback to savepoint kyc_review_names`.execute(trx);
+      await sql`release savepoint kyc_review_names`.execute(trx);
       unavailable.add(tenantId);
       console.error(
         JSON.stringify({

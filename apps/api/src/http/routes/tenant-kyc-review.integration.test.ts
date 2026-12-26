@@ -25,6 +25,7 @@ import {
   tenantKeys,
 } from '../../security';
 import { databaseActorResolver } from '../auth';
+import { itemsView } from '../kyc-review-schema';
 import { STEP_UP_HEADER } from '../step-up';
 import { recordedStepUp, tokenFromRefusal, withStepUpRetry } from './step-up-test-support';
 
@@ -582,6 +583,46 @@ describe('T4-01 KYC review queue', () => {
     }
   });
 
+  it('review fix: a SQL error in one tenant’s name lookup does not abort the queue', async () => {
+    // Two tenants whose keys work: the failure is a SQL error, not a key.
+    const good = await pending(TENANT_S);
+    const broken = await pending(TENANT_B);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const shown = await platform.transaction().execute(async (trx) => {
+        const queue = await listReviews(trx, { sla: { firstLine: 24, mlro: 24 }, now: new Date() });
+        // The broken tenant first, so the good one is read after the failure.
+        const items = [broken.applicant, good.applicant].map((id) => {
+          const item = queue.find((i) => i.id === id);
+          if (!item) throw new Error(`not in the queue: ${id}`);
+          return item;
+        });
+        const view = await itemsView(
+          trx,
+          async (tenantId) => {
+            if (tenantId === TENANT_B) await sql`select 1 / 0`.execute(trx);
+            return keyring.forTenant(trx, tenantId);
+          },
+          items,
+          { level: 'MLRO' },
+        );
+        // The transaction is still usable afterwards (the route writes its audit row next).
+        await sql`select 1`.execute(trx);
+        return view;
+      });
+      expect(shown.find((i) => i.id === broken.applicant)).toMatchObject({
+        customerName: '',
+        nameUnavailable: true,
+      });
+      expect(shown.find((i) => i.id === good.applicant)).toMatchObject({
+        customerName: expect.stringContaining('Amber'),
+        nameUnavailable: false,
+      });
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it('review fix: reading the tenant queue writes a kyc.review.list audit event', async () => {
     expect((await call(REVIEWER_A, 'GET', TENANT_BASE)).status).toBe(200);
     const { rows } = await sql<{ tenant_id: string | null }>`
@@ -592,6 +633,7 @@ describe('T4-01 KYC review queue', () => {
   });
 
   it('review fix: the level filter is applied before the queue limit (paged)', async () => {
+    await pending(TENANT_A);
     await pending(TENANT_A);
     const read = (pageSize?: number) =>
       // The platform pool, as the MLRO's routes read it.
