@@ -144,6 +144,13 @@ export function mockKyc(opts: MockKycOptions): MockKycPort {
       return completed.has(providerApplicantId) ? resultOf(s) : { answer: 'PENDING', labels: [] };
     },
 
+    // Every mock applicant has its own FAKE document number, so the mock never makes duplicates:
+    // BR-KYC-09's document match is tested with numbers given by the test (OQ-163).
+    async getIdDocument(providerApplicantId) {
+      scenarioOfApplicant(providerApplicantId);
+      return { country: 'GB', number: `MOCK${sha(`doc:${providerApplicantId}`, 9).toUpperCase()}` };
+    },
+
     async getDocuments(providerApplicantId): Promise<KycDocumentImage[]> {
       scenarioOfApplicant(providerApplicantId);
       return [

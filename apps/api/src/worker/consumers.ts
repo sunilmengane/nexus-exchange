@@ -3,6 +3,7 @@
 // (migration).
 import {
   TRANSFER_NOTICE_EVENTS,
+  londonDate,
   transferNotice,
   type CurrencyCode,
   type NoticeChannel,
@@ -62,7 +63,8 @@ import {
   deriveKey,
   resetLinkEmail,
 } from '../modules/identity';
-import { tenantBrandName } from '../modules/tenancy';
+import { enabledCorridorIds, tenantBrandName } from '../modules/tenancy';
+import { corridorSourceCountries } from '../modules/pricing';
 import {
   failUnsentNotices,
   markNoticeFailed,
@@ -70,7 +72,13 @@ import {
   queueTransferNotices,
   type PendingNotice,
 } from '../modules/notifications';
-import { envKeyProvider, tenantKeyring, type TenantKeyring } from '../security';
+import {
+  envKeyProvider,
+  personIdentityHasher,
+  tenantKeyring,
+  type PersonIdentityHasher,
+  type TenantKeyring,
+} from '../security';
 import { onTimer, TIMER_EVENT } from '../modules/jobs';
 import {
   CARD_CHECK_EVENT,
@@ -85,7 +93,15 @@ import {
   readSetting,
   type SettingsService,
 } from '../modules/platform-settings';
-import { copyApplicantDocuments, onKycEvent, type KycDecide } from '../modules/kyc';
+import {
+  KYC_DECISION_EVENTS,
+  copyApplicantDocuments,
+  decideAutomatically,
+  decisionInput,
+  onKycEvent,
+  queueKycDecision,
+  type KycDecide,
+} from '../modules/kyc';
 import { MAX_READS, type Consumer, type HandleConsumer, type RunConsumer } from './drain';
 
 /**
@@ -200,6 +216,64 @@ export function kycWebhookConsumer(deps: {
       if (!copy) return;
       const { storage, scan } = deps.documents();
       await copyApplicantDocuments({ kyc, storage, scan, transaction }, copy);
+    },
+  };
+}
+
+/**
+ * C3-01: a submitted applicant with its provider result is decided (BR-KYC-06/07/09). The person is
+ * screened between two transactions (07 §0, our reference KYC-{applicantId}); a screening that
+ * cannot be made fails the run, so the message comes back (never read as CLEAR).
+ */
+export function kycDecisionConsumer(deps: {
+  kyc: () => KycPort;
+  screening: () => ScreeningPort;
+  keyring: () => TenantKeyring;
+  hasher: () => PersonIdentityHasher;
+}): RunConsumer {
+  return {
+    name: 'kyc.decide',
+    queue: 'q_payment_events',
+    eventTypes: KYC_DECISION_EVENTS,
+    run: async (event, db) => {
+      const tenantId = event.tenant_id;
+      if (!tenantId) return;
+      const tx = <T>(fn: (trx: Transaction<unknown>) => Promise<T>) =>
+        withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn);
+      const input = await tx(async (trx) =>
+        decisionInput(trx, await deps.keyring().forTenant(trx, tenantId), event.aggregate_id),
+      );
+      if (!input) return;
+      const { outcome } = await deps.screening().screenPerson({
+        ref: `KYC-${input.applicantId}`,
+        name: input.name,
+        country: input.country,
+      });
+      if (outcome !== 'CLEAR' && outcome !== 'POTENTIAL_MATCH') {
+        throw new Error('screening: unknown outcome');
+      }
+      const idDocument = input.providerApplicantId
+        ? await deps.kyc().getIdDocument(input.providerApplicantId)
+        : null;
+      await tx(async (trx) =>
+        decideAutomatically(
+          trx,
+          { tenantId, actorType: 'SYSTEM', actorId: null },
+          input.applicantId,
+          {
+            screening: outcome,
+            idDocument,
+            keys: await deps.keyring().forTenant(trx, tenantId),
+            hasher: deps.hasher(),
+            // BR-KYC-08 again at decision: the countries this tenant sends from today.
+            sendingCountries: await corridorSourceCountries(
+              trx,
+              await enabledCorridorIds(trx, tenantId),
+            ),
+            today: londonDate(new Date()),
+          },
+        ),
+      );
     },
   };
 }
@@ -765,6 +839,8 @@ const kycFromEnv = () =>
     mockWebhookSecret: process.env.MOCK_KYC_WEBHOOK_SECRET,
   }));
 let workerDocuments: DocumentPorts | undefined;
+// C3-01: the per-environment key of the cross-tenant person identity hashes (BR-KYC-09, OQ-161).
+let workerHasher: PersonIdentityHasher | undefined;
 const documentsFromEnv = () =>
   (workerDocuments ??= documentPorts(
     process.env.CONNECTOR_MODE,
@@ -799,7 +875,18 @@ export const consumers: readonly Consumer[] = [
   refundCallbackConsumer(refundDeps),
   unmatchedRefundConsumer({ card: cardFromEnv }),
   transferNoticeConsumer({ messaging: messagingFromEnv }),
-  kycWebhookConsumer({ provider: MOCK_KYC_PROVIDER, kyc: kycFromEnv, documents: documentsFromEnv }),
+  kycWebhookConsumer({
+    provider: MOCK_KYC_PROVIDER,
+    kyc: kycFromEnv,
+    documents: documentsFromEnv,
+    decide: queueKycDecision,
+  }),
+  kycDecisionConsumer({
+    kyc: kycFromEnv,
+    screening: () => screeningPort(process.env.CONNECTOR_MODE),
+    keyring: keyringFromEnv,
+    hasher: () => (workerHasher ??= personIdentityHasher(process.env.IDENTITY_HASH_KEY ?? '')),
+  }),
   passwordResetLinkConsumer({
     messaging: messagingFromEnv,
     // OQ-160: the same derived key the API stores the token's hash with.

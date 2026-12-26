@@ -27,6 +27,7 @@ import {
   type StatementRouteDeps,
 } from './http/routes/customer-statements';
 import { registerCustomerBusinessRoutes } from './http/routes/customer-business';
+import { registerCustomerKycRoutes } from './http/routes/customer-kyc';
 import { registerCustomerBusinessStepRoutes } from './http/routes/customer-business-steps';
 import { registerMockStorageRoutes } from './http/routes/mock-storage';
 import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
@@ -142,6 +143,7 @@ export function createApp(deps: AppDeps = {}) {
   registerCustomerStatementRoutes(app, deps.statements);
   registerCustomerBusinessRoutes(app, deps.customer);
   registerCustomerBusinessStepRoutes(app, deps.customer);
+  registerCustomerKycRoutes(app, deps.customer);
   // Mock file storage (CONNECTOR_MODE=mock only): plain routes, outside the public contract.
   if (deps.customer?.documents) registerMockStorageRoutes(app, deps.customer.documents.storage);
   registerCustomerLoginRoute(app, deps.customerLogin);

@@ -84,6 +84,8 @@
 | `kyc.tier3_monthly` | Tier 3 monthly limit | int | £60,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1 rolling 30 days. **Placeholder** for MLRO (OQ-27, OQ-180) |
 | `kyc.tier3_yearly` | Tier 3 rolling 365-day limit | int | £500,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1. **Placeholder** for MLRO (OQ-27, OQ-180) |
 | `kyc.kyb_decision_days` | Business account decision target (business days) | int | 2 | Confirm | All tenants | **Added** with C4-13: BR-KYB-11 [CONFIG]; SLA timer on T11, date on B04 |
+| `kyc.max_attempts` | ID check attempts before onboarding is rejected | int (1–10) | 3 | Reason + 2nd approver | All customers | **Placeholder** for MLRO. **Added** with C3-01: BR-KYC-07 "3 [CONFIG]" |
+| `kyc.address_history_years` | Years of address history | years (0–10) | 3 | Confirm | All customers | **Placeholder** for MLRO. **Added** with C3-01: previous address if < 3 years [CONFIG] |
 
 ### 2.6 Limits and defaults (`limits`)
 
