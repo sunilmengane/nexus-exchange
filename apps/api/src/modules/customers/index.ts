@@ -15,6 +15,7 @@ export {
   type TierLimit,
 } from './get-customer';
 export {
+  assertActiveCustomer,
   customerInTenant,
   customerType,
   sendingProfile,
