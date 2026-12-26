@@ -156,6 +156,10 @@ export const SETTINGS = {
   'security.otp_max_attempts': whole('int', 5, { min: 3, max: 10 }),
   'security.otp_resend_seconds': whole('int', 60, { min: 30, max: 300 }),
   'security.otp_max_per_hour': whole('int', 5, { min: 3, max: 20 }),
+  // C2-05 (BR-AML-16 [CONFIG], Placeholders): after a security change, transfers are capped at
+  // security.ato_limit for security.ato_hours.
+  'security.ato_hours': whole('int', 24, { min: 1, max: 168 }),
+  'security.ato_limit': gbp(50_000n),
   // 2.8 Notifications
   'notify.email': bool(true),
   'notify.sms': bool(true),

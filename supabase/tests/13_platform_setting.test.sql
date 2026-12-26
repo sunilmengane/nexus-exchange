@@ -7,8 +7,8 @@ set local search_path = extensions, public;
 
 select plan(25);
 
-select is((select count(*)::int from platform.setting), 95,
-  'all 95 settings of 25 §2 are seeded (63 + platform.approval_ttl_hours, P21-03 + kyc.kyb_decision_days, C4-13 + the three transfer timeouts, P4-03 + the two step-up settings, P1-03 + two step-up hardening settings + limits.requote_tolerance_bps, payments.card_unconfirmed_minutes and payments.card_unconfirmed_max_hours, C7-09 + refund.maker_checker_threshold_gbp and refund.fee_refund_after_fx, P6-04 + payout.call_timeout_seconds and payout.late_watch_hours, P4-04 + payments.unmatched_refund_days, P6-02 + comp.sla_first_line_hours, comp.sla_mlro_hours and comp.screening_replay_minutes, P8-03 + recon.match_window_business_days, P13-02 + the four one-time code settings, C2-01 + the seven tier caps kyc.tier1_per_transfer, kyc.tier1_yearly, kyc.tier2_per_transfer, kyc.tier2_yearly, kyc.tier3_per_transfer, kyc.tier3_monthly and kyc.tier3_yearly, P9-04)');
+select is((select count(*)::int from platform.setting), 97,
+  'all 97 settings of 25 §2 are seeded (63 + platform.approval_ttl_hours, P21-03 + kyc.kyb_decision_days, C4-13 + the three transfer timeouts, P4-03 + the two step-up settings, P1-03 + two step-up hardening settings + limits.requote_tolerance_bps, payments.card_unconfirmed_minutes and payments.card_unconfirmed_max_hours, C7-09 + refund.maker_checker_threshold_gbp and refund.fee_refund_after_fx, P6-04 + payout.call_timeout_seconds and payout.late_watch_hours, P4-04 + payments.unmatched_refund_days, P6-02 + comp.sla_first_line_hours, comp.sla_mlro_hours and comp.screening_replay_minutes, P8-03 + recon.match_window_business_days, P13-02 + the four one-time code settings, C2-01 + security.ato_hours and security.ato_limit, C2-05 + the seven tier caps kyc.tier1_per_transfer, kyc.tier1_yearly, kyc.tier2_per_transfer, kyc.tier2_yearly, kyc.tier3_per_transfer, kyc.tier3_monthly and kyc.tier3_yearly, P9-04)');
 select is(
   (select value from platform.setting where key = 'security.pwd'), '12'::jsonb,
   'security.pwd is 12 characters'
@@ -20,7 +20,7 @@ select is(
 );
 select is(
   (select array_agg(key order by key) from platform.setting where placeholder),
-  array['comp.screening_replay_minutes', 'comp.sla_first_line_hours', 'comp.sla_mlro_hours', 'kyc.tier1', 'kyc.tier1_per_transfer', 'kyc.tier1_yearly', 'kyc.tier2', 'kyc.tier2_per_transfer', 'kyc.tier2_yearly', 'kyc.tier3_monthly', 'kyc.tier3_per_transfer', 'kyc.tier3_yearly', 'limits.biz_monthly', 'limits.requote_tolerance_bps', 'limits.wallet_max_t1', 'notify.chat_hours', 'payments.card_unconfirmed_max_hours', 'payments.card_unconfirmed_minutes', 'payout.call_timeout_seconds', 'payout.late_watch_hours', 'recon.match_window_business_days', 'refund.fee_refund_after_fx'],
+  array['comp.screening_replay_minutes', 'comp.sla_first_line_hours', 'comp.sla_mlro_hours', 'kyc.tier1', 'kyc.tier1_per_transfer', 'kyc.tier1_yearly', 'kyc.tier2', 'kyc.tier2_per_transfer', 'kyc.tier2_yearly', 'kyc.tier3_monthly', 'kyc.tier3_per_transfer', 'kyc.tier3_yearly', 'limits.biz_monthly', 'limits.requote_tolerance_bps', 'limits.wallet_max_t1', 'notify.chat_hours', 'payments.card_unconfirmed_max_hours', 'payments.card_unconfirmed_minutes', 'payout.call_timeout_seconds', 'payout.late_watch_hours', 'recon.match_window_business_days', 'refund.fee_refund_after_fx', 'security.ato_hours', 'security.ato_limit'],
   'the values marked Placeholder in 25 are flagged (BR-ST-07)'
 );
 select is(

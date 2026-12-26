@@ -26,6 +26,10 @@ import { registerCustomerBusinessRoutes } from './http/routes/customer-business'
 import { registerCustomerBusinessStepRoutes } from './http/routes/customer-business-steps';
 import { registerMockStorageRoutes } from './http/routes/mock-storage';
 import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
+import {
+  registerPasswordResetRoutes,
+  type PasswordResetRouteDeps,
+} from './http/routes/me-password-reset';
 import { registerStepUpRoutes, type StepUpRouteDeps } from './http/routes/step-up';
 import { registerMockCardRoutes, type MockCardRouteDeps } from './http/routes/mock-card';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
@@ -63,6 +67,8 @@ export interface AppDeps {
   wallet?: WalletRouteDeps;
   /** POST /v1/me/login (C2-03); without it the route refuses every request with 401. */
   customerLogin?: CustomerLoginDeps;
+  /** POST /v1/me/password-reset* (C2-05); without it the request answers 202 and does nothing. */
+  passwordReset?: PasswordResetRouteDeps;
   /** POST /v1/me/step-up/{challengeId}/verify (P1-03); without it the route refuses every request with 401. */
   stepUp?: StepUpRouteDeps;
   /** Supabase Auth Send Email / Send SMS hooks (P22-04); without them both answer 401. */
@@ -121,6 +127,7 @@ export function createApp(deps: AppDeps = {}) {
   // Mock file storage (CONNECTOR_MODE=mock only): plain routes, outside the public contract.
   if (deps.customer?.documents) registerMockStorageRoutes(app, deps.customer.documents.storage);
   registerCustomerLoginRoute(app, deps.customerLogin);
+  registerPasswordResetRoutes(app, deps.passwordReset);
   registerStepUpRoutes(app, deps.stepUp);
   registerCustomerAccountRoutes(app, deps.account);
   registerCustomerSessionRoutes(app, deps.account);

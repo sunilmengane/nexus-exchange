@@ -120,6 +120,8 @@
 | `security.otp_max_attempts` | Wrong one-time codes before the code is locked | int (3 to 10) | 5 | Confirm | All customers | **Added** (C2-01): BR-SE-02 "5 tries"; a locked code no longer works, even the right one |
 | `security.otp_resend_seconds` | Wait before a new one-time code can be sent | int (seconds, 30 to 300) | 60 | Confirm | All customers | **Added** (C2-01): BR-SE-02 "resend after 60 s"; per person and channel; earlier is 429 |
 | `security.otp_max_per_hour` | One-time codes per person and channel per hour | int (3 to 20) | 5 | Confirm | All customers | **Added** (C2-01): at most 5 an hour (plan, Review Focus 2); locked, used and replaced codes count, so guessing across resends gains nothing; over the cap 429 and an alert. Guard rails: OQ-110 |
+| `security.ato_hours` | Anti-ATO window after a security change | int (hours, 1 to 168) | 24 | Reason + 2nd approver | All customers | **Added** (C2-05): BR-AML-16 [CONFIG]. **Placeholder** until the MLRO confirms. Opened by a password, email, phone, two-step or device change |
+| `security.ato_limit` | Anti-ATO transfer cap | money (GBP) | £500.00 | Reason + 2nd approver | All customers | **Added** (C2-05): BR-AML-16 [CONFIG]. **Placeholder** until the MLRO confirms |
 
 ### 2.8 Notifications (`notify`)
 
