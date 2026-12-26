@@ -62,6 +62,7 @@ const SETTINGS: Record<string, unknown> = {
   'kyc.tier3_yearly': gbp(50_000_000n),
   'limits.max': gbp(2_500_000n),
   'limits.biz_monthly': gbp(6_000_000n),
+  'security.sesscust_web': 30,
 };
 
 const provider = envKeyProvider(randomBytes(32).toString('base64'));
@@ -151,6 +152,8 @@ describe('GET /v1/me/profile', () => {
       customerType: 'PERSONAL',
       firstName: 'Ada',
       displayName: 'Ada Test-Person',
+      // C2-08: the website's idle sign-out time travels with the profile the layout already reads.
+      idleTimeoutMinutes: SETTINGS['security.sesscust_web'],
     });
   });
 

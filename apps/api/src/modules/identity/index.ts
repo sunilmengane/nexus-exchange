@@ -26,7 +26,16 @@ export {
 } from './step-up';
 export { platformStaffHolds } from './platform-staff';
 export {
+  endAllMySessions,
+  endMySession,
+  listMySessions,
+  type CustomerSession,
+} from './customer-sessions';
+export type { DeviceType } from './session-device';
+export {
+  deriveKey,
   issueOtp,
+  verifiedCodeMatches,
   verifyOtp,
   type IssueOtpInput,
   type OtpChannel,
@@ -53,3 +62,24 @@ export {
   type SignupInput,
   type SignupProgress,
 } from './signup';
+export {
+  PASSWORD_RESET_REQUESTED,
+  RESET_LINK_MINUTES,
+  completePasswordReset,
+  notifyPasswordChanged,
+  refusedCodeError,
+  requestPasswordReset,
+  resetLinkEmail,
+  resetLinkToken,
+  sendResetCode,
+  storeNewPassword,
+  type CompletedReset,
+  type PasswordResetDeps,
+  type RefusedCode,
+} from './password-reset';
+export {
+  atoWindow,
+  recordSecurityChange,
+  type AtoWindow,
+  type SecurityChangeKind,
+} from './security-events';

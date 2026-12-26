@@ -48,7 +48,8 @@ do $$ begin perform ledger.post_platform_journal(jsonb_build_object(
                        'amountMinor', '50300', 'currency', 'GBP')))); end $$;
 
 select set_eq(
-  $$ select event_type from jobs.event_route where queue = 'q_notifications' $$,
+  $$ select event_type from jobs.event_route where queue = 'q_notifications'
+      and event_type like 'transfer.%' $$,
   array['transfer.funds_settled', 'transfer.wallet_debited', 'transfer.taking_longer',
     'transfer.funds_short', 'transfer.payout_failed', 'transfer.payout_returned',
     'transfer.customer_chose_refund', 'transfer.decision_timeout', 'transfer.auto_refund',

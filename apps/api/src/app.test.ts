@@ -66,6 +66,33 @@ describe('caller metadata for the audit log (P16-01)', () => {
     expect(clientIpFrom(undefined, undefined)).toBeNull();
   });
 
+  it("C2-01 review: trusts the website's X-Client-IP only with the shared BFF secret", async () => {
+    const secret = 'bff-secret-for-unit-tests-only-0123456789';
+    const ipOf = async (headers: Record<string, string>) => {
+      const app = createApp({ bffSecret: secret });
+      let ip: string | null | undefined;
+      app.get('/test/ip', (c) => {
+        ip = c.get('ctx').ip;
+        return c.json({});
+      });
+      await app.request('/test/ip', { headers });
+      return ip;
+    };
+    const edge = { 'x-real-ip': '198.51.100.9' };
+    expect(await ipOf({ ...edge, 'x-client-ip': '203.0.113.5', 'x-bff-secret': secret })).toBe(
+      '203.0.113.5',
+    );
+    // Spoofed: no secret, or the wrong one, and the edge address is used.
+    expect(await ipOf({ ...edge, 'x-client-ip': '203.0.113.5' })).toBe('198.51.100.9');
+    expect(await ipOf({ ...edge, 'x-client-ip': '203.0.113.5', 'x-bff-secret': 'wrong' })).toBe(
+      '198.51.100.9',
+    );
+    // A matching secret with a value that is not an IP falls back too.
+    expect(await ipOf({ ...edge, 'x-client-ip': 'nope', 'x-bff-secret': secret })).toBe(
+      '198.51.100.9',
+    );
+  });
+
   it('puts IP and a truncated user agent on the request context', async () => {
     const app = createApp();
     let seen: { ip: string | null; userAgent: string | null } | undefined;

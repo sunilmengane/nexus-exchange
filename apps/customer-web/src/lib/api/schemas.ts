@@ -25,6 +25,8 @@ export const profileSchema = z.object({
   /** null for a business, and for a person whose name is not collected yet. */
   firstName: z.string().min(1).nullable(),
   displayName: z.string().min(1).nullable(),
+  /** C2-08, BR-SE-01: the website's idle sign-out time (security.sesscust_web); the API sends it. */
+  idleTimeoutMinutes: z.number().int().positive().optional(),
 });
 
 const limitWindowSchema = z.object({

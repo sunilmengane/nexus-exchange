@@ -1,6 +1,6 @@
 // story: C11-01, P9-04 · screens W01, W02, /profile/limits · 11 §3.2 (GET /v1/me/profile, GET
-// /v1/me/limits) · 06 §6.1 · BR-TR-01, BR-KYC-01 · rules 1, 4, 10, 11, 13 · The signed-in customer's
-// own name and limits.
+// /v1/me/limits) · 06 §6.1 · BR-TR-01, BR-KYC-01, BR-SE-01 · rules 1, 4, 10, 11, 13 · The signed-in
+// customer's own name (with the website's idle sign-out time) and limits.
 // Customers only; read inside their withTenant() transaction. Without its dependencies (unit tests,
 // contract generation) every request is refused with 401.
 import { AppError } from '@nexus/core';
@@ -33,6 +33,10 @@ const profileSchema = z
     customerType: z.enum(['PERSONAL', 'BUSINESS']),
     firstName: z.string().nullable(),
     displayName: z.string().nullable(),
+    idleTimeoutMinutes: z.number().int().positive().openapi({
+      description:
+        'BR-SE-01, C2-08: the website signs out after this many idle minutes (security.sesscust_web)',
+    }),
   })
   .openapi('CustomerProfile');
 
@@ -118,7 +122,9 @@ export function registerCustomerAccountRoutes(app: OpenAPIHono<AppEnv>, deps?: A
       ownProfile(trx, await deps.keyring.forTenant(trx, ctx.tenantId), ctx.customerId ?? ''),
     );
     if (!profile) throw new AppError('NOT_FOUND');
-    return c.json(profile, 200);
+    // C2-08: on the profile the signed-in layout already reads, so no page needs a second call.
+    const idleTimeoutMinutes = await deps.settings.get('security.sesscust_web');
+    return c.json({ ...profile, idleTimeoutMinutes }, 200);
   });
 
   app.openapi(limitsRoute, async (c) => {
