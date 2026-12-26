@@ -33,6 +33,7 @@ import {
   kycWebhookSource,
   lockApplicant,
   moveApplicant,
+  providerAnswerDecision,
   registerWithProvider,
   startApplicant,
   type KycDecide,
@@ -402,6 +403,50 @@ describe('P9-01 KYC applicants and provider webhooks', () => {
       result: 'AMBER',
     });
     expect((await history(a.applicantId)).slice(-2)).toEqual(['SUBMITTED', 'PENDING_REVIEW']);
+  });
+
+  it('review fix: an answer that comes while information is requested is decided at resubmit', async () => {
+    const a = await submitted('Amber');
+    const onHold = port.complete(a.providerApplicantId, a.customerId, '1');
+    await post(onHold);
+    await apply((await announced(eventIdOf(onHold)))[0]);
+    // A person asks for more (seeded: the information request flow is Task 10).
+    await withTenant(db, staff, async (trx) => {
+      const current = await applicantFor(trx, staff, a.customerId);
+      if (!current) throw new Error('no applicant');
+      await moveApplicant(trx, staff, current, 'INFO_REQUESTED', { review: true });
+    });
+    // The provider answers the new evidence before the customer presses submit.
+    const next = port.complete(a.providerApplicantId, a.customerId, '2');
+    await post(next);
+    await apply((await announced(eventIdOf(next)))[0]);
+    expect(await applicant(a.applicantId)).toMatchObject({
+      status: 'INFO_REQUESTED',
+      result: 'AMBER',
+    });
+    // Stored as the second review (not ignored as for a decided applicant).
+    expect((await checks(a.applicantId)).filter((c) => c.check_type === 'IDENTITY')).toHaveLength(
+      2,
+    );
+    const ctx = customerCtx(a.customerId);
+    await withTenant(db, ctx, async (trx) => {
+      const current = await applicantFor(trx, ctx, a.customerId);
+      if (!current) throw new Error('no applicant');
+      await moveApplicant(trx, ctx, current, 'SUBMITTED');
+    });
+    // Kept at resubmit, and the decision at submit (Task 6 runs it from kyc_applicant.submitted)
+    // decides on it.
+    expect(await applicant(a.applicantId)).toMatchObject({ status: 'SUBMITTED', result: 'AMBER' });
+    await platform
+      .transaction()
+      .execute((trx) =>
+        providerAnswerDecision(
+          trx,
+          { tenantId: T, actorType: 'SYSTEM', actorId: null },
+          a.applicantId,
+        ),
+      );
+    expect((await applicant(a.applicantId))?.status).toBe('PENDING_REVIEW');
   });
 
   it('review fix: a resent result of the same provider review is recorded once', async () => {

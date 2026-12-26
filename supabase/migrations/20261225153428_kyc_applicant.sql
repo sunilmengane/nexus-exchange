@@ -109,8 +109,14 @@ begin
     raise exception 'applicant cannot go from % to %', old.status, new.status using errcode = '23514';
   end if;
   -- Sent back for new evidence: the earlier answer is history (kyc.check), never decided on again.
+  -- Back from an information request, an answer that came after the request (to the new evidence)
+  -- is kept for the decision at resubmit (OQ-215).
   if new.status is distinct from old.status
-     and (old.status || '>' || new.status) in ('SUBMITTED>IN_PROGRESS', 'INFO_REQUESTED>SUBMITTED') then
+     and ((old.status || '>' || new.status) = 'SUBMITTED>IN_PROGRESS'
+          or ((old.status || '>' || new.status) = 'INFO_REQUESTED>SUBMITTED'
+              and (old.result_at is null or old.result_at <= coalesce((
+                select max(h.at) from kyc.applicant_history h
+                where h.applicant_id = old.id and h.to_status = 'INFO_REQUESTED'), 'infinity')))) then
     new.result := null;
     new.reject_labels := '{}';
     new.result_at := null;
