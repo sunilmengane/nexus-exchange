@@ -76,6 +76,13 @@
 | `kyc.auto` | Auto-approve low-risk ID checks | bool | On | Reason + 2nd approver | All tenants | Auto-approve when every automatic check is green and risk = LOW |
 | `kyc.tier1` | Tier 1 monthly limit | int | £1,000 | Reason + 2nd approver | All customers | **Placeholder** for MLRO (OQ-27). Replaces 06 §6.1 Tier 1 value |
 | `kyc.tier2` | Tier 2 monthly limit | int | £15,000 | Reason + 2nd approver | All customers | **Placeholder** for MLRO (OQ-27) |
+| `kyc.tier1_per_transfer` | Tier 1 limit per transfer | int | £1,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1. **Placeholder** for MLRO (OQ-27, OQ-180) |
+| `kyc.tier1_yearly` | Tier 1 rolling 365-day limit | int | £12,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1. **Placeholder** for MLRO (OQ-27, OQ-180) |
+| `kyc.tier2_per_transfer` | Tier 2 limit per transfer | int | £15,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1. **Placeholder** for MLRO (OQ-27, OQ-180) |
+| `kyc.tier2_yearly` | Tier 2 rolling 365-day limit | int | £100,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1. **Placeholder** for MLRO (OQ-27, OQ-180) |
+| `kyc.tier3_per_transfer` | Tier 3 limit per transfer | int | £25,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1; `limits.max` still applies. **Placeholder** for MLRO (OQ-27, OQ-180) |
+| `kyc.tier3_monthly` | Tier 3 monthly limit | int | £60,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1 rolling 30 days. **Placeholder** for MLRO (OQ-27, OQ-180) |
+| `kyc.tier3_yearly` | Tier 3 rolling 365-day limit | int | £500,000 | Reason + 2nd approver | All customers | **Added** (P9-04): 06 §6.1. **Placeholder** for MLRO (OQ-27, OQ-180) |
 | `kyc.kyb_decision_days` | Business account decision target (business days) | int | 2 | Confirm | All tenants | **Added** with C4-13: BR-KYB-11 [CONFIG]; SLA timer on T11, date on B04 |
 | `kyc.max_attempts` | ID check attempts before onboarding is rejected | int (1–10) | 3 | Reason + 2nd approver | All customers | **Placeholder** for MLRO. **Added** with C3-01: BR-KYC-07 "3 [CONFIG]" |
 | `kyc.address_history_years` | Years of address history | years (0–10) | 3 | Confirm | All customers | **Placeholder** for MLRO. **Added** with C3-01: previous address if < 3 years [CONFIG] |
@@ -115,8 +122,11 @@
 | `security.otp_max_attempts` | Wrong one-time codes before the code is locked | int (3 to 10) | 5 | Confirm | All customers | **Added** (C2-01): BR-SE-02 "5 tries"; a locked code no longer works, even the right one |
 | `security.otp_resend_seconds` | Wait before a new one-time code can be sent | int (seconds, 30 to 300) | 60 | Confirm | All customers | **Added** (C2-01): BR-SE-02 "resend after 60 s"; per person and channel; earlier is 429 |
 | `security.otp_max_per_hour` | One-time codes per person and channel per hour | int (3 to 20) | 5 | Confirm | All customers | **Added** (C2-01): at most 5 an hour (plan, Review Focus 2); locked, used and replaced codes count, so guessing across resends gains nothing; over the cap 429 and an alert. Guard rails: OQ-110 |
+| `security.ato_hours` | Anti-ATO window after a security change | int (hours, 1 to 168) | 24 | Reason + 2nd approver | All customers | **Added** (C2-05): BR-AML-16 [CONFIG]. **Placeholder** until the MLRO confirms. Opened by a password, email, phone, two-step or device change |
+| `security.ato_limit` | Anti-ATO transfer cap | money (GBP) | £500.00 | Reason + 2nd approver | All customers | **Added** (C2-05): BR-AML-16 [CONFIG]. **Placeholder** until the MLRO confirms |
 | `security.signup_per_ip_hour` | Sign-up attempts per IP address per hour | int (3 to 100) | 10 **Placeholder** | Confirm | All customers | **Added** (C2-01): more attempts from one address in an hour get 429; no spec value (OQ-140) |
 | `security.signup_per_email_hour` | Sign-up attempts per email per hour | int (2 to 20) | 5 **Placeholder** | Confirm | All customers | **Added** (C2-01): per tenant and email; more get 429; no spec value (OQ-140) |
+| `security.signup_pending_hours` | Hours an unfinished sign-up stays open | int (1 to 168) | 24 **Placeholder** | Confirm | All customers | **Added** (C2-01 review): after this a sign-up whose codes are not both verified expires and its login is removed (OQ-145) |
 
 ### 2.8 Notifications (`notify`)
 

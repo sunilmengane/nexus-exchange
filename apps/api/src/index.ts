@@ -5,7 +5,7 @@
 // (app_platform) with JOB_TOKEN_SECRET and CRON_SECRET enables the worker at /internal/jobs/*;
 // DATABASE_URL with AUTH_HOOK_SECRET and CONNECTOR_MODE enables the Supabase Auth hooks (P22-04).
 import { createDatabase, databaseHealthCheck, type Kysely } from '@nexus/db';
-import { supabaseAuthAdmin } from '@nexus/db/admin';
+import { createAuthAdmin } from '@nexus/db/admin';
 import { createApp } from './app';
 import { databaseActorResolver, supabaseTokenVerifier } from './http/auth';
 import { accountRecipientResolver } from './http/routes/auth-hooks';
@@ -27,7 +27,7 @@ import {
   screeningPort,
 } from './modules/integrations';
 import type { InviteDeps } from './modules/customers';
-import { createStepUp } from './modules/identity';
+import { createStepUp, deriveKey } from './modules/identity';
 import { kycWebhookSource } from './modules/kyc';
 import { createIdempotencyStore, type IdempotencyDb } from './modules/jobs';
 import {
@@ -40,9 +40,12 @@ import {
 } from './modules/platform-settings';
 import { createTenantFeatureReader, type TenantFeatureDb } from './modules/tenancy';
 import { envKeyProvider, tenantKeyring } from './security';
+import { requiredBffSecret } from './security/startup-secrets';
 import { assertJobSecrets, consumers } from './worker';
 
 const env = process.env;
+// OQ-158: no start on Vercel without the website's shared secret, nor anywhere with a short one.
+const bffSecret = requiredBffSecret(env);
 const db = env.DATABASE_URL ? createDatabase({ connectionString: env.DATABASE_URL }) : null;
 const platformDb = env.DATABASE_URL_PLATFORM
   ? createDatabase<unknown>({
@@ -98,6 +101,56 @@ function authHooksOrNothing(database: NonNullable<typeof db>) {
       JSON.stringify({
         level: 'error',
         msg: 'auth hooks not configured',
+        name: error instanceof Error ? error.name : typeof error,
+      }),
+    );
+    return {};
+  }
+}
+
+/**
+ * C2-05: forgot password needs the messaging and breached-password ports, the one-time code key
+ * (OTP_CODE_KEY, OQ-110) and the Supabase admin client (SUPABASE_SERVICE_ROLE_KEY, G-SB-04: here
+ * only). Without any of them the routes answer as if switched off.
+ */
+function passwordResetOrNothing(database: NonNullable<typeof db>) {
+  if (
+    !env.CONNECTOR_MODE ||
+    !env.OTP_CODE_KEY ||
+    !env.SUPABASE_URL ||
+    !env.SUPABASE_SERVICE_ROLE_KEY ||
+    !env.CUSTOMER_WEB_URL
+  ) {
+    return {};
+  }
+  try {
+    const messaging = messagingPorts(env.CONNECTOR_MODE, env.MOCK_OUTBOX_DIR || undefined);
+    const admin = createAuthAdmin({
+      supabaseUrl: env.SUPABASE_URL,
+      serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
+    });
+    return {
+      passwordReset: {
+        db: database,
+        webUrl: env.CUSTOMER_WEB_URL,
+        // OQ-147, OQ-160: separate keys derived from OTP_CODE_KEY for the codes and the link.
+        otp: {
+          ...messaging,
+          codeKey: deriveKey(env.OTP_CODE_KEY, 'otp-code'),
+          ...(settings ? { settings } : {}),
+        },
+        linkKey: deriveKey(env.OTP_CODE_KEY, 'pwreset-link'),
+        breached: breachedPasswordPort(env.CONNECTOR_MODE),
+        setPassword: (authUserId: string, password: string) =>
+          admin.setPassword(authUserId, password),
+      },
+    };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        msg: 'password reset not configured',
         name: error instanceof Error ? error.name : typeof error,
       }),
     );
@@ -181,6 +234,8 @@ function signupOrNothing(database: NonNullable<typeof db>) {
   ) {
     return {};
   }
+  // OQ-147: a short secret stops the API at start-up rather than weakening every code.
+  if (env.OTP_CODE_KEY.length < 32) throw new Error('OTP_CODE_KEY must be at least 32 characters');
   try {
     const messaging = messagingPorts(env.CONNECTOR_MODE, env.MOCK_OUTBOX_DIR || undefined);
     return {
@@ -188,11 +243,16 @@ function signupOrNothing(database: NonNullable<typeof db>) {
         db: database,
         aliasKey: env.LOGIN_ALIAS_KEY,
         platformDomain: env.PLATFORM_DOMAIN,
-        codeKey: env.OTP_CODE_KEY,
+        // OQ-147: separate keys per use; deriveKey refuses a secret under 32 characters.
+        codeKey: deriveKey(env.OTP_CODE_KEY, 'otp-code'),
+        emailHashKey: deriveKey(env.OTP_CODE_KEY, 'signup-email-hash'),
         email: messaging.email,
         sms: messaging.sms,
         breached: breachedPasswordPort(env.CONNECTOR_MODE),
-        authAdmin: supabaseAuthAdmin(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY),
+        authAdmin: createAuthAdmin({
+          supabaseUrl: env.SUPABASE_URL,
+          serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
+        }),
         ...(settings ? { settings } : {}),
       },
     };
@@ -333,6 +393,8 @@ function accountsOrNothing() {
 
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
+  // OQ-148: the customer website's shared secret for X-Client-IP.
+  ...(bffSecret ? { bffSecret } : {}),
   healthChecks: db ? [databaseHealthCheck(db)] : [],
   ...(db && env.SUPABASE_URL && keyring
     ? {
@@ -388,6 +450,21 @@ const app = createApp({
           },
           ...(switches ? { switches } : {}),
         },
+        // C9-05, C12-01: monthly statements from the ledger, with the month's transfers.
+        ...(settings
+          ? {
+              statements: {
+                db,
+                auth: {
+                  verifyToken:
+                    verifyToken ?? supabaseTokenVerifier({ supabaseUrl: env.SUPABASE_URL }),
+                  resolveActor: databaseActorResolver(db),
+                },
+                keyring,
+                settings,
+              },
+            }
+          : {}),
       }
     : {}),
   ...(db && verifyToken ? quotesOrNothing(db, { verifyToken }) : {}),
@@ -422,7 +499,7 @@ const app = createApp({
     : {}),
   // C2-01: customer sign-up (alias logins, OQ-38; codes by email and SMS).
   ...(db ? signupOrNothing(db) : {}),
-  ...(db ? { publicLegal: { db } } : {}),
+  ...(db ? { publicLegal: { db, ...(settings ? { settings } : {}) } } : {}),
   // P13-01, P13-02: platform staff reconcile on the app_platform pool (OQ-63); sign-in is resolved on
   // the app_user pool like every other caller.
   ...(db && platformDb && verifyToken
@@ -434,6 +511,8 @@ const app = createApp({
         },
       }
     : {}),
+  // C2-05: forgot password (email link, code to the phone, every session ended).
+  ...(db ? passwordResetOrNothing(db) : {}),
   // P22-04: Supabase Auth delivers its codes through these hooks (messaging ports).
   ...(db && env.AUTH_HOOK_SECRET && env.CONNECTOR_MODE ? authHooksOrNothing(db) : {}),
   // C7-09 (OQ-71): the card acquirer's webhooks are verified by its port, stored once and applied

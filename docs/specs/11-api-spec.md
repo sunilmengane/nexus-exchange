@@ -31,6 +31,7 @@ The OpenAPI 3.1 document `packages/api-contract/openapi.json` is **generated** f
 | POST | `/quotes/indicative` | Calculator quote (rate-limited by IP) |
 | GET | `/content/articles`, `/content/articles/{slug}` | Help centre |
 | GET | `/legal/{type}` | Current legal doc |
+| GET | `/signup-options` | Sign-up page: the countries a customer may live in (enabled sending countries), the Terms and Privacy notice in force, `passwordMinLength` and `resendSeconds` (C2-01, OQ-151, OQ-155) |
 | GET | `/app-config` | Mobile min version, feature flags (mobile) |
 | POST | `/tenant-lookup` | Mobile: resolve tenant by code/email domain/invite token |
 
@@ -92,9 +93,9 @@ The OpenAPI 3.1 document `packages/api-contract/openapi.json` is **generated** f
 | POST | `/customer/wallets/{ccy}/top-ups` 🔐 | |
 | POST | `/customer/wallets/convert` 🔐 | quote + execute |
 | POST | `/customer/wallets/{ccy}/withdrawals` 🔐 | |
-| GET | `/customer/wallets/{ccy}/transactions` | |
+| GET | `/customer/wallets/{ccy}/transactions?cursor&limit` | C9-05: ledger movements, newest first |
 | **Statements/notifications/support** | | |
-| GET | `/customer/statements?month=2026-11` (PDF/CSV) | |
+| GET | `/customer/statements?month=2026-11&format=json\|csv` | C9-05, C12-01: from the ledger, London month; PDF not built (OQ-270) |
 | GET/POST | `/customer/notifications`, `/customer/notifications/{id}/read` | |
 | GET/POST | `/customer/tickets`, `/customer/tickets/{id}/messages` | |
 | POST | `/customer/complaints` | |
@@ -149,7 +150,7 @@ New error codes: `MODULE_DISABLED`, `SETTING_LOCKED`, `SETTING_PLANNED`, `APPROV
   "status": 403, "code": "STEP_UP_REQUIRED", "detail": "…", "requestId": "…", "fields": [{"path":"amount","code":"BELOW_MIN"}] }
 ```
 Stable codes (non-exhaustive; extend in `packages/core/src/errors.ts`):
-`VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT_VERSION`, `IDEMPOTENCY_KEY_REUSED`, `RATE_LIMITED`, `STEP_UP_REQUIRED`, `TENANT_NOT_LIVE`, `CUSTOMER_NOT_ACTIVE`, `CUSTOMER_FROZEN`, `KYC_TIER_INSUFFICIENT`, `LIMIT_EXCEEDED` (with `limitWindow`, `remainingMinor`), `AMOUNT_BELOW_MIN`, `AMOUNT_ABOVE_MAX`, `CORRIDOR_DISABLED`, `CORRIDOR_PAUSED`, `RATES_UNAVAILABLE`, `QUOTE_EXPIRED`, `REQUOTE_CHANGED` (with `newReceiveMinor`, `newReceiveCurrency`, `newRate`), `QUOTE_ALREADY_USED`, `EXPOSURE_CAP_REACHED`, `PROMO_INVALID`, `PROMO_EXHAUSTED`, `RECIPIENT_NOT_VERIFIED`, `RECIPIENT_BLOCKED`, `NAME_MISMATCH`, `INVALID_ACCOUNT_NUMBER`, `BANK_DISABLED`, `INSUFFICIENT_FUNDS`, `PAYMENT_METHOD_UNAVAILABLE`, `INVALID_STATE_TRANSITION`, `SELF_APPROVAL_FORBIDDEN`, `MAKER_CHECKER_REQUIRED`, `PRICING_OUT_OF_BOUNDS`, `FEATURE_NOT_ENABLED`, `IMPERSONATION_READ_ONLY`, `PLAN_LIMIT_REACHED`, `DOCUMENT_REJECTED`, `PROVIDER_UNAVAILABLE`.
+`VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT_VERSION`, `IDEMPOTENCY_KEY_REUSED`, `RATE_LIMITED`, `STEP_UP_REQUIRED`, `TENANT_NOT_LIVE`, `CUSTOMER_NOT_ACTIVE`, `CUSTOMER_FROZEN`, `KYC_TIER_INSUFFICIENT`, `LIMIT_EXCEEDED` (with `limitWindow`, `remainingMinor`), `LIMIT_NOT_CONFIGURED` (no tier cap in the transfer's currency, OQ-182), `AMOUNT_BELOW_MIN`, `AMOUNT_ABOVE_MAX`, `CORRIDOR_DISABLED`, `CORRIDOR_PAUSED`, `RATES_UNAVAILABLE`, `QUOTE_EXPIRED`, `REQUOTE_CHANGED` (with `newReceiveMinor`, `newReceiveCurrency`, `newRate`), `QUOTE_ALREADY_USED`, `EXPOSURE_CAP_REACHED`, `PROMO_INVALID`, `PROMO_EXHAUSTED`, `RECIPIENT_NOT_VERIFIED`, `RECIPIENT_BLOCKED`, `NAME_MISMATCH`, `INVALID_ACCOUNT_NUMBER`, `BANK_DISABLED`, `INSUFFICIENT_FUNDS`, `PAYMENT_METHOD_UNAVAILABLE`, `INVALID_STATE_TRANSITION`, `SELF_APPROVAL_FORBIDDEN`, `MAKER_CHECKER_REQUIRED`, `PRICING_OUT_OF_BOUNDS`, `FEATURE_NOT_ENABLED`, `IMPERSONATION_READ_ONLY`, `PLAN_LIMIT_REACHED`, `DOCUMENT_REJECTED`, `PROVIDER_UNAVAILABLE`.
 Customer-facing messages never reveal compliance reasons (`CUSTOMER_FROZEN` → "Your account needs attention — contact support").
 
 ## 5. Key payload shapes (abbreviated)

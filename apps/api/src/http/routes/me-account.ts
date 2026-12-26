@@ -1,14 +1,17 @@
-// story: C11-01 · screens W01, W02 · 11 §3.2 (GET /v1/me/profile, GET /v1/me/limits) · 06 §6.1
-// BR-TR-01 · rules 4, 10, 11, 13 · The signed-in customer's own name and sending allowance.
+// story: C11-01, P9-04 · screens W01, W02, /profile/limits · 11 §3.2 (GET /v1/me/profile, GET
+// /v1/me/limits) · 06 §6.1 · BR-TR-01, BR-KYC-01, BR-SE-01 · rules 1, 4, 10, 11, 13 · The signed-in
+// customer's own name (with the website's idle sign-out time) and limits.
 // Customers only; read inside their withTenant() transaction. Without its dependencies (unit tests,
 // contract generation) every request is refused with 401.
 import { AppError } from '@nexus/core';
 import { withTenant, type Kysely } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
+import type { Money } from '@nexus/core';
 import { ownProfile } from '../../modules/customers';
+import { limitsFor } from '../../modules/kyc';
 import type { SettingsService } from '../../modules/platform-settings';
-import { sendingAllowance } from '../../modules/transfers';
+import { sendUsage } from '../../modules/transfers';
 import type { TenantKeyring } from '../../security';
 import { authenticate, requireCustomer, tenantContextOf, type AuthDeps } from '../auth';
 import type { AppEnv } from '../context';
@@ -30,16 +33,33 @@ const profileSchema = z
     customerType: z.enum(['PERSONAL', 'BUSINESS']),
     firstName: z.string().nullable(),
     displayName: z.string().nullable(),
+    idleTimeoutMinutes: z.number().int().positive().openapi({
+      description:
+        'BR-SE-01, C2-08: the website signs out after this many idle minutes (security.sesscust_web)',
+    }),
   })
   .openapi('CustomerProfile');
+
+const window = z.object({
+  cap: money.nullable().openapi({ description: 'null when set per approval' }),
+  used: money.openapi({ description: 'Across every customer of the same person (BR-KYC-01)' }),
+  remaining: money.nullable(),
+});
 
 const limitsSchema = z
   .object({
     tier: z.string().nullable(),
+    // The rolling 30 days, as before P9-04 (W01, W02 read these).
     period: z.literal('ROLLING_30_DAYS'),
-    limit: money.nullable().openapi({ description: 'null when set per approval (tier 3)' }),
+    limit: money.nullable().openapi({ description: 'The rolling 30-day cap' }),
     used: money,
     remaining: money.nullable(),
+    perTransfer: money.openapi({ description: 'The most one transfer may be; 0 for tier 0' }),
+    rolling30: window,
+    rolling365: window,
+    atoCap: money
+      .nullable()
+      .openapi({ description: 'A lower cap for a while after a password reset (BR-AML-16)' }),
   })
   .openapi('CustomerLimits');
 
@@ -67,13 +87,22 @@ const limitsRoute = createRoute({
   method: 'get',
   path: '/v1/me/limits',
   tags: ['customer'],
-  summary: 'Tier, amount sent in the last 30 days and what is left (W01, W02)',
+  summary: 'Tier, limits per transfer and over 30 and 365 days, used and left (W01, W02, P9-04)',
   security: [{ bearer: [] }],
   middleware: [requireCustomer()] as const,
   responses: {
     200: { description: 'Allowance', content: { 'application/json': { schema: limitsSchema } } },
     ...errors,
   },
+});
+
+// Rule 1: money leaves the API as minor units in a string.
+const json = (m: Money) => ({ amountMinor: m.minor.toString(), currency: m.currency });
+const nullable = (m: Money | null) => (m ? json(m) : null);
+const windowJson = (w: { cap: Money | null; used: Money; remaining: Money | null }) => ({
+  cap: nullable(w.cap),
+  used: json(w.used),
+  remaining: nullable(w.remaining),
 });
 
 const refuseAll: MiddlewareHandler<AppEnv> = async () => {
@@ -93,16 +122,34 @@ export function registerCustomerAccountRoutes(app: OpenAPIHono<AppEnv>, deps?: A
       ownProfile(trx, await deps.keyring.forTenant(trx, ctx.tenantId), ctx.customerId ?? ''),
     );
     if (!profile) throw new AppError('NOT_FOUND');
-    return c.json(profile, 200);
+    // C2-08: on the profile the signed-in layout already reads, so no page needs a second call.
+    const idleTimeoutMinutes = await deps.settings.get('security.sesscust_web');
+    return c.json({ ...profile, idleTimeoutMinutes }, 200);
   });
 
   app.openapi(limitsRoute, async (c) => {
     const actor = c.get('actor');
     if (!deps || !actor) throw new AppError('UNAUTHENTICATED');
     const ctx = tenantContextOf(actor);
-    const allowance = await sendingAllowance({ settings: deps.settings }, ctx, (fn) =>
-      withTenant(deps.db, ctx, fn),
+    if (!ctx.customerId) throw new AppError('FORBIDDEN');
+    const customerId = ctx.customerId;
+    const limits = await withTenant(deps.db, ctx, (trx) =>
+      limitsFor({ settings: deps.settings, usage: sendUsage }, trx, ctx, customerId),
     );
-    return c.json({ ...allowance, period: 'ROLLING_30_DAYS' as const }, 200);
+    const { rolling30, rolling365 } = limits;
+    return c.json(
+      {
+        tier: limits.tier,
+        period: 'ROLLING_30_DAYS' as const,
+        limit: nullable(rolling30.cap),
+        used: json(rolling30.used),
+        remaining: nullable(rolling30.remaining),
+        perTransfer: json(limits.perTransfer),
+        rolling30: windowJson(rolling30),
+        rolling365: windowJson(rolling365),
+        atoCap: nullable(limits.atoCap),
+      },
+      200,
+    );
   });
 }

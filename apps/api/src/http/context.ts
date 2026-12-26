@@ -2,7 +2,7 @@
 // receives: request id, arrival time, and the caller's IP and user agent for the audit log. Identity (P22-02/T-identity) adds the verified
 // actor and tenant from the token; `withTenant()` (P22-02) opens the tenant's transaction from it.
 // Handlers never read the tenant from the URL or body (rule 4).
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { MiddlewareHandler } from 'hono';
 
@@ -30,6 +30,8 @@ export interface Actor {
   readonly aal: 'aal1' | 'aal2';
   /** CUSTOMER actors: the customer they act for (sets app.customer_id, 09 §0.3); null otherwise. */
   readonly customerId: string | null;
+  /** C2-06: the Supabase session of the access token (its session_id claim), when it has one. */
+  readonly sessionId?: string | null;
 }
 
 export interface AppEnv {
@@ -61,15 +63,38 @@ export function clientIpFrom(
 
 export const USER_AGENT_MAX = 512;
 
+const sameSecret = (a: string, b: string) =>
+  a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+/**
+ * C2-01 review (OQ-148): the customer website calls the API from its server, so the edge sees the
+ * website, not the visitor. It sends the visitor's address in X-Client-IP with the shared secret
+ * (X-BFF-Secret, BFF_SHARED_SECRET); only then is it believed. Otherwise the edge headers apply.
+ */
+export function bffClientIp(
+  secret: string | undefined,
+  sentSecret: string | undefined,
+  clientIp: string | undefined,
+): string | null {
+  if (!secret || !sentSecret || !clientIp || !sameSecret(secret, sentSecret)) return null;
+  const candidate = clientIp.trim();
+  return isIP(candidate) ? candidate : null;
+}
+
 /** Builds the RequestContext and sets the response headers every API response carries. */
-export function requestContext(now: () => Date = () => new Date()): MiddlewareHandler<AppEnv> {
+export function requestContext(
+  now: () => Date = () => new Date(),
+  bffSecret?: string,
+): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const requestId = requestIdFrom(c.req.header('x-request-id'));
     const userAgent = c.req.header('user-agent');
     c.set('ctx', {
       requestId,
       receivedAt: now(),
-      ip: clientIpFrom(c.req.header('x-real-ip'), c.req.header('x-forwarded-for')),
+      ip:
+        bffClientIp(bffSecret, c.req.header('x-bff-secret'), c.req.header('x-client-ip')) ??
+        clientIpFrom(c.req.header('x-real-ip'), c.req.header('x-forwarded-for')),
       userAgent: userAgent ? userAgent.slice(0, USER_AGENT_MAX) : null,
     });
     c.header('X-Request-Id', requestId);

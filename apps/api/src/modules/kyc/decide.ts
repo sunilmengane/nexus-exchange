@@ -118,7 +118,7 @@ export async function decideAutomatically(
   const decision = decideKyc({
     answer: applicant.result,
     screening: deps.screening,
-    // OQ-160: no risk engine yet; a customer without a band is LOW until P8 scores them.
+    // OQ-216: no risk engine yet; a customer without a band is LOW until P8 scores them.
     riskBand: facts.riskBand ?? 'LOW',
     autoApprove: await readSetting(trx, 'kyc.auto'),
     failedAttempts: rows[0]?.n ?? 0,

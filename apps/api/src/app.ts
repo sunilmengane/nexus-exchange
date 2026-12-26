@@ -9,6 +9,7 @@ import { registerAuthHookRoutes, type AuthHookDeps } from './http/routes/auth-ho
 import { registerWebhookRoutes, type WebhookRouteDeps } from './http/routes/webhooks';
 import { registerHealthRoutes, type HealthCheck } from './http/routes/health';
 import { registerCustomerAccountRoutes, type AccountRouteDeps } from './http/routes/me-account';
+import { registerCustomerSessionRoutes } from './http/routes/me-sessions';
 import { registerCustomerCardRoutes, type CardRouteDeps } from './http/routes/customer-cards';
 import { registerCustomerQuoteRoutes, type QuoteRouteDeps } from './http/routes/customer-quotes';
 import {
@@ -21,11 +22,19 @@ import {
   type TransferRouteDeps,
 } from './http/routes/customer-transfers';
 import { registerCustomerWalletRoutes, type WalletRouteDeps } from './http/routes/customer-wallets';
+import {
+  registerCustomerStatementRoutes,
+  type StatementRouteDeps,
+} from './http/routes/customer-statements';
 import { registerCustomerBusinessRoutes } from './http/routes/customer-business';
 import { registerCustomerKycRoutes } from './http/routes/customer-kyc';
 import { registerCustomerBusinessStepRoutes } from './http/routes/customer-business-steps';
 import { registerMockStorageRoutes } from './http/routes/mock-storage';
 import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
+import {
+  registerPasswordResetRoutes,
+  type PasswordResetRouteDeps,
+} from './http/routes/me-password-reset';
 import { registerSignupRoutes, type SignupRouteDeps } from './http/routes/me-signup';
 import { registerPublicLegalRoutes, type PublicLegalDeps } from './http/routes/public-legal';
 import { registerStepUpRoutes, type StepUpRouteDeps } from './http/routes/step-up';
@@ -41,6 +50,8 @@ import { registerJobRoutes, type WorkerDeps } from './worker/routes';
 import { registerPlatformReconRoutes, type ReconPlatformRouteDeps } from './http/platform/recon';
 
 export interface AppDeps {
+  /** OQ-148: the customer website's shared secret; with it, X-Client-IP is the caller's address. */
+  bffSecret?: string;
   /** Dependency checks for /health/deep (database from P22-02, then queues and rates). */
   healthChecks?: readonly HealthCheck[];
   /** Test seam for RequestContext.receivedAt. */
@@ -61,16 +72,21 @@ export interface AppDeps {
   /** /v1/customer/* (C6-01): auth, the app_user pool and the keyring. Without it the routes still
    *  exist (and are in the contract) but refuse every request with 401. */
   customer?: CustomerRouteDeps;
-  /** GET /v1/me/profile and /v1/me/limits (C11-01); without it they refuse every request with 401. */
+  /** GET /v1/me/profile and /v1/me/limits (C11-01), and /v1/me/sessions (C2-06); without it they
+   *  refuse every request with 401. */
   account?: AccountRouteDeps;
   /** /v1/customer/wallets (C9-01); without it the routes refuse every request with 401. */
   wallet?: WalletRouteDeps;
+  /** GET /v1/customer/statements (C9-05, C12-01); without it the route refuses every request with 401. */
+  statements?: StatementRouteDeps;
   /** POST /v1/me/login (C2-03); without it the route refuses every request with 401. */
   customerLogin?: CustomerLoginDeps;
   /** POST /v1/me/signup, /v1/me/verify-otp, /v1/me/otp/resend (C2-01); without it they answer 503. */
   signup?: SignupRouteDeps;
   /** GET /v1/public/legal/{type} (C2-01); without it every type is 404. */
   publicLegal?: PublicLegalDeps;
+  /** POST /v1/me/password-reset* (C2-05); without it the request answers 202 and does nothing. */
+  passwordReset?: PasswordResetRouteDeps;
   /** POST /v1/me/step-up/{challengeId}/verify (P1-03); without it the route refuses every request with 401. */
   stepUp?: StepUpRouteDeps;
   /** Supabase Auth Send Email / Send SMS hooks (P22-04); without them both answer 401. */
@@ -108,7 +124,7 @@ export function createApp(deps: AppDeps = {}) {
     },
   });
 
-  app.use('*', requestContext(deps.now));
+  app.use('*', requestContext(deps.now, deps.bffSecret));
   app.openAPIRegistry.register('Problem', problemSchema);
   app.openAPIRegistry.registerComponent('securitySchemes', 'bearer', {
     type: 'http',
@@ -124,6 +140,7 @@ export function createApp(deps: AppDeps = {}) {
   registerCustomerRecipientRoutes(app, deps.customer);
   registerAddRecipientRoutes(app, deps.customer);
   registerCustomerWalletRoutes(app, deps.wallet);
+  registerCustomerStatementRoutes(app, deps.statements);
   registerCustomerBusinessRoutes(app, deps.customer);
   registerCustomerBusinessStepRoutes(app, deps.customer);
   registerCustomerKycRoutes(app, deps.customer);
@@ -132,8 +149,10 @@ export function createApp(deps: AppDeps = {}) {
   registerCustomerLoginRoute(app, deps.customerLogin);
   registerSignupRoutes(app, deps.signup);
   registerPublicLegalRoutes(app, deps.publicLegal);
+  registerPasswordResetRoutes(app, deps.passwordReset);
   registerStepUpRoutes(app, deps.stepUp);
   registerCustomerAccountRoutes(app, deps.account);
+  registerCustomerSessionRoutes(app, deps.account);
   registerCustomerQuoteRoutes(app, deps.quotes);
   registerCustomerTransferRoutes(app, deps.transfers);
   registerCustomerCardRoutes(app, deps.cards);

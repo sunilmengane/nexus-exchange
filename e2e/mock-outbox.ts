@@ -92,3 +92,66 @@ export async function waitForStepUpCode(
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
 }
+
+/**
+ * C2-01 · Waits for the newest sign-up code sent to `to` (an email address, or an E.164 number for
+ * SMS) at or after `since`. Email codes come tagged `auth.otp.signup`; SMS codes are the first six
+ * digits of the text.
+ */
+export async function waitForSignupCode(
+  channel: 'email' | 'sms',
+  to: string,
+  since: number,
+  timeoutMs = 20_000,
+  dir = outboxDir(),
+): Promise<string> {
+  const file = join(dir, `${channel}.jsonl`);
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (existsSync(file)) {
+      for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean).reverse()) {
+        let msg: OutboxEmail;
+        try {
+          msg = JSON.parse(line) as OutboxEmail;
+        } catch {
+          continue;
+        }
+        if (msg.to !== to || Date.parse(msg.at ?? '') < since) continue;
+        if (channel === 'email' && msg.tag !== 'auth.otp.signup') continue;
+        const code = /\b(\d{6})\b/.exec(msg.text ?? '')?.[1];
+        if (code) return code;
+      }
+    }
+    if (Date.now() > deadline) throw new Error(`no sign-up ${channel} code for ${to}`);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+/**
+ * The newest message on `channel` (email.jsonl or sms.jsonl) to `to` written at or after `since`
+ * whose text matches `pattern`: the first capture group, or null. C2-05 reads the reset link and the
+ * reset code this way.
+ */
+export function newestMatch(
+  channel: 'email' | 'sms',
+  to: string,
+  since: number,
+  pattern: RegExp,
+  dir = outboxDir(),
+): string | null {
+  const file = join(dir, `${channel}.jsonl`);
+  if (!existsSync(file)) return null;
+  for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean).reverse()) {
+    let mail: OutboxEmail;
+    try {
+      mail = JSON.parse(line) as OutboxEmail;
+    } catch {
+      continue;
+    }
+    if (mail.to !== to) continue;
+    if (Date.parse(mail.at ?? '') < since) return null;
+    const found = pattern.exec(mail.text ?? '')?.[1];
+    if (found) return found;
+  }
+  return null;
+}

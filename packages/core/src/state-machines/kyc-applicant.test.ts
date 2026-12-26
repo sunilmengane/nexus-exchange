@@ -68,7 +68,7 @@ describe('P9-01 KYC applicant state machine', () => {
   });
 
   it('Review Focus 3: a provider result is taken only while the applicant waits for one', () => {
-    expect(KYC_RESULT_OPEN_STATUSES).toEqual(['IN_PROGRESS', 'SUBMITTED']);
+    expect(KYC_RESULT_OPEN_STATUSES).toEqual(['IN_PROGRESS', 'SUBMITTED', 'INFO_REQUESTED']);
     // Every later state is a decision (automatic or a person's) or waits for a person.
     for (const s of KYC_APPLICANT_STATUSES) {
       if (!KYC_RESULT_OPEN_STATUSES.includes(s)) expect(acceptsProviderResult(s)).toBe(false);

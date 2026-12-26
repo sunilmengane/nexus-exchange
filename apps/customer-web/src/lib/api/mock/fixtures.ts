@@ -15,11 +15,23 @@ export const profile = {
 } as const;
 
 export const limits = {
-  tier: 'STANDARD',
+  tier: 'T2',
   period: 'ROLLING_30_DAYS',
   limit: { amountMinor: '500000', currency: 'GBP' },
   used: { amountMinor: '30000', currency: 'GBP' },
   remaining: { amountMinor: '470000', currency: 'GBP' },
+  perTransfer: { amountMinor: '500000', currency: 'GBP' },
+  rolling30: {
+    cap: { amountMinor: '500000', currency: 'GBP' },
+    used: { amountMinor: '30000', currency: 'GBP' },
+    remaining: { amountMinor: '470000', currency: 'GBP' },
+  },
+  rolling365: {
+    cap: { amountMinor: '10000000', currency: 'GBP' },
+    used: { amountMinor: '30000', currency: 'GBP' },
+    remaining: { amountMinor: '9970000', currency: 'GBP' },
+  },
+  atoCap: null,
 } as const;
 
 export const wallets = [

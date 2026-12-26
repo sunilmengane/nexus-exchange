@@ -237,7 +237,8 @@ export async function setKycTier(
   if (rows.length === 0) throw new AppError('CONFLICT_VERSION');
 }
 
-export type DuplicateReferral = 'DUPLICATE_OF_BLOCKED' | 'DUPLICATE_OF_EXITED';
+export type DuplicateReferral =
+  'DUPLICATE_OF_BLOCKED' | 'DUPLICATE_OF_EXITED' | 'POSSIBLE_DUPLICATE_OF_EXITED';
 
 /**
  * BR-KYC-09 (minimal, OQ-107): links the customer to the one person_identity of their hashes,
@@ -245,7 +246,9 @@ export type DuplicateReferral = 'DUPLICATE_OF_BLOCKED' | 'DUPLICATE_OF_EXITED';
  * links only where it cannot be two people: when either side has no document number (which is
  * then recorded on the person, once); two different document numbers are two people, however alike
  * their names and birthdays. The MLRO decides when that person is BLOCKED or any customer of theirs
- * was exited or frozen. Runs on the app_platform pool (person_identity is platform scope).
+ * was exited or frozen; and also, without a link, when someone with the same name and DOB but
+ * another document is (POSSIBLE_DUPLICATE_OF_EXITED, BR-KYC-09, OQ-107). Runs on the app_platform
+ * pool (person_identity is platform scope).
  */
 export async function linkPersonIdentity(
   trx: Transaction<unknown>,
@@ -299,8 +302,18 @@ export async function linkPersonIdentity(
     where person_identity_id = ${identity.id}::uuid and id <> ${customerId}::uuid
       and status in ('CLOSED_BY_COMPLIANCE', 'FROZEN')
     limit 1`.execute(trx);
+  if (others.rows[0]) return { personIdentityId: identity.id, referral: 'DUPLICATE_OF_EXITED' };
+  // Not linked (another document), but the same name and DOB as a blocked or exited person: the
+  // MLRO looks (BR-KYC-09). The lock above on the name key covers these rows too.
+  const near = await sql<{ id: string }>`
+    select p.id from customer.person_identity p
+    where p.name_dob_hash = ${hashes.nameDob} and p.id <> ${identity.id}::uuid
+      and (p.status = 'BLOCKED' or exists (
+        select from customer.customer c
+        where c.person_identity_id = p.id and c.status in ('CLOSED_BY_COMPLIANCE', 'FROZEN')))
+    limit 1`.execute(trx);
   return {
     personIdentityId: identity.id,
-    referral: others.rows[0] ? 'DUPLICATE_OF_EXITED' : null,
+    referral: near.rows[0] ? 'POSSIBLE_DUPLICATE_OF_EXITED' : null,
   };
 }

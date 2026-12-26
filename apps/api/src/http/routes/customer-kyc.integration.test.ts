@@ -497,6 +497,52 @@ describe('C3-01 KYC wizard API', () => {
     expect(b?.status).toBe('ACTIVE');
   });
 
+  it('BR-KYC-09 a name and DOB match with another document of an exited customer is referred, not linked', async () => {
+    const exited = await newPerson(TENANT_A);
+    const again = await newPerson(TENANT_B);
+    const lastName = `Near${exited.customer.slice(0, 6)}`;
+    await fillIn(exited, 'Green', '1977-07-17', lastName);
+    await submit(exited);
+    await providerAnswers(exited);
+    await workerDecides(exited);
+    await sql`update customer.customer set status = 'CLOSED_BY_COMPLIANCE'
+              where id = ${exited.customer}`.execute(admin);
+    await fillIn(again, 'Green', '1977-07-17', lastName);
+    await submit(again);
+    await providerAnswers(again);
+    // The mock gives this applicant its own document number: two people, but the MLRO looks.
+    await workerDecides(again);
+    expect(await applicantOf(again)).toMatchObject({
+      status: 'PENDING_REVIEW',
+      mlro_referral: 'POSSIBLE_DUPLICATE_OF_EXITED',
+    });
+    const [a, b] = [await customer(exited), await customer(again)];
+    expect(b?.person_identity_id).toBeTruthy();
+    expect(b?.person_identity_id).not.toBe(a?.person_identity_id);
+  });
+
+  it('BR-KYC-09 a name and DOB match with another document of a BLOCKED person is referred, not linked', async () => {
+    const blocked = await newPerson(TENANT_A);
+    const again = await newPerson(TENANT_B);
+    const lastName = `Blok${blocked.customer.slice(0, 6)}`;
+    await fillIn(blocked, 'Green', '1976-06-16', lastName);
+    await submit(blocked);
+    await providerAnswers(blocked);
+    await workerDecides(blocked);
+    const person = (await customer(blocked))?.person_identity_id;
+    await sql`update customer.person_identity set status = 'BLOCKED'
+              where id = ${person ?? null}::uuid`.execute(admin);
+    await fillIn(again, 'Green', '1976-06-16', lastName);
+    await submit(again);
+    await providerAnswers(again);
+    await workerDecides(again);
+    expect(await applicantOf(again)).toMatchObject({
+      status: 'PENDING_REVIEW',
+      mlro_referral: 'POSSIBLE_DUPLICATE_OF_EXITED',
+    });
+    expect((await customer(again))?.person_identity_id).not.toBe(person);
+  });
+
   it('BR-KYC-09 a person known by name and DOB only gets the document number on a later match', async () => {
     const first = await newPerson(TENANT_A);
     const second = await newPerson(TENANT_B);
