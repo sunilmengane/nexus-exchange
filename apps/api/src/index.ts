@@ -17,6 +17,8 @@ import {
   breachedPasswordPort,
   cardPort,
   fxRatePort,
+  isMockKyc,
+  kycPort,
   companyRegistryPort,
   documentPorts,
   messagingPorts,
@@ -26,6 +28,7 @@ import {
 } from './modules/integrations';
 import type { InviteDeps } from './modules/customers';
 import { createStepUp } from './modules/identity';
+import { kycWebhookSource } from './modules/kyc';
 import { createIdempotencyStore, type IdempotencyDb } from './modules/jobs';
 import {
   ALL_ENTITLED,
@@ -285,6 +288,25 @@ function screeningOrNothing() {
 // Built once: the transfer's pay step and the card routes share it.
 const acquirer = cardPortOrNothing();
 
+/** P9-01: the ID provider port (mock only until the provider is signed, 12 §3). */
+function kycOrNothing() {
+  if (!env.CONNECTOR_MODE) return undefined;
+  try {
+    return kycPort(env.CONNECTOR_MODE, { mockWebhookSecret: env.MOCK_KYC_WEBHOOK_SECRET });
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    console.error(JSON.stringify({ level: 'error', msg: 'KYC provider not configured' }));
+    return undefined;
+  }
+}
+const idProvider = kycOrNothing();
+
+// C7-09 (OQ-71), P9-01: the providers whose webhooks the intake accepts.
+const webhookSources = [
+  ...(acquirer.card ? [acquirer.card] : []),
+  ...(idProvider ? [kycWebhookSource(idProvider)] : []),
+];
+
 /** C8-02: saved cards and the hosted-fields configuration. */
 function cardsOrNothing(
   database: NonNullable<typeof db>,
@@ -446,7 +468,13 @@ const app = createApp({
         },
       }
     : {}),
-  ...(platformDb && acquirer.card ? { webhooks: { platformDb, sources: [acquirer.card] } } : {}),
+  ...(platformDb && webhookSources.length > 0
+    ? { webhooks: { platformDb, sources: webhookSources } }
+    : {}),
+  // P9-01: the mock ID provider's "complete" call (mock only; production refuses the mock).
+  ...(platformDb && idProvider && isMockKyc(idProvider)
+    ? { mockKyc: { platformDb, kyc: idProvider } }
+    : {}),
   ...(platformDb && env.JOB_TOKEN_SECRET && env.CRON_SECRET
     ? {
         worker: {
