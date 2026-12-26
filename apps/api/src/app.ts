@@ -9,6 +9,7 @@ import { registerAuthHookRoutes, type AuthHookDeps } from './http/routes/auth-ho
 import { registerWebhookRoutes, type WebhookRouteDeps } from './http/routes/webhooks';
 import { registerHealthRoutes, type HealthCheck } from './http/routes/health';
 import { registerCustomerAccountRoutes, type AccountRouteDeps } from './http/routes/me-account';
+import { registerCustomerSessionRoutes } from './http/routes/me-sessions';
 import { registerCustomerCardRoutes, type CardRouteDeps } from './http/routes/customer-cards';
 import { registerCustomerQuoteRoutes, type QuoteRouteDeps } from './http/routes/customer-quotes';
 import {
@@ -29,6 +30,10 @@ import { registerCustomerBusinessRoutes } from './http/routes/customer-business'
 import { registerCustomerBusinessStepRoutes } from './http/routes/customer-business-steps';
 import { registerMockStorageRoutes } from './http/routes/mock-storage';
 import { registerCustomerLoginRoute, type CustomerLoginDeps } from './http/routes/me-login';
+import {
+  registerPasswordResetRoutes,
+  type PasswordResetRouteDeps,
+} from './http/routes/me-password-reset';
 import { registerStepUpRoutes, type StepUpRouteDeps } from './http/routes/step-up';
 import { registerMockCardRoutes, type MockCardRouteDeps } from './http/routes/mock-card';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
@@ -59,7 +64,8 @@ export interface AppDeps {
   /** /v1/customer/* (C6-01): auth, the app_user pool and the keyring. Without it the routes still
    *  exist (and are in the contract) but refuse every request with 401. */
   customer?: CustomerRouteDeps;
-  /** GET /v1/me/profile and /v1/me/limits (C11-01); without it they refuse every request with 401. */
+  /** GET /v1/me/profile and /v1/me/limits (C11-01), and /v1/me/sessions (C2-06); without it they
+   *  refuse every request with 401. */
   account?: AccountRouteDeps;
   /** /v1/customer/wallets (C9-01); without it the routes refuse every request with 401. */
   wallet?: WalletRouteDeps;
@@ -67,6 +73,8 @@ export interface AppDeps {
   statements?: StatementRouteDeps;
   /** POST /v1/me/login (C2-03); without it the route refuses every request with 401. */
   customerLogin?: CustomerLoginDeps;
+  /** POST /v1/me/password-reset* (C2-05); without it the request answers 202 and does nothing. */
+  passwordReset?: PasswordResetRouteDeps;
   /** POST /v1/me/step-up/{challengeId}/verify (P1-03); without it the route refuses every request with 401. */
   stepUp?: StepUpRouteDeps;
   /** Supabase Auth Send Email / Send SMS hooks (P22-04); without them both answer 401. */
@@ -126,8 +134,10 @@ export function createApp(deps: AppDeps = {}) {
   // Mock file storage (CONNECTOR_MODE=mock only): plain routes, outside the public contract.
   if (deps.customer?.documents) registerMockStorageRoutes(app, deps.customer.documents.storage);
   registerCustomerLoginRoute(app, deps.customerLogin);
+  registerPasswordResetRoutes(app, deps.passwordReset);
   registerStepUpRoutes(app, deps.stepUp);
   registerCustomerAccountRoutes(app, deps.account);
+  registerCustomerSessionRoutes(app, deps.account);
   registerCustomerQuoteRoutes(app, deps.quotes);
   registerCustomerTransferRoutes(app, deps.transfers);
   registerCustomerCardRoutes(app, deps.cards);
