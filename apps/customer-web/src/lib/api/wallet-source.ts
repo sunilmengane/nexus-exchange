@@ -68,6 +68,11 @@ async function read<T extends z.ZodType>(path: string, schema: T): Promise<z.out
   return schema.parse(await res.json());
 }
 
+const line = (m: z.input<typeof walletMovementSchema>) => ({
+  side: m.direction === 'IN' ? ('CREDIT' as const) : ('DEBIT' as const),
+  amountMinor: BigInt(m.amount.amountMinor),
+});
+
 // Sample data (no API): Tunde's GBP wallet, the same shapes the API returns.
 const SAMPLE: z.input<typeof walletMovementSchema>[] = [
   {
@@ -119,10 +124,6 @@ export async function getStatement(month: string): Promise<Statement | null> {
   }
   const { from, to } = londonMonthRange(month);
   const movements = SAMPLE.filter((m) => londonMonthOf(new Date(m.at)) === month).reverse();
-  const line = (m: (typeof SAMPLE)[number]) => ({
-    side: m.direction === 'IN' ? ('CREDIT' as const) : ('DEBIT' as const),
-    amountMinor: BigInt(m.amount.amountMinor),
-  });
   const opening = walletStatementTotals(
     0n,
     SAMPLE.filter((m) => new Date(m.at) < from).map(line),
@@ -151,4 +152,66 @@ export async function getStatement(month: string): Promise<Statement | null> {
 /** The CSV download, straight from the API (it is built from the ledger there). */
 export async function statementCsv(month: string): Promise<Response> {
   return callApi(`/v1/customer/statements?month=${encodeURIComponent(month)}&format=csv`);
+}
+
+// C9-02, C9-08 · M22 · 11 §3.6 GET /me/wallet/limits: the cap and what can still be added.
+const limitsSchema = z.object({
+  cap: moneySchema,
+  balance: moneySchema,
+  pending: moneySchema,
+  headroom: moneySchema,
+  canTopUp: z.boolean(),
+});
+export interface WalletLimits {
+  readonly capMinor: bigint;
+  readonly balanceMinor: bigint;
+  readonly headroomMinor: bigint;
+  /** false while wallets are switched off for new top-ups (EC-WL-07). */
+  readonly canTopUp: boolean;
+}
+
+/** null when the API cannot say (wallets switched off or not configured): the page then refuses. */
+export async function getWalletLimits(currency: 'GBP'): Promise<WalletLimits | null> {
+  if (!process.env.NEXUS_API_URL) {
+    // Sample: Tunde's £10,000.00 cap with the sample balance above.
+    const balance = walletStatementTotals(0n, SAMPLE.map(line)).closingMinor;
+    return {
+      capMinor: 1_000_000n,
+      balanceMinor: balance,
+      headroomMinor: 1_000_000n - balance,
+      canTopUp: true,
+    };
+  }
+  const res = await callApi(`/v1/me/wallet/limits?currency=${currency}`);
+  if (res.status === 401) redirect('/login?ended=1');
+  if (!res.ok) return null;
+  const l = limitsSchema.parse(await res.json());
+  return {
+    capMinor: l.cap.minor,
+    balanceMinor: l.balance.minor,
+    headroomMinor: l.headroom.minor,
+    canTopUp: l.canTopUp,
+  };
+}
+
+/** POST /v1/customer/wallets/{ccy}/top-ups 🔐: the body, Idempotency-Key and step-up token unchanged. */
+export async function topUpWallet(
+  currency: string,
+  body: unknown,
+  idempotencyKey: string,
+  stepUpToken?: string,
+): Promise<Response> {
+  const res = await callApi(`/v1/customer/wallets/${encodeURIComponent(currency)}/top-ups`, {
+    method: 'POST',
+    body,
+    idempotencyKey,
+    ...(stepUpToken ? { stepUpToken } : {}),
+  });
+  return new Response(await res.text(), {
+    status: res.status,
+    headers: {
+      'content-type': res.headers.get('content-type') ?? 'application/json',
+      'cache-control': 'no-store',
+    },
+  });
 }

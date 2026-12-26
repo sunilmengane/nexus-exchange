@@ -10,4 +10,5 @@ export * from './payment-intent';
 export * from './fx-trade';
 export * from './payout-attempt';
 export * from './refund';
+export * from './wallet-tx';
 export * from './recon-break';

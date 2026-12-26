@@ -88,7 +88,7 @@ The OpenAPI 3.1 document `packages/api-contract/openapi.json` is **generated** f
 | GET | `/customer/ob-banks?country=GB` | Provider bank list |
 | **Wallet** | | |
 | GET | `/customer/wallets` | |
-| POST | `/customer/wallets/{ccy}/top-ups` 🔐 | |
+| POST | `/customer/wallets/{ccy}/top-ups` 🔐 | Idempotency-Key. `{amount, method: CARD, card, returnUrl}` → `{walletTxId, status, redirectUrl?}`. Cap checked before any payment: 422 `WALLET_CAP_EXCEEDED {allowedMax, currency}`; 503 `MODULE_DISABLED` while wallets are off (EC-WL-07); `OPEN_BANKING` answers `PAYMENT_METHOD_UNAVAILABLE` until the OB pay-in (OQ-283). Free (C9-08). The wallet is credited when the payment settles (P-11) | C9-02 |
 | POST | `/customer/wallets/convert` 🔐 | quote + execute |
 | POST | `/customer/wallets/{ccy}/withdrawals` 🔐 | |
 | GET | `/customer/wallets/{ccy}/transactions?cursor&limit` | C9-05: ledger movements, newest first |
@@ -117,7 +117,7 @@ Dashboard: `GET /dashboard`, `GET /revenue?groupBy=tenant|corridor|stream&from&t
 | GET/POST/DELETE | `/me/rate-alerts`, `/me/rate-alerts/{id}` | Max 5 active | C14-05 |
 | GET | `/public/help/articles?q&category` · GET `/public/help/articles/{slug}` | No auth (pre-login help); logs search | C15-01 |
 | POST | `/me/chat/conversations` · GET `/me/chat/conversations/{id}` · POST `/me/chat/conversations/{id}/messages` · POST `/…/handover` · POST `/…/messages/{mid}/feedback` | Realtime channel returned in create response | C15-04..07 |
-| GET | `/me/wallet/limits` | Cap and remaining headroom | C9-08 |
+| GET | `/me/wallet/limits?currency=GBP` | `{cap, balance, pending, headroom, canTopUp}`: the tier cap, the ledger balance, top-ups still being paid, what can still be added, and whether top-ups are open (EC-WL-07) | C9-08 |
 | POST | `/me/wallet/pay` (🔐, Idempotency-Key) | Reserve + pay transfer from wallet; returns shortfall if any | C9-07 |
 | GET | `/me/business/{id}/application` · POST `/…/people/{pid}/invite` · POST `/…/documents` (signed upload) · GET `/…/todos` | B01–B04 | C4-10..13 |
 | GET | `/me/business/{id}/documents?folder` · GET `/…/documents/{docId}/versions` · POST `/…/documents/{docId}/download` (logged) · PUT `/…/document-access/{memberId}` | B05 | C4-14 |

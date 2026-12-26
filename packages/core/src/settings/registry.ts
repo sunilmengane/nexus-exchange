@@ -120,6 +120,9 @@ export const SETTINGS = {
   'limits.cap': whole('bps', 100, { min: 0, max: 300 }),
   'limits.cur': choice('GBP', ['GBP', 'EUR']),
   'limits.wallet_max_t1': gbp(1_000_000n),
+  // C9-02 (BR-WL-11, OQ-280): 25 has no T2 / T3 cap; Placeholders at the T1 value until MLRO/Finance set them
+  'limits.wallet_max_t2': gbp(1_000_000n),
+  'limits.wallet_max_t3': gbp(1_000_000n),
   'limits.biz_monthly': gbp(6_000_000n),
   'limits.circuit_breaker_bps': whole('bps', 200),
   'limits.card_declines_block': whole('int', 3),
@@ -180,6 +183,8 @@ export const SETTINGS = {
   'comp.sla_first_line_hours': whole('int', 24, { min: 1, max: 168 }),
   'comp.sla_mlro_hours': whole('int', 72, { min: 1, max: 336 }),
   'comp.screening_replay_minutes': whole('minutes', 30, { min: 5, max: 1440 }),
+  // 2.16 Wallet (C9-02; BR-WL-06 [CONFIG], Placeholder): card money waits this long before it can be withdrawn
+  'wallet.card_topup_hold_hours': whole('int', 72, { min: 0, max: 168 }),
 } as const satisfies Record<string, SettingDef>;
 
 export type SettingKey = keyof typeof SETTINGS;

@@ -102,6 +102,8 @@ describe('OpenAPI contract (P19-02)', () => {
       '/v1/customer/recipients/name-enquiry',
       '/v1/customer/wallets',
       '/v1/customer/wallets/{ccy}/transactions',
+      '/v1/me/wallet/limits',
+      '/v1/customer/wallets/{ccy}/top-ups',
       '/v1/customer/statements',
       '/v1/customer/businesses',
       '/v1/customer/business/registry-search',

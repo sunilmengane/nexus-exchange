@@ -1566,6 +1566,162 @@
           "reference"
         ]
       },
+      "WalletLimits": {
+        "type": "object",
+        "properties": {
+          "cap": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WalletMoney"
+              },
+              {
+                "description": "Integer minor units as a string (rule 1)."
+              }
+            ]
+          },
+          "balance": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WalletMoney"
+              },
+              {
+                "description": "Integer minor units as a string (rule 1)."
+              }
+            ]
+          },
+          "pending": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WalletMoney"
+              },
+              {
+                "description": "Top-ups still being paid (they count against the cap)"
+              }
+            ]
+          },
+          "headroom": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WalletMoney"
+              },
+              {
+                "description": "What can still be added now"
+              }
+            ]
+          },
+          "canTopUp": {
+            "type": "boolean",
+            "description": "false while wallets are switched off for new top-ups (EC-WL-07)"
+          }
+        },
+        "required": [
+          "cap",
+          "balance",
+          "pending",
+          "headroom",
+          "canTopUp"
+        ]
+      },
+      "WalletTopUp": {
+        "type": "object",
+        "properties": {
+          "walletTxId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "CAPTURED",
+              "REQUIRES_ACTION",
+              "PROCESSING"
+            ]
+          },
+          "redirectUrl": {
+            "type": "string",
+            "description": "3-D Secure page, when REQUIRES_ACTION."
+          }
+        },
+        "required": [
+          "walletTxId",
+          "status"
+        ]
+      },
+      "WalletTopUpRequest": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "object",
+            "properties": {
+              "amountMinor": {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,14}$"
+              },
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "GBP",
+                  "EUR"
+                ]
+              }
+            },
+            "required": [
+              "amountMinor",
+              "currency"
+            ]
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "CARD",
+              "OPEN_BANKING"
+            ]
+          },
+          "card": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000
+                  },
+                  "save": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "token",
+                  "save"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "cardId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "cardId"
+                ]
+              }
+            ]
+          },
+          "returnUrl": {
+            "type": "string",
+            "maxLength": 2000,
+            "format": "uri"
+          }
+        },
+        "required": [
+          "amount",
+          "method",
+          "returnUrl"
+        ]
+      },
       "CustomerStatement": {
         "type": "object",
         "properties": {
@@ -5597,6 +5753,226 @@
           },
           "403": {
             "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/wallet/limits": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "The wallet cap and what can still be added (C9-08, 11 §3.6)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GBP",
+                "EUR"
+              ],
+              "default": "GBP"
+            },
+            "required": false,
+            "name": "currency",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cap, balance and headroom",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletLimits"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "MODULE_DISABLED (not configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/wallets/{ccy}/top-ups": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Add money to a wallet by debit card; free (C9-02, C9-08, M22) 🔐",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GBP",
+                "EUR"
+              ]
+            },
+            "required": true,
+            "name": "ccy",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "Token from POST /v1/me/step-up/{challengeId}/verify, after a 403 STEP_UP_REQUIRED. Works once, for this action and person only."
+            },
+            "required": false,
+            "description": "Token from POST /v1/me/step-up/{challengeId}/verify, after a 403 STEP_UP_REQUIRED. Works once, for this action and person only.",
+            "name": "x-step-up-token",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WalletTopUpRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Paid, waiting for 3-D Secure, or waiting for the acquirer; the wallet is credited when the payment settles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletTopUp"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or missing Idempotency-Key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "CARD_DECLINED: nothing was taken",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer, STEP_UP_REQUIRED, CUSTOMER_NOT_ACTIVE or CUSTOMER_FROZEN",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION (wallet not active) or IDEMPOTENCY_KEY_REUSED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "WALLET_CAP_EXCEEDED (allowedMax, currency: refused before any payment, BR-WL-11), PAYMENT_METHOD_UNAVAILABLE or VALIDATION_FAILED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "CARD_TEMPORARILY_BLOCKED (retryAfter)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "MODULE_DISABLED: wallets are switched off for new top-ups (EC-WL-07)",
             "content": {
               "application/problem+json": {
                 "schema": {

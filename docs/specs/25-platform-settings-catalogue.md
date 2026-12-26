@@ -88,6 +88,8 @@
 | `limits.cap` | Tenant margin cap | int | 100 bps | Reason + 2nd approver | All tenants | BR-FX-03 tenant margin cap; per-corridor override in S07 |
 | `limits.cur` | Default customer currency | enum (GBP / EUR) | GBP | Instant | New customers |  |
 | `limits.wallet_max_t1` | Max wallet balance, Tier 1 | int | £10,000 **Placeholder** | Reason + 2nd approver | All customers | **Added** from M21/W05. **CF-23**: above the Tier 1 monthly send limit; MLRO to confirm |
+| `limits.wallet_max_t2` | Max wallet balance, Tier 2 | money | £10,000 **Placeholder** | Reason + 2nd approver | All customers | **Added** (C9-02): BR-WL-11 caps the balance per tier and only Tier 1 was listed. Placeholder at the Tier 1 value until MLRO/Finance set it (OQ-280) |
+| `limits.wallet_max_t3` | Max wallet balance, Tier 3 | money | £10,000 **Placeholder** | Reason + 2nd approver | All customers | **Added** (C9-02): as Tier 2 (OQ-280) |
 | `limits.biz_monthly` | Business tier monthly limit | int | £60,000 **Placeholder** | Reason + 2nd approver | Business customers | **Added** from change log (OQ-47) |
 | `limits.circuit_breaker_bps` | Corridor circuit breaker (rate move in 5 min) | int | 200 bps | Reason + 2nd approver | All corridors | **Added**: S07 shows 2%; v1 spec said 150 bps. Config, default 200 (CF-20) |
 | `limits.card_declines_block` | Card declines before 24 h block | int | 3 | Confirm | All customers | **Added** from M25 (BR-PI-10) |
@@ -179,6 +181,11 @@
 | `comp.sla_first_line_hours` | Hours a first-line reviewer has to decide a held transfer before an alert | int (hours, 1 to 168) | 24 **Placeholder** | Confirm | All tenants | **Added** (P8-03): 04b T4-03 names an SLA timer but no value; OQ-90 |
 | `comp.sla_mlro_hours` | Hours the MLRO has to decide a case before an alert | int (hours, 1 to 336) | 72 **Placeholder** | Confirm | All tenants | **Added** (P8-03): OQ-90 |
 | `comp.screening_replay_minutes` | Minutes after a screening was dead-lettered before the system replays it, once | int (minutes, 5 to 1440) | 30 **Placeholder** | Confirm | All tenants | **Added** (P8-03): OQ-75, OQ-90 |
+
+### 2.16 Wallet (C9-02)
+| Key | Label | Type | Default | Risk | Scope | Notes |
+|---|---|---|---|---|---|---|
+| `wallet.card_topup_hold_hours` | Card top-up hold before withdrawal (hours) | int (0 to 168) | 72 **Placeholder** | Reason + 2nd approver | All customers | **Added** (C9-02): BR-WL-06 [CONFIG] "e.g. 0–72 h", anti-chargeback. Card money can be spent at once but not withdrawn until this long after it settled. Owner by category: Client (Product/Ops) |
 
 ## 3. Settings that live elsewhere
 - Provider keys, webhooks, sandbox/live, failover order: **S15 Integrations** ([12 §9](12-integrations.md)).

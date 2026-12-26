@@ -20,3 +20,4 @@ export * from './transfer/reference';
 export * from './pricing/quote';
 export * from './wallet/currencies';
 export * from './wallet/statement';
+export * from './wallet/top-up';

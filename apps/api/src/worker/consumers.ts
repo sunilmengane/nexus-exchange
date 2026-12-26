@@ -75,6 +75,7 @@ import {
   readSetting,
   type SettingsService,
 } from '../modules/platform-settings';
+import { onTopUpPaymentEvent } from '../modules/wallet';
 import { MAX_READS, type Consumer, type HandleConsumer, type RunConsumer } from './drain';
 
 /**
@@ -665,6 +666,20 @@ const messagingFromEnv = () =>
     process.env.MOCK_OUTBOX_DIR || undefined,
   ));
 
+/**
+ * C9-02 (10 §3 P-11, 07 §12): a WALLET_TOPUP payment's events. A capture credits the wallet once
+ * (key WALLET_TOPUP:{walletTxId}) and completes its transaction; a failure marks it FAILED. The transfers
+ * consumer of the same events ignores this purpose.
+ */
+export function walletTopUpConsumer(now: () => Date = () => new Date()): HandleConsumer {
+  return {
+    name: 'wallet.on-payment',
+    queue: 'q_transfer_steps',
+    eventTypes: ['payment.captured', 'payment.failed'],
+    handle: async (event, trx) => onTopUpPaymentEvent(trx, event, now()),
+  };
+}
+
 export const consumers: readonly Consumer[] = [
   paymentConsumer({ rates: () => (workerRates ??= fxRatePort(process.env.CONNECTOR_MODE)) }),
   cardCheckSchedulerConsumer(),
@@ -692,4 +707,5 @@ export const consumers: readonly Consumer[] = [
   refundCallbackConsumer(refundDeps),
   unmatchedRefundConsumer({ card: cardFromEnv }),
   transferNoticeConsumer({ messaging: messagingFromEnv }),
+  walletTopUpConsumer(),
 ];
