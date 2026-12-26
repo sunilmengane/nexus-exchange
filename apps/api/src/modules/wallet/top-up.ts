@@ -37,7 +37,7 @@ import { listVerifiedDomains } from '../tenancy';
 import type { TenantKeys } from '../../security';
 import { walletLimits } from './limits';
 import { findWallet, openWallet } from './wallets';
-import { insertWalletTx, lockWalletTx, moveWalletTx } from './wallet-tx';
+import { insertWalletTx, lockWalletTx, moveWalletTx, outbox } from './wallet-tx';
 
 export interface TopUpDeps {
   readonly card?: CardPort;
@@ -154,7 +154,8 @@ export async function startTopUp(
       returnUrlPolicy: { domains, localDevelopment: deps.connectorMode === 'mock' },
     },
     {
-      creditAllowed: await deps.settings.get('payin.credit'),
+      // BR-WL-12, rule 12: wallet top-ups are by debit card only, whatever payin.credit says.
+      creditAllowed: false,
       declinesBeforeBlock: await deps.settings.get('limits.card_declines_block'),
     },
     run,
@@ -162,6 +163,13 @@ export async function startTopUp(
   );
   return { walletTxId: req.walletTxId, outcome };
 }
+
+/** The payment ended without money (07 §2): the top-up fails (OQ-285: expired or cancelled too). */
+export const FAILED_EVENTS: ReadonlySet<string> = new Set([
+  'payment.failed',
+  'payment.expired',
+  'payment.cancelled',
+]);
 
 /** 10 §2: the ledger's provider code, e.g. mock-card -> MOCK_CARD (as P-01). */
 const providerCode = (provider: string) => provider.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
@@ -190,9 +198,29 @@ export async function onTopUpPaymentEvent(
   const intent = await paymentFacts(trx, tenantId, intentId);
   if (!intent || intent.purpose !== 'WALLET_TOPUP') return;
   const tx = await lockWalletTx(trx, tenantId, intent.purposeId);
-  if (!tx || tx.type !== 'TOPUP' || tx.status !== 'PENDING') return; // replayed, or already decided
-  if (event.event_type === 'payment.failed') {
-    await moveWalletTx(trx, tx, 'FAILED', { failureCode: 'PAYMENT_FAILED' });
+  if (!tx || tx.type !== 'TOPUP') return;
+  if (tx.status === 'FAILED' && event.event_type === 'payment.captured') {
+    // OQ-286: money taken for a top-up already failed. Never credited automatically: a persisted
+    // alert for Ops and reconciliation (the money waits in PAYIN_CLEARING), raised once.
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from jobs.outbox_event
+      where aggregate_type = 'wallet_tx' and aggregate_id = ${tx.id}
+        and event_type = 'wallet_tx.late_capture'`.execute(trx);
+    if ((rows[0]?.n ?? 0) === 0) {
+      await outbox(trx, tx, 'wallet_tx.late_capture', {
+        paymentIntentId: intentId,
+        amountMinor: intent.amount.minor.toString(),
+        currency: intent.amount.currency,
+        provider: intent.provider,
+      });
+    }
+    return;
+  }
+  if (tx.status !== 'PENDING') return; // replayed, or already decided
+  if (FAILED_EVENTS.has(event.event_type)) {
+    await moveWalletTx(trx, tx, 'FAILED', {
+      failureCode: event.event_type === 'payment.failed' ? 'PAYMENT_FAILED' : 'PAYMENT_EXPIRED',
+    });
     return;
   }
   if (event.event_type !== 'payment.captured') return;

@@ -35,6 +35,7 @@ export async function walletLimits(
   customerId: string,
   currency: WalletCurrency,
   wallet: WalletHandle | null,
+  now: Date = new Date(),
 ): Promise<WalletLimits> {
   const profile = await sendingProfile(trx, customerId);
   const cap = await settings.get(walletCapSettingKey(profile?.kycTier ?? null));
@@ -43,7 +44,11 @@ export async function walletLimits(
   const balanceMinor = wallet
     ? ((await LedgerService.balance(trx, wallet.ledgerAccountId))?.postedMinor ?? 0n)
     : 0n;
-  const pendingMinor = wallet ? await pendingTopUpsMinor(trx, wallet.id) : 0n;
+  // OQ-285: a top-up whose card payment was never confirmed (the acquirer call threw) stops eating
+  // headroom once its payment can no longer be confirmed (payments.card_unconfirmed_max_hours).
+  const maxHours = await settings.get('payments.card_unconfirmed_max_hours');
+  const startedAfter = new Date(now.getTime() - maxHours * 3_600_000);
+  const pendingMinor = wallet ? await pendingTopUpsMinor(trx, wallet.id, startedAfter) : 0n;
   return {
     currency,
     capMinor,
