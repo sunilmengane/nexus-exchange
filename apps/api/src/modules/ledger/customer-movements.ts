@@ -1,6 +1,6 @@
 // story: C9-05, C12-01 · 10 §5 (customer wallet statement = entries on CUSTOMER_WALLET_{C}_*) ·
 // rules 1, 2, 4, 13 · The signed-in customer's own wallet movements, through the security-definer
-// doors of migration 20261226071000. They answer only a customer session inside withTenant(), and
+// doors of migration 20261226130000. They answer only a customer session inside withTenant(), and
 // only the wallet line of each journal. Opening and closing balances come from the same entries, so
 // a statement always adds up (opening + in − out = closing) and matches the ledger balance.
 import { walletStatementTotals, type EntrySide, type WalletCurrency } from '@nexus/core';
