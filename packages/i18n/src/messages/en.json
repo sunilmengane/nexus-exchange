@@ -1009,6 +1009,7 @@
   "kycDocs.banner.body": "Send it so we can finish checking your account.",
   "kycDocs.issuedOn": "Date on the document",
   "kycDocs.issuedOn.hint": "The date printed on it, for example the statement date.",
+  "kycDocs.issuedOn.future": "The date on the document can't be in the future.",
   "kycDocs.file": "Choose a file",
   "kycDocs.upload": "Upload",
   "kycDocs.uploading": "Uploading…",

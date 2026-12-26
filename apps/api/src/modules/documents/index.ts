@@ -7,6 +7,7 @@ export {
   ownerDocuments,
   recordUpload,
   reissueUpload,
+  supersedeUnscanned,
   requestUpload,
   viewDocument,
   storeFetchedFile,

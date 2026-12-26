@@ -229,3 +229,33 @@ export async function mockCompletionTarget(
   const r = rows[0];
   return r ? { externalRef: r.external_ref, attempt: String(r.results + 1) } : null;
 }
+
+/**
+ * C3-04 (OQ-224): a person has already looked at this applicant (a review step, or an information
+ * request): whatever the provider now says, a person decides it.
+ */
+export async function personHasLooked(
+  trx: Transaction<unknown>,
+  applicantId: string,
+): Promise<boolean> {
+  const { rows } = await sql`
+    select 1 from kyc.review_event e where e.applicant_id = ${applicantId}
+    union all
+    select 1 from kyc.applicant_history h
+    where h.applicant_id = ${applicantId} and h.to_status = 'INFO_REQUESTED'
+    limit 1`.execute(trx);
+  return rows.length > 0;
+}
+
+/** C3-04: the provider answered after the last information request (a redone ID check). */
+export async function answeredAfterRequest(
+  trx: Transaction<unknown>,
+  applicantId: string,
+): Promise<boolean> {
+  const { rows } = await sql<{ answered: boolean }>`
+    select coalesce(a.result_at > (select max(h.at) from kyc.applicant_history h
+                                   where h.applicant_id = a.id and h.to_status = 'INFO_REQUESTED'),
+                    false) as answered
+    from kyc.applicant a where a.id = ${applicantId}`.execute(trx);
+  return rows[0]?.answered ?? false;
+}

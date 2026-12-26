@@ -32,7 +32,7 @@ const LABEL: Record<KycDecisionName, MessageKey> = {
 
 export function KycDecisionForm({
   applicantId,
-  actions,
+  actions: offered,
   tiers,
   reasons,
   templates,
@@ -48,6 +48,8 @@ export function KycDecisionForm({
   action: KycDecisionAction;
   verifyCode?: KycVerify | undefined;
 }) {
+  // C3-04: a request for more needs something to ask for; an item listing none offers none.
+  const actions = templates.length > 0 ? offered : offered.filter((a) => a !== 'REQUEST_INFO');
   const id = useId();
   const [state, submit, pending] = useActionState(action, { error: null });
   // Controlled, so a failed attempt does not wipe what was chosen (forms reset after an action).

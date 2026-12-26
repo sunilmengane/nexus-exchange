@@ -50,6 +50,32 @@ async function choose() {
 }
 
 describe('TaskUpload (C3-04)', () => {
+  it('C3-04 the date on the document cannot be after today (London)', () => {
+    render(<TaskUpload taskId={TASK} document="Proof of address" />);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(
+      new Date(),
+    );
+    expect(screen.getByLabelText('Date on the document').getAttribute('max')).toBe(today);
+  });
+
+  it('C3-04 a date the API finds in the future is a message on the date field', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json(
+          { code: 'DOCUMENT_REJECTED', fields: [{ path: 'file', code: 'DATED_IN_FUTURE' }] },
+          { status: 422 },
+        ),
+      ),
+    );
+    await choose();
+    const message = await screen.findByText("The date on the document can't be in the future.");
+    const date = screen.getByLabelText('Date on the document');
+    expect(date.getAttribute('aria-invalid')).toBe('true');
+    expect(date.getAttribute('aria-describedby')).toContain(message.id);
+    expect(screen.queryByText("We couldn't use that file. Please try another one.")).toBeNull();
+  });
+
   it('C3-04 signs, uploads and scans the file, then says it is received', async () => {
     const calls = stubFetch('DONE');
     await choose();

@@ -30,10 +30,17 @@ import {
   completeUpload,
   recordUpload,
   reissueUpload,
+  supersedeUnscanned,
   type UploadTicket,
 } from '../documents';
 import type { MalwareScanPort, ObjectStoragePort } from '../integrations';
-import { lockApplicant, moveApplicant, type Applicant } from './applicants';
+import {
+  answeredAfterRequest,
+  lockApplicant,
+  moveApplicant,
+  personHasLooked,
+  type Applicant,
+} from './applicants';
 
 export interface KycTask {
   readonly id: string;
@@ -226,6 +233,10 @@ export async function requestTaskUpload(
       if (again) return again;
     }
     const made = await recordUpload(trx, ctx, meta, req, today);
+    // The replaced ticket, if its file never came, does not stay UPLOADED (OQ-230).
+    if (task.upload_document_id) {
+      await supersedeUnscanned(trx, ctx, meta, req, task.upload_document_id);
+    }
     const { rows } = await sql<{ id: string }>`
       update kyc.info_request set upload_document_id = ${made.documentId}, version = version + 1
       where id = ${task.id} and version = ${task.version} returning id`.execute(trx);
@@ -296,6 +307,8 @@ export async function completeTaskUpload(
   if (status === 'PENDING_REVIEW' || status === 'APPROVED') {
     taskStatus = await run(async (trx) => {
       const { task, applicant } = await lockOpenTask(trx, customerId, taskId);
+      // Another file was asked for while this one was scanned: it is no longer the task's (409).
+      if (task.upload_document_id !== documentId) throw new AppError('CONFLICT_VERSION');
       await moveTask(trx, ctx, task, 'DONE', documentId);
       await recordAudit(trx as Transaction<AuditDb>, ctx, meta, {
         action: 'kyc.task.complete',
@@ -343,10 +356,11 @@ export async function completeIdCheckTasks(
 }
 
 /**
- * The worker, for a submitted applicant (OQ-224): an upgrade, or any case a person has already
- * looked at (an answer to an information request, a new ID check included), goes back to a person
- * (SUBMITTED -> PENDING_REVIEW), at the level its review events give it. True when it did;
- * otherwise (a first provider answer) the automatic decision follows.
+ * The worker, for a submitted applicant (OQ-224): an upgrade, or a case a person has already looked
+ * at without a new provider answer (documents only), goes back to a person (SUBMITTED ->
+ * PENDING_REVIEW), at the level its review events give it. True when it did; otherwise the decision
+ * follows: automatic for a first answer, and for a redone ID check screened and linked, then left
+ * to a person.
  */
 export async function routeSubmittedToReview(
   trx: Transaction<unknown>,
@@ -356,16 +370,13 @@ export async function routeSubmittedToReview(
   const applicant = await lockApplicant(trx, applicantId);
   if (!applicant || applicant.status !== 'SUBMITTED') return false;
   if (applicant.kind !== 'TIER_UPGRADE') {
-    // A case a person has already looked at (a review step, or an information request) goes back
-    // to a person, whatever the provider now says; its level comes from those events, so an MLRO's
-    // case stays the MLRO's (OQ-214). Only a first answer is decided automatically.
-    const { rows } = await sql`
-      select 1 from kyc.review_event e where e.applicant_id = ${applicantId}
-      union all
-      select 1 from kyc.applicant_history h
-      where h.applicant_id = ${applicantId} and h.to_status = 'INFO_REQUESTED'
-      limit 1`.execute(trx);
-    if (rows.length === 0) return false;
+    // A first answer is decided automatically. A case a person has already looked at (a review
+    // step, or an information request) goes back to a person, at the level its events give it (an
+    // MLRO's case stays the MLRO's, OQ-214). When the provider answered again (a redone ID check),
+    // the decision still runs first, so the new document is screened and linked (BR-KYC-09) and any
+    // MLRO referral recorded; it then leaves the case PENDING_REVIEW too (personDecides, OQ-224).
+    if (!(await personHasLooked(trx, applicantId))) return false;
+    if (applicant.result && (await answeredAfterRequest(trx, applicantId))) return false;
   }
   await moveApplicant(trx, ctx, applicant, 'PENDING_REVIEW');
   return true;

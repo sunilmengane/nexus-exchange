@@ -57,6 +57,7 @@ let db: Kysely<unknown>;
 let platform: Kysely<unknown>;
 let app: ReturnType<typeof createApp>;
 let storageDir: string;
+let duringScan: (() => Promise<void>) | null = null;
 let stepUpSent: ReturnType<typeof recordedStepUp>['sent'];
 
 async function keysOf() {
@@ -224,6 +225,13 @@ async function providerWebhookRuns(providerApplicantId: string) {
   }
 }
 
+const documentStatus = async (id: string) =>
+  (
+    await sql<{ status: string }>`select status from document.document where id = ${id}`.execute(
+      admin,
+    )
+  ).rows[0]?.status;
+
 const providerIdOf = async (applicantId: string) =>
   (
     await sql<{ provider_applicant_id: string }>`
@@ -295,7 +303,19 @@ beforeAll(async () => {
     load: createPlatformSettingsLoader(platform as unknown as Kysely<SettingsDb>),
   });
   const storage = mockObjectStorage('http://localhost:3002', storageDir);
-  const documents = { storage, scan: mockMalwareScan(storage) };
+  const scanner = mockMalwareScan(storage);
+  // A test may act while a file is being scanned (between the complete's check and its end).
+  const documents = {
+    storage,
+    scan: {
+      scan: async (o: Parameters<typeof scanner.scan>[0]) => {
+        const hook = duringScan;
+        duringScan = null;
+        await hook?.();
+        return scanner.scan(o);
+      },
+    },
+  };
   app = createApp({
     stepUp: { db, auth, stepUp: recorded.stepUp },
     tenant: { db, keyring, auth, settings },
@@ -413,9 +433,10 @@ describe('C3-04, C3-02 KYC tasks and raising a limit', () => {
     expect((await call(p, 'POST', '/v1/customer/kyc/submit')).status).toBe(202);
     expect(await applicantRow(p.applicant)).toMatchObject({ status: 'SUBMITTED' });
     expect((await tasksOf(p)).tasks).toEqual([]);
-    // A case a person has looked at goes back to a person, never to the automatic decision.
-    expect(await worker(p.applicant)).toBe(true);
-    expect(await applicantRow(p.applicant)).toMatchObject({ status: 'PENDING_REVIEW' });
+    // With a new provider answer, the decision runs (screened and linked, then a person decides:
+    // customer-kyc.integration.test.ts, OQ-224); it is not handed straight to review.
+    expect(await worker(p.applicant)).toBe(false);
+    expect(await applicantRow(p.applicant)).toMatchObject({ status: 'SUBMITTED' });
   });
 
   it('C3-04 an answered case the MLRO asked about goes back to the MLRO', async () => {
@@ -494,6 +515,22 @@ describe('C3-04, C3-02 KYC tasks and raising a limit', () => {
     // Another file is a new document, and becomes the task's upload.
     const three = (await (await ticketFor(p, task, `${PDF}xyz`)).json()) as { documentId: string };
     expect(three.documentId).not.toBe(one.documentId);
+    // The replaced file, never uploaded, does not stay UPLOADED for good: superseded (OQ-230).
+    expect(await documentStatus(one.documentId)).toBe('SUPERSEDED');
+    expect(await documentStatus(three.documentId)).toBe('UPLOADED');
+  });
+
+  it('C3-04 a ticket replaced while its file is scanned answers 409, not 500', async () => {
+    const p = await person();
+    const task = await askForAddress(p);
+    // While the first file is scanned, the customer asks again with another file.
+    duringScan = async () => {
+      expect((await ticketFor(p, task, `${PDF}another`)).status).toBe(201);
+    };
+    const { done } = await sendFile(p, task, `${PDF}first`);
+    expect(done.status).toBe(409);
+    expect(((await done.json()) as { code: string }).code).toBe('CONFLICT_VERSION');
+    expect((await tasksOf(p)).tasks).toHaveLength(1);
   });
 
   it('C3-04 an ID check is never asked on an upgrade', async () => {

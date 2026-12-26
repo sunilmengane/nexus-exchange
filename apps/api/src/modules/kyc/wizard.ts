@@ -33,6 +33,7 @@ import {
 import type { KycPort } from '../integrations';
 import type { TenantKeys } from '../../security';
 import {
+  answeredAfterRequest,
   applicantFor,
   moveApplicant,
   registerWithProvider,
@@ -78,14 +79,6 @@ async function retryPending(trx: Transaction<unknown>, a: Applicant | null): Pro
 }
 
 /** The provider answered after the applicant was asked for more (C3-04). */
-async function answeredSinceRequest(trx: Transaction<unknown>, applicantId: string) {
-  const { rows } = await sql<{ answered: boolean }>`
-    select coalesce(a.result_at > (select max(h.at) from kyc.applicant_history h
-                                   where h.applicant_id = a.id and h.to_status = 'INFO_REQUESTED'),
-                    false) as answered
-    from kyc.applicant a where a.id = ${applicantId}`.execute(trx);
-  return rows[0]?.answered ?? false;
-}
 
 /**
  * The ID check is done once the provider has the photos and has answered for this attempt, not when
@@ -158,7 +151,7 @@ export async function kycOverview(
         key: 'identity',
         done:
           applicant && idCheckAgain
-            ? await answeredSinceRequest(trx, applicant.id)
+            ? await answeredAfterRequest(trx, applicant.id)
             : later || (await identityDone(trx, applicant, retry)),
       },
     ],
@@ -308,7 +301,7 @@ export async function submitKyc(
     // C3-04: the documents asked for first; and a new ID check means a provider answer after the
     // request (the answer itself is never read here, rule 12).
     if ((await openUploads(trx, applicant.id)) > 0) invalid('step', 'TASKS_OPEN');
-    if (!(await answeredSinceRequest(trx, applicant.id))) invalid('step', 'IDENTITY_MISSING');
+    if (!(await answeredAfterRequest(trx, applicant.id))) invalid('step', 'IDENTITY_MISSING');
     await completeIdCheckTasks(trx, ctx, applicant.id);
   } else if (!(await identityDone(trx, applicant, await retryPending(trx, applicant)))) {
     invalid('step', 'IDENTITY_MISSING');

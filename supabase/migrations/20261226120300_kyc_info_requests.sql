@@ -199,3 +199,38 @@ insert into jobs.event_route (event_type, queue) values
   ('kyc_applicant.approved', 'q_notifications'),
   ('kyc_applicant.rejected', 'q_notifications')
 on conflict do nothing;
+
+-- C3-04 (OQ-230): the documents state machine (07 §8) gains UPLOADED -> SUPERSEDED, for an upload
+-- ticket replaced by another file before its own file came. Same guard otherwise (20261216100000,
+-- merged: replaced here, never edited).
+create or replace function document.document_guard() returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if (new.tenant_id, new.owner_type, new.owner_id, new.doc_type, new.created_at) is distinct from
+     (old.tenant_id, old.owner_type, old.owner_id, old.doc_type, old.created_at) then
+    raise exception 'a document cannot change owner or type' using errcode = '42501';
+  end if;
+  if new.version <> old.version + 1 then
+    raise exception 'document % was changed by someone else', old.id using errcode = '40001';
+  end if;
+  -- A new version (current_version + 1) starts the document again at UPLOADED; the old version
+  -- stays, superseded (07 §8, BR-DOC-01). Otherwise the moves of 07 §8.
+  if new.current_version = old.current_version + 1 then
+    if new.status <> 'UPLOADED' or old.status in ('UPLOADED', 'SCANNING') then
+      raise exception 'a new version starts at UPLOADED, once the last one is scanned' using errcode = '23514';
+    end if;
+  elsif new.current_version <> old.current_version then
+    raise exception 'versions go up one at a time' using errcode = '23514';
+  elsif new.status is distinct from old.status and (old.status || '>' || new.status) not in (
+    'UPLOADED>SCANNING', 'SCANNING>INFECTED', 'SCANNING>PENDING_REVIEW', 'INFECTED>REJECTED',
+    'PENDING_REVIEW>APPROVED', 'PENDING_REVIEW>REJECTED', 'APPROVED>EXPIRED',
+    -- C3-04 (OQ-230): an upload replaced before its file came (never scanned) is superseded.
+    'UPLOADED>SUPERSEDED'
+  ) then
+    raise exception 'document cannot go from % to %', old.status, new.status using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;

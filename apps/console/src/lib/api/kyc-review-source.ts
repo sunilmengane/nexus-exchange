@@ -53,8 +53,8 @@ export const kycItemSchema = z.object({
   /** C3-02: a request to raise a limit (at targetTier) or the onboarding ID check. */
   kind: z.enum(['ONBOARDING', 'TIER_UPGRADE']).default('ONBOARDING'),
   targetTier: z.enum(['T2', 'T3']).nullable().default(null),
-  /** The information requests REQUEST_INFO may make here (an upgrade: uploads only, rule 14). */
-  infoTemplates: z.array(z.enum(KYC_INFO_TEMPLATES)).default([...KYC_INFO_TEMPLATES]),
+  /** The information requests REQUEST_INFO may make here, as the API lists them (rule 14): none if absent. */
+  infoTemplates: z.array(z.enum(KYC_INFO_TEMPLATES)).default([]),
 });
 export type KycItem = z.infer<typeof kycItemSchema>;
 

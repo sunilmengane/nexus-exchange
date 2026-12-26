@@ -87,6 +87,11 @@ export interface KycDecisionFacts {
    * from. Checked at each step too, but a corridor or the customer's details may change since.
    */
   readonly eligible: boolean;
+  /**
+   * C3-04 (OQ-224): a person has already looked at the case (a review step or an information
+   * request): the new answer is screened and linked, but a person decides it.
+   */
+  readonly personDecides?: boolean;
 }
 
 export interface KycDecision {
@@ -101,7 +106,7 @@ const REVIEW: KycDecision = { applicant: 'PENDING_REVIEW', customer: 'KYC_PENDIN
 
 /** Where a provider result takes a submitted applicant and its customer. */
 export function decideKyc(f: KycDecisionFacts): KycDecision {
-  if (f.duplicateForMlro) return REVIEW;
+  if (f.personDecides || f.duplicateForMlro) return REVIEW;
   // Never decided automatically, nor retried: a person looks at it.
   if (!f.eligible) return REVIEW;
   if (f.answer === 'RED') {

@@ -286,6 +286,33 @@ export async function reissueUpload(
   return { documentId: req.documentId, version: doc.current_version, path: doc.storage_path };
 }
 
+/**
+ * C3-04 (OQ-230): a document whose file was never uploaded (still UPLOADED), replaced by another
+ * file for the same purpose, is SUPERSEDED, so it does not stay UPLOADED for good. A file already
+ * being scanned, or scanned, is left as it is. True when it was superseded.
+ */
+export async function supersedeUnscanned(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  meta: AuditRequestMeta,
+  owner: { ownerType: OwnerType; ownerId: string },
+  documentId: string,
+): Promise<boolean> {
+  const { rows } = await sql<{ id: string }>`
+    update document.document set status = 'SUPERSEDED', version = version + 1
+    where id = ${documentId} and owner_type = ${owner.ownerType} and owner_id = ${owner.ownerId}
+      and status = 'UPLOADED'
+    returning id`.execute(trx);
+  if (!rows[0]) return false;
+  await recordAudit(trx as Transaction<AuditDb>, ctx, meta, {
+    action: 'document.supersede',
+    targetType: 'document',
+    targetId: documentId,
+    after: { status: 'SUPERSEDED', reason: 'REPLACED_BEFORE_UPLOAD' },
+  });
+  return true;
+}
+
 type Run = <T>(fn: (trx: Transaction<unknown>) => Promise<T>) => Promise<T>;
 
 /** Step 1 with its signed URL (issued after the transaction). */

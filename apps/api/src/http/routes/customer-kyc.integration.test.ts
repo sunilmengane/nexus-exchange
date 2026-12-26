@@ -621,6 +621,92 @@ describe('C3-01 KYC wizard API', () => {
     ]);
   });
 
+  /** C3-04 (seeded: the reviewer's request is tested in customer-kyc-tasks): a new ID check asked. */
+  async function askForNewIdCheck(p: Person) {
+    const a = await applicantOf(p);
+    await sql`update kyc.applicant set status = 'INFO_REQUESTED', version = version + 1
+              where id = ${a.id}`.execute(admin);
+    await sql`insert into kyc.applicant_history (tenant_id, applicant_id, from_status, to_status,
+                actor_type)
+              values (${p.tenant}, ${a.id}, 'PENDING_REVIEW', 'INFO_REQUESTED', 'TENANT_STAFF')`.execute(
+      admin,
+    );
+    // As the reviewer's REQUEST_INFO does (customer.kyc_returned).
+    await sql`update customer.customer set status = 'KYC_IN_PROGRESS'
+              where id = ${p.customer}`.execute(admin);
+  }
+  const screeningOf = async (p: Person) =>
+    (
+      await sql<{ screening: string | null }>`
+        select screening from kyc.applicant where id = ${(await applicantOf(p)).id}`.execute(admin)
+    ).rows[0]?.screening;
+
+  it('C3-04 a redone ID check is screened and linked: a document of an exited customer goes to the MLRO', async () => {
+    const exited = await newPerson(TENANT_A);
+    const again = await newPerson(TENANT_B);
+    const doc = { country: 'GB', number: `R${String(randomInt(10_000_000, 99_999_999))}` };
+    await fillIn(exited, 'Green', '1981-01-11', `Redo${exited.customer.slice(0, 6)}`);
+    await providerAnswers(exited);
+    await submit(exited);
+    await workerDecides(exited, doc);
+    await sql`update customer.customer set status = 'CLOSED_BY_COMPLIANCE'
+              where id = ${exited.customer}`.execute(admin);
+
+    // Another person, waiting for a reviewer, who asks for a new ID check.
+    await fillIn(again, 'Amber', '1982-02-12', `Other${again.customer.slice(0, 6)}`);
+    await providerAnswers(again);
+    await submit(again);
+    await workerDecides(again, {
+      country: 'GB',
+      number: `S${String(randomInt(10_000_000, 99_999_999))}`,
+    });
+    expect(await applicantOf(again)).toMatchObject({
+      status: 'PENDING_REVIEW',
+      mlro_referral: null,
+    });
+    await askForNewIdCheck(again);
+
+    // The new check reads the exited customer's document; the screening has changed too.
+    await providerAnswers(again, '2');
+    await submit(again);
+    screening = 'POTENTIAL_MATCH';
+    try {
+      await workerDecides(again, doc);
+    } finally {
+      screening = 'CLEAR';
+    }
+    expect(await applicantOf(again)).toMatchObject({
+      status: 'PENDING_REVIEW',
+      mlro_referral: 'DUPLICATE_OF_EXITED',
+    });
+    expect(await screeningOf(again)).toBe('POTENTIAL_MATCH');
+    expect((await customer(again))?.person_identity_id).toBe(
+      (await customer(exited))?.person_identity_id,
+    );
+  });
+
+  it('C3-04 a redone ID check that is Green and clear still goes to a person', async () => {
+    const p = await newPerson(TENANT_A);
+    await fillIn(p, 'Green', '1983-03-13', `Clear${p.customer.slice(0, 6)}`);
+    await providerAnswers(p);
+    await submit(p);
+    screening = 'POTENTIAL_MATCH';
+    try {
+      await workerDecides(p);
+    } finally {
+      screening = 'CLEAR';
+    }
+    expect(await applicantOf(p)).toMatchObject({ status: 'PENDING_REVIEW' });
+    await askForNewIdCheck(p);
+    await providerAnswers(p, '2');
+    await submit(p);
+    await workerDecides(p);
+    // Screened again (CLEAR now), and a person decides: never AUTO_APPROVED after a request.
+    expect(await screeningOf(p)).toBe('CLEAR');
+    expect(await applicantOf(p)).toMatchObject({ status: 'PENDING_REVIEW' });
+    expect(await customer(p)).toMatchObject({ status: 'KYC_PENDING_REVIEW', kyc_tier: null });
+  });
+
   it('every customer status change writes history and an outbox event', async () => {
     const p = await newPerson();
     await fillIn(p, 'Green');

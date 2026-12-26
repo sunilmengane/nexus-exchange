@@ -4,11 +4,15 @@
 // app's route asks the API to scan it. A clean file completes the task; anything else asks for
 // another file. The file never passes through our web server.
 import { t } from '@nexus/i18n';
-import { Alert, Button, FieldHint, Input, Label } from '@nexus/ui';
+import { Alert, Button, FieldError, FieldHint, Input, Label } from '@nexus/ui';
 import { useRouter } from 'next/navigation';
 import { useId, useState, type FormEvent } from 'react';
 
-type State = 'idle' | 'uploading' | 'done' | 'failed';
+type State = 'idle' | 'uploading' | 'done' | 'failed' | 'future';
+
+/** Today in London (YYYY-MM-DD): no document is dated after it. */
+const londonToday = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date());
 
 export function TaskUpload({ taskId, document }: { taskId: string; document: string }) {
   const router = useRouter();
@@ -18,6 +22,7 @@ export function TaskUpload({ taskId, document }: { taskId: string; document: str
   // The date printed on the document: the 3-month rule (BR-KYB-10, OQ-222) is checked on it.
   const [issuedOn, setIssuedOn] = useState('');
   const [state, setState] = useState<State>('idle');
+  const [today] = useState(londonToday);
 
   async function upload(event: FormEvent) {
     event.preventDefault();
@@ -34,6 +39,15 @@ export function TaskUpload({ taskId, document }: { taskId: string; document: str
           issuedOn,
         }),
       });
+      if (ticketRes.status === 422) {
+        const problem = (await ticketRes.json().catch(() => null)) as {
+          fields?: { code: string }[];
+        } | null;
+        if (problem?.fields?.some((f) => f.code === 'DATED_IN_FUTURE')) {
+          setState('future');
+          return;
+        }
+      }
       if (ticketRes.status !== 201) throw new Error('ticket');
       const ticket = (await ticketRes.json()) as {
         documentId: string;
@@ -78,11 +92,16 @@ export function TaskUpload({ taskId, document }: { taskId: string; document: str
         id={dateId}
         type="date"
         required
-        aria-describedby={`${dateId}-hint`}
+        max={today}
+        aria-invalid={state === 'future' ? true : undefined}
+        aria-describedby={state === 'future' ? `${dateId}-hint ${dateId}-error` : `${dateId}-hint`}
         value={issuedOn}
         onChange={(e) => setIssuedOn(e.currentTarget.value)}
       />
       <FieldHint id={`${dateId}-hint`}>{t('kycDocs.issuedOn.hint')}</FieldHint>
+      {state === 'future' ? (
+        <FieldError id={`${dateId}-error`}>{t('kycDocs.issuedOn.future')}</FieldError>
+      ) : null}
       {state === 'failed' ? <Alert tone="warning">{t('kycDocs.tryAgain')}</Alert> : null}
       <div>
         <Button type="submit" disabled={!file || !issuedOn || state === 'uploading'}>

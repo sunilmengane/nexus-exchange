@@ -10,6 +10,8 @@
 //      identity (BR-KYC-09, OQ-107), counts the failed attempts (BR-KYC-07: one per provider
 //      review) and applies decideKyc (BR-KYC-06): the applicant's and the customer's moves (state
 //      machines, history, outbox), and on approval tier T1 with a kyc.tier_change row.
+// C3-04 (OQ-224): a case a person has looked at (a review step, an information request) comes
+// here too when the provider answered again: screened and linked the same way, then PENDING_REVIEW.
 // Rule 12: the tenant's audit event holds the outcome only; the screening answer and any MLRO
 // referral go to the platform audit log, which tenant staff never read.
 import { AppError, decideKyc, isAdult, type KycDecision } from '@nexus/core';
@@ -25,7 +27,7 @@ import {
 import type { KycIdDocument } from '../integrations';
 import { readSetting } from '../platform-settings';
 import type { PersonIdentityHasher, TenantKeys } from '../../security';
-import { lockApplicant, moveApplicant } from './applicants';
+import { lockApplicant, moveApplicant, personHasLooked } from './applicants';
 import type { KycDecide } from './webhook';
 
 const META: AuditRequestMeta = { requestId: 'kyc-decision', ip: null, userAgent: null };
@@ -128,6 +130,9 @@ export async function decideAutomatically(
       isAdult(profile.personal.dob, deps.today) &&
       facts.residenceCountry !== null &&
       deps.sendingCountries.includes(facts.residenceCountry),
+    // C3-04 (OQ-224): a redone ID check is screened and linked like a first one (above), but a
+    // case a person has looked at is decided by a person.
+    personDecides: await personHasLooked(trx, applicantId),
   });
 
   const moved = await moveApplicant(trx, ctx, applicant, decision.applicant);

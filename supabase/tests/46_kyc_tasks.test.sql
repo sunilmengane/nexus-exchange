@@ -9,7 +9,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(25);
+select plan(27);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
@@ -46,6 +46,12 @@ insert into document.document (id, tenant_id, owner_type, owner_id, doc_type, st
 insert into document.document (id, tenant_id, owner_type, owner_id, doc_type, status, created_at) values
   ('e0000000-0000-4000-8000-0000000000a5', 'a0000000-0000-4000-8000-00000000000a', 'CUSTOMER',
    'c0000000-0000-4000-8000-00000000000a', 'PROOF_OF_ADDRESS', 'PENDING_REVIEW', now() - interval '1 day');
+-- OQ-230: a replaced upload not yet scanned, and one being scanned.
+insert into document.document (id, tenant_id, owner_type, owner_id, doc_type, status) values
+  ('e0000000-0000-4000-8000-0000000000a6', 'a0000000-0000-4000-8000-00000000000a', 'CUSTOMER',
+   'c0000000-0000-4000-8000-00000000000a', 'PROOF_OF_ADDRESS', 'UPLOADED'),
+  ('e0000000-0000-4000-8000-0000000000a7', 'a0000000-0000-4000-8000-00000000000a', 'CUSTOMER',
+   'c0000000-0000-4000-8000-00000000000a', 'PROOF_OF_ADDRESS', 'SCANNING');
 
 select ok(
   (select c.relrowsecurity and c.relforcerowsecurity from pg_class c
@@ -184,6 +190,18 @@ select throws_ok(
 select is(
   (select count(*)::int from kyc.info_request), 1,
   'a customer sees only their own tasks'
+);
+
+-- OQ-230: a replaced file never uploaded is superseded; one being scanned is not.
+select lives_ok(
+  $$ update document.document set status = 'SUPERSEDED', version = version + 1
+     where id = 'e0000000-0000-4000-8000-0000000000a6' $$,
+  'an upload not yet scanned can be superseded by a replacement'
+);
+select throws_ok(
+  $$ update document.document set status = 'SUPERSEDED', version = version + 1
+     where id = 'e0000000-0000-4000-8000-0000000000a7' $$,
+  '23514', null, 'a file being scanned is never superseded'
 );
 
 -- Tenant staff of A see their tenant's tasks only.
