@@ -728,7 +728,8 @@ export function walletTopUpConsumer(now: () => Date = () => new Date()): HandleC
   return {
     name: 'wallet.on-payment',
     queue: 'q_transfer_steps',
-    eventTypes: ['payment.captured', 'payment.failed'],
+    // C9-02 review: an expired or cancelled payment fails its top-up too (OQ-285).
+    eventTypes: ['payment.captured', 'payment.failed', 'payment.expired', 'payment.cancelled'],
     handle: async (event, trx) => onTopUpPaymentEvent(trx, event, now()),
   };
 }

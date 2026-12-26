@@ -182,3 +182,8 @@ grant select on wallet.wallet_tx_status_history to app_platform, app_readonly;
 -- 5. A settled top-up's payment events reach the wallet's consumer on the queue they already use
 --    (payment.captured / payment.failed -> q_transfer_steps, 20261216110829). Its own outbox events
 --    are recorded for history and notices; they are not routed yet (OQ-284).
+--    An expired or cancelled payment fails its top-up too (C9-02 review, OQ-285).
+insert into jobs.event_route (event_type, queue) values
+  ('payment.expired', 'q_transfer_steps'),
+  ('payment.cancelled', 'q_transfer_steps')
+on conflict do nothing;

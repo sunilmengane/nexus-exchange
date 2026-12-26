@@ -32,20 +32,22 @@ const view = (m: CustomerMovement): WalletMovement => ({
   reference: m.reference,
 });
 
-/** The cursor is opaque to clients: the last movement's time and id. */
+/**
+ * The cursor is opaque to clients: the last movement's time in epoch microseconds (as Postgres
+ * stores it: milliseconds would skip movements posted in the same millisecond) and its id.
+ */
 function encodeCursor(m: CustomerMovement): string {
-  return Buffer.from(`${m.at.toISOString()}|${m.id}`, 'utf8').toString('base64url');
+  return Buffer.from(`${m.atMicros}|${m.id}`, 'utf8').toString('base64url');
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function decodeCursor(cursor: string): { at: Date; id: string } {
-  const [iso, id] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
-  const at = new Date(iso ?? '');
-  if (!id || !UUID.test(id) || Number.isNaN(at.getTime())) {
+function decodeCursor(cursor: string): { atMicros: string; id: string } {
+  const [atMicros, id] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
+  if (!id || !UUID.test(id) || !atMicros || !/^\d{1,17}$/.test(atMicros)) {
     throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'cursor', code: 'INVALID' }] });
   }
-  return { at, id };
+  return { atMicros, id };
 }
 
 /** GET /v1/customer/wallets/{ccy}/transactions: newest first. */

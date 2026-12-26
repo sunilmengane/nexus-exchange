@@ -76,7 +76,7 @@ const toTx = (r: Row): WalletTx => ({
   version: r.version,
 });
 
-async function outbox(trx: Transaction<unknown>, tx: WalletTx, event: string, extra = {}) {
+export async function outbox(trx: Transaction<unknown>, tx: WalletTx, event: string, extra = {}) {
   await sql`
     insert into jobs.outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload)
     values (${tx.tenantId}::uuid, 'wallet_tx', ${tx.id}, ${event},
@@ -177,10 +177,13 @@ export async function moveWalletTx(
 export async function pendingTopUpsMinor(
   trx: Transaction<unknown>,
   walletId: string,
+  /** Older PENDING top-ups no longer count: their payment can no longer be confirmed (OQ-285). */
+  startedAfter: Date,
 ): Promise<bigint> {
   const { rows } = await sql<{ total: string }>`
     select coalesce(sum(amount_minor), 0)::text as total from wallet.wallet_tx
-    where wallet_id = ${walletId}::uuid and type = 'TOPUP' and status = 'PENDING'`.execute(trx);
+    where wallet_id = ${walletId}::uuid and type = 'TOPUP' and status = 'PENDING'
+      and created_at > ${startedAfter}::timestamptz`.execute(trx);
   return BigInt(rows[0]?.total ?? '0');
 }
 
