@@ -290,10 +290,36 @@ export async function signup(
     await sendAll(sends);
   } catch (error) {
     if (authUserId) await removeLogin(deps, authUserId, tenantId);
+    // Review R1: Auth may have made the login even though its answer was lost; it is found by
+    // the alias this sign-up gave it.
+    else if (real) await removeLoginByAlias(deps, tenantId, signupId);
     await closeFailed(deps, ctx, signupId);
     throw error;
   }
   return { signupId };
+}
+
+/**
+ * OQ-156: the login of a sign-up whose id never reached the row, found by its pending alias and
+ * removed. A lookup that fails is logged for Ops (`signup.orphan_auth_user`, with the sign-up id).
+ */
+async function removeLoginByAlias(
+  deps: SignupDeps,
+  tenantId: string,
+  signupId: string,
+): Promise<void> {
+  let login: string | null;
+  try {
+    login = await deps.authAdmin.findUserIdByEmail(pendingAlias(deps, tenantId, signupId));
+  } catch (e) {
+    logError('sign-up: could not look up the login of a sign-up', e, {
+      alert: 'signup.orphan_auth_user',
+      signupId,
+      tenantId,
+    });
+    return;
+  }
+  if (login) await removeLogin(deps, login, tenantId);
 }
 
 /** OQ-156: a sign-up whose later steps failed is closed, so it can never be finished. */
@@ -344,10 +370,7 @@ async function expireStale(deps: SignupDeps, ctx: TenantContext, now: Date): Pro
     } else if (!row.decoy) {
       // OQ-156: the API stopped between making the login and filling in the row; the login is
       // found by the alias the sign-up id gives it.
-      const login = await deps.authAdmin
-        .findUserIdByEmail(pendingAlias(deps, ctx.tenantId, row.id))
-        .catch(() => null);
-      if (login) await removeLogin(deps, login, ctx.tenantId);
+      await removeLoginByAlias(deps, ctx.tenantId, row.id);
     }
   }
 }
