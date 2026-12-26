@@ -356,8 +356,8 @@ describe('POST /v1/me/signup (C2-01)', () => {
     expect(decoyRes.status).toBe(202);
     const decoy = ((await decoyRes.json()) as { signupId: string }).signupId;
     expect(await signupOf(decoy)).toMatchObject({ decoy: true, auth_user_id: null });
-    // The decoy's codes go nowhere: only the newcomer's SMS went out.
-    expect(texts.length - textsBefore).toBe(1);
+    // Both send an SMS to the phone given (review A1); only the decoy's email code goes nowhere.
+    expect(texts.length - textsBefore).toBe(2);
 
     const answers = async (signupId: string, code: string) => {
       const out: string[] = [];
@@ -380,6 +380,38 @@ describe('POST /v1/me/signup (C2-01)', () => {
     ];
     expect(await answers(real.signupId, wrong)).toEqual(expected);
     expect(await answers(decoy, wrong)).toEqual(expected);
+    expect(await accountsFor(owner)).toHaveLength(1);
+  });
+
+  it('C2-01 AC3 review A1: a decoy texts its code to the phone given and that code verifies, as for a real sign-up', async () => {
+    const owner = mail('owner-sms');
+    await signUp(owner);
+    const realPhone = '+447700900321';
+    const decoyPhone = '+447700900654';
+    const real = await start(mail('newcomer-sms'), { phone: '07700 900321' });
+    const decoyStart = await start(owner, { phone: '07700 900654' });
+    expect(await signupOf(decoyStart.signupId)).toMatchObject({ decoy: true });
+    const realText = texts.filter((m) => m.to === realPhone).at(-1);
+    const decoyText = texts.filter((m) => m.to === decoyPhone).at(-1);
+    expect(realText).toBeDefined();
+    expect(decoyText).toBeDefined();
+    const answer = async (signupId: string, code: string) => {
+      const res = await verify(signupId, 'SMS', code);
+      return { status: res.status, body: (await res.json()) as unknown };
+    };
+    const realAnswer = await answer(real.signupId, codeFrom(realText?.text));
+    const decoyAnswer = await answer(decoyStart.signupId, codeFrom(decoyText?.text));
+    expect(realAnswer.status).toBe(200);
+    expect(decoyAnswer).toEqual(realAnswer);
+    // A resent SMS goes to the given phone too.
+    await sql`update identity.otp_challenge set created_at = created_at - interval '2 minutes'
+      where signup_id = any(${[real.signupId, decoyStart.signupId]}::uuid[])`.execute(admin);
+    const sentToDecoy = texts.filter((m) => m.to === decoyPhone).length;
+    expect(
+      (await post('/v1/me/otp/resend', { signupId: decoyStart.signupId, channel: 'SMS' })).status,
+    ).toBe(202);
+    // Verified already: a quiet no-op for both, so nothing more is sent.
+    expect(texts.filter((m) => m.to === decoyPhone).length).toBe(sentToDecoy);
     expect(await accountsFor(owner)).toHaveLength(1);
   });
 
@@ -572,11 +604,12 @@ describe('POST /v1/me/signup (C2-01)', () => {
     });
     expect(res.status).toBe(500);
     expect(deletedAuthUsers.length - before).toBe(1);
-    const { rows } = await sql<{ n: number }>`
-      select count(*)::int as n from identity.signup where email_ci = ${mail('rollback')}`.execute(
+    // OQ-156: the row is written first; a sign-up that failed is closed, without a login.
+    const { rows } = await sql<{ status: string; auth_user_id: string | null }>`
+      select status, auth_user_id from identity.signup where email_ci = ${mail('rollback')}`.execute(
       admin,
     );
-    expect(rows[0]?.n).toBe(0);
+    expect(rows).toEqual([{ status: 'EXPIRED', auth_user_id: null }]);
   });
 
   it('OQ-142 a login that cannot be deleted is logged with its id for Ops', async () => {
@@ -615,6 +648,85 @@ describe('POST /v1/me/signup (C2-01)', () => {
       values (${orphan}, ${loginAlias(TENANT_A, email, ALIAS_KEY, DOMAIN)})`.execute(admin);
     await signUp(email);
     expect(deletedAuthUsers).toContain(orphan);
+  });
+
+  it('review A2: an alias that is taken by nobody the lookup can find is not a reason to give up the sign-up', async () => {
+    const spy = vi.spyOn(console, 'error');
+    try {
+      const email = mail('ghost-alias');
+      const s = await start(email);
+      expect((await verify(s.signupId, 'EMAIL', s.emailCode)).status).toBe(200);
+      const base = deps().authAdmin;
+      const ghost = app({
+        authAdmin: {
+          ...base,
+          updateUserEmail: async (id, alias) => {
+            if (alias === loginAlias(TENANT_A, email, ALIAS_KEY, DOMAIN)) throw taken();
+            await base.updateUserEmail(id, alias);
+          },
+          findUserIdByEmail: async () => null,
+        },
+      });
+      const res = await ghost.request('/v1/me/verify-otp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-tenant-host': HOST_A,
+          'x-real-ip': nextIp(),
+        },
+        body: JSON.stringify({ signupId: s.signupId, channel: 'SMS', code: s.smsCode }),
+      });
+      expect(res.status).toBe(503);
+      const row = await signupOf(s.signupId);
+      expect(row?.status).toBe('PENDING');
+      expect(deletedAuthUsers).not.toContain(row?.auth_user_id);
+      expect(
+        spy.mock.calls.map((c) => String(c[0])).some((l) => l.includes('signup.alias_unresolved')),
+      ).toBe(true);
+      // Once the alias is free the same code finishes the sign-up.
+      expect((await verify(s.signupId, 'SMS', s.smsCode)).status).toBe(200);
+      expect((await signupOf(s.signupId))?.status).toBe('COMPLETED');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('review A3: the login of another sign-up still in progress is never taken for an orphan', async () => {
+    const email = mail('two-tabs');
+    const first = await start(email);
+    const second = await start(email);
+    // The first sign-up is finishing: its login already holds the email's alias.
+    const firstLogin = (await signupOf(first.signupId))?.auth_user_id;
+    await sql`update auth.users set email = ${loginAlias(TENANT_A, email, ALIAS_KEY, DOMAIN)}
+      where id = ${firstLogin}`.execute(admin);
+    expect((await verify(second.signupId, 'EMAIL', second.emailCode)).status).toBe(200);
+    const res = await verify(second.signupId, 'SMS', second.smsCode);
+    expect(res.status).toBe(409);
+    expect(deletedAuthUsers).not.toContain(firstLogin);
+    expect((await signupOf(second.signupId))?.status).toBe('PENDING');
+    expect(await accountsFor(email)).toHaveLength(0);
+    // The first one finishes.
+    expect((await verify(first.signupId, 'EMAIL', first.emailCode)).status).toBe(200);
+    expect((await verify(first.signupId, 'SMS', first.smsCode)).status).toBe(200);
+    expect(await accountsFor(email)).toHaveLength(1);
+  });
+
+  it('review A5 (OQ-156): a login made for a sign-up whose row never got its id is still found and removed at expiry', async () => {
+    // As if the API stopped between making the login and filling in the sign-up row.
+    const signupId = randomUUID();
+    const login = randomUUID();
+    await sql`insert into identity.signup
+        (id, tenant_id, decoy, email_ci, phone_e164, customer_type, residence_country,
+         marketing_consent, legal_document_ids, auth_user_id, expires_at)
+      values (${signupId}, ${TENANT_A}, false, ${mail('cut-short')}, '+447700900123', 'INDIVIDUAL',
+              'GB', false, ${legalIds}::uuid[], null, now() - interval '1 minute')`.execute(admin);
+    await sql`insert into auth.users (id, email)
+      values (${login}, ${loginAlias(TENANT_A, `signup-${signupId}@pending.invalid`, ALIAS_KEY, DOMAIN)})`.execute(
+      admin,
+    );
+    await start(mail('after-cut'));
+    expect((await signupOf(signupId))?.status).toBe('EXPIRED');
+    expect(deletedAuthUsers).toContain(login);
   });
 
   it('too many sign-ups from one IP are refused with 429', async () => {

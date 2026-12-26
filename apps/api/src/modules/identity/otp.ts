@@ -43,8 +43,14 @@ export interface IssueOtpInput {
   readonly tenantId: string;
   /** The person's account (password reset); exactly one of accountId and signup. */
   readonly accountId?: string;
-  /** A sign-up in progress: where its code goes, or null for a decoy (nothing is sent). */
-  readonly signup?: { readonly id: string; readonly to: { email: string; phone: string } | null };
+  /**
+   * A sign-up in progress and where its codes go. A null destination is sent nowhere on purpose:
+   * a decoy's email code (C2-01 AC3); a decoy's SMS code still goes to the phone given (review A1).
+   */
+  readonly signup?: {
+    readonly id: string;
+    readonly to: { readonly email: string | null; readonly phone: string | null } | null;
+  };
   readonly channel: OtpChannel;
   readonly purpose: OtpPurpose;
   readonly meta: AuditRequestMeta;
@@ -169,10 +175,10 @@ export async function issueOtp(
     to = channel === 'EMAIL' ? accounts[0]?.email_ci : accounts[0]?.phone_e164;
   } else {
     const dest = input.signup?.to ?? null;
-    // A decoy has nowhere to send to, on purpose.
+    // A null destination is a decoy channel: nowhere to send to, on purpose.
     to = dest === null ? null : channel === 'EMAIL' ? dest.email : dest.phone;
   }
-  const decoy = !accountId && input.signup?.to === null;
+  const decoy = !accountId && to === null;
   const brand = await tenantBrandName(trx, tenantId);
   if ((!to && !decoy) || !brand) throw new AppError('PROVIDER_UNAVAILABLE');
 

@@ -17,8 +17,10 @@
 -- (7) identity.signup: a sign-up in progress (OQ-145, review of C2-01). Its id is the signupId the
 --     API answers with, never an account id. The account and the customer are made only once both
 --     codes are verified, so an unfinished sign-up never blocks the email's real owner. For an email
---     that already has an account the row is a decoy: its codes are made with the same limits but
---     never sent, so resend and verify answer the same for both (C2-01 AC3).
+--     that already has an account the row is a decoy: its codes are made with the same limits; its
+--     SMS code goes to the phone given (so the phone tells nothing, review A1) and its email code
+--     nowhere, so it never finishes; resend and verify answer the same for both (C2-01 AC3). The row
+--     is written before the login is made (OQ-156), so auth_user_id is filled in just after.
 
 -- (7) first: the functions below read it.
 create table identity.signup (
@@ -29,7 +31,7 @@ create table identity.signup (
   -- SUPERSEDED (another sign-up for the email finished first).
   status text not null default 'PENDING'
     check (status in ('PENDING', 'COMPLETED', 'EXPIRED', 'SUPERSEDED')),
-  -- What the account and customer are made from; null for a decoy.
+  -- What the account and customer are made from; for a decoy only the phone its SMS code goes to.
   email_ci text check (email_ci = lower(email_ci)),
   phone_e164 text check (phone_e164 ~ '^\+[1-9][0-9]{6,14}$'),
   customer_type text check (customer_type in ('INDIVIDUAL', 'BUSINESS')),
@@ -44,8 +46,9 @@ create table identity.signup (
   completed_at timestamptz,
   check (decoy or (email_ci is not null and phone_e164 is not null and customer_type is not null
     and residence_country is not null and marketing_consent is not null
-    and legal_document_ids is not null and auth_user_id is not null)),
+    and legal_document_ids is not null)),
   check (not decoy or auth_user_id is null),
+  check (status <> 'COMPLETED' or auth_user_id is not null),
   check ((status = 'COMPLETED') = (account_id is not null and completed_at is not null))
 );
 create index signup_open on identity.signup (tenant_id, status, expires_at);
@@ -60,7 +63,7 @@ create policy system_only on identity.signup as restrictive for all to app_user
   with check ((select app.actor_type()) = 'SYSTEM');
 create policy platform_all on identity.signup for all to app_platform using (true) with check (true);
 grant select, insert on identity.signup to app_user;
-grant update (status, account_id, completed_at) on identity.signup to app_user;
+grant update (status, auth_user_id, account_id, completed_at) on identity.signup to app_user;
 grant select, delete on identity.signup to app_platform;
 
 -- Sign-up codes belong to the sign-up (there is no account yet); reset codes to the account.
