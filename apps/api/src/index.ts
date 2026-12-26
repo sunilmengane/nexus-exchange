@@ -127,7 +127,13 @@ function passwordResetOrNothing(database: NonNullable<typeof db>) {
       passwordReset: {
         db: database,
         webUrl: env.CUSTOMER_WEB_URL,
-        otp: { ...messaging, codeKey: env.OTP_CODE_KEY, ...(settings ? { settings } : {}) },
+        // OQ-147, OQ-160: separate keys derived from OTP_CODE_KEY for the codes and the link.
+        otp: {
+          ...messaging,
+          codeKey: deriveKey(env.OTP_CODE_KEY, 'otp-code'),
+          ...(settings ? { settings } : {}),
+        },
+        linkKey: deriveKey(env.OTP_CODE_KEY, 'pwreset-link'),
         breached: breachedPasswordPort(env.CONNECTOR_MODE),
         setPassword: (authUserId: string, password: string) =>
           admin.setPassword(authUserId, password),

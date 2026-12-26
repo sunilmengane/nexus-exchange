@@ -54,6 +54,7 @@ import {
 import {
   PASSWORD_RESET_REQUESTED,
   accountContactForMessage,
+  deriveKey,
   resetLinkEmail,
 } from '../modules/identity';
 import { tenantBrandName } from '../modules/tenancy';
@@ -638,8 +639,8 @@ export function transferNoticeConsumer(deps: {
  */
 export function passwordResetLinkConsumer(deps: {
   messaging: () => MessagingPorts;
-  /** OTP_CODE_KEY: the link token is derived from it (resetLinkToken). */
-  codeKey: () => string | undefined;
+  /** The link-token key, deriveKey(OTP_CODE_KEY, 'pwreset-link') (resetLinkToken, OQ-160). */
+  linkKey: () => string | undefined;
   /** CUSTOMER_WEB_URL. */
   webUrl: () => string | undefined;
   now?: () => Date;
@@ -650,12 +651,12 @@ export function passwordResetLinkConsumer(deps: {
     queue: 'q_notifications',
     eventTypes: [PASSWORD_RESET_REQUESTED],
     run: async (event, db) => {
-      const codeKey = deps.codeKey();
+      const linkKey = deps.linkKey();
       const webUrl = deps.webUrl();
-      if (!codeKey || !webUrl) throw new Error('OTP_CODE_KEY and CUSTOMER_WEB_URL are required');
+      if (!linkKey || !webUrl) throw new Error('OTP_CODE_KEY and CUSTOMER_WEB_URL are required');
       const resetId = String(event.payload['resetId'] ?? event.aggregate_id);
       const message = await withPlatform(db, { actorType: 'SYSTEM', actorId: null }, (trx) =>
-        resetLinkEmail(trx, resetId, { codeKey, webUrl, ...(deps.now ? { now: deps.now } : {}) }),
+        resetLinkEmail(trx, resetId, { linkKey, webUrl, ...(deps.now ? { now: deps.now } : {}) }),
       );
       if (!message) return;
       await sendWithin(
@@ -747,7 +748,9 @@ export const consumers: readonly Consumer[] = [
   transferNoticeConsumer({ messaging: messagingFromEnv }),
   passwordResetLinkConsumer({
     messaging: messagingFromEnv,
-    codeKey: () => process.env.OTP_CODE_KEY,
+    // OQ-160: the same derived key the API stores the token's hash with.
+    linkKey: () =>
+      process.env.OTP_CODE_KEY ? deriveKey(process.env.OTP_CODE_KEY, 'pwreset-link') : undefined,
     webUrl: () => process.env.CUSTOMER_WEB_URL,
   }),
 ];

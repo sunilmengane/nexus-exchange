@@ -88,7 +88,10 @@ const EMAIL_COPY: Record<OtpPurpose, { subject: MessageKey; text: MessageKey; ta
  * OQ-147: one secret (OTP_CODE_KEY) gives a separate key per use, so a code hash and an email hash are
  * never made with the same key. Throws for a secret shorter than 32 characters.
  */
-export function deriveKey(secret: string, purpose: 'otp-code' | 'signup-email-hash'): string {
+export function deriveKey(
+  secret: string,
+  purpose: 'otp-code' | 'signup-email-hash' | 'pwreset-link',
+): string {
   if (secret.length < 32) throw new Error('OTP_CODE_KEY must be at least 32 characters');
   return createHmac('sha256', secret).update(`nexus:${purpose}:v1`).digest('hex');
 }
