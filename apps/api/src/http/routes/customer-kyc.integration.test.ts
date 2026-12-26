@@ -604,11 +604,13 @@ describe('C3-01 KYC wizard API', () => {
     await fillIn(p, 'Green');
     // The SDK token was issued, but the customer left before finishing (no provider result yet).
     expect((await overview(p)).steps.find((s) => s.key === 'identity')?.done).toBe(false);
+    expect(await overview(p)).toMatchObject({ awaitingProvider: true });
     const res = await call(p, 'POST', '/v1/customer/kyc/submit');
     expect(res.status).toBe(400);
     expect(JSON.stringify(await res.json())).toContain('IDENTITY_MISSING');
     await providerAnswers(p);
     expect((await overview(p)).steps.find((s) => s.key === 'identity')?.done).toBe(true);
+    expect(await overview(p)).toMatchObject({ awaitingProvider: false });
   });
 
   it('C3-01 the overview carries the address history years', async () => {

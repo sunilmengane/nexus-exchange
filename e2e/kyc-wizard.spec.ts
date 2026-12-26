@@ -97,17 +97,21 @@ test('@journey an Amber customer sees "We\'re checking your details" and cannot 
   await expect(page).toHaveURL(/\/home/);
 });
 
-test('@journey C3-01 leaving after the ID photo resumes at the ID check, and the review waits', async ({
+test('@journey C3-01 leaving after the ID photo resumes on the capture page, and the review waits', async ({
   page,
 }) => {
   await signInToWeb(page, '/home', freshCustomer());
   await fillDetails(page, 'Green');
   await photographId(page);
-  // The customer leaves before the selfie: Home sends them back to the ID check, not the review.
+  // The customer leaves before the selfie: Home sends them back to the ID check (its capture page,
+  // as the attempt is with the provider, OQ-177), never the review; the selfie can still be taken.
   await page.goto(`${WEB}/home`);
-  await expect(page).toHaveURL(/\/onboarding\/kyc\/document/);
+  await expect(page).toHaveURL(/\/onboarding\/kyc\/capture/);
   await page.goto(`${WEB}/onboarding/kyc/review`);
-  await expect(page).toHaveURL(/\/onboarding\/kyc\/document/);
+  await expect(page).toHaveURL(/\/onboarding\/kyc\/capture/);
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('button', { name: 'Capture my selfie' }).click();
+  await expect(page).toHaveURL(/\/onboarding\/kyc\/review/, { timeout: 60_000 });
 });
 
 test('@journey a Red customer sees the generic retry message', async ({ page }) => {

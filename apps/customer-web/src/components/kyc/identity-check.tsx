@@ -7,7 +7,7 @@ import { t } from '@nexus/i18n';
 import { Alert, Button, cn } from '@nexus/ui';
 import { Camera, FileText, ScanFace } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MockSdk, isMockSdkToken } from './mock-sdk';
 
 const DOCUMENTS = [
@@ -106,27 +106,82 @@ export function IdentityStep({ retry }: { retry: boolean }) {
   );
 }
 
+type ProviderOutcome = 'done' | 'retry' | 'slow' | 'stopped';
+
+/** A pause that ends early, and false, when `signal` aborts. */
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<boolean>((resolve) => {
+    if (signal.aborted) return resolve(false);
+    const timer = setTimeout(() => resolve(true), ms);
+    signal.addEventListener('abort', () => (clearTimeout(timer), resolve(false)), { once: true });
+  });
+
 /**
  * After the selfie the provider checks the photos; the ID check counts as done only once it has
- * answered (OQ-177). Asks every 2 seconds for up to a minute, then goes on with a full page load
- * (the client router's cache would show older answers).
+ * answered (OQ-177). Asks every `pollMs` up to `tries` times; stops at once when `signal` aborts
+ * (the page was left).
  */
-async function waitForProvider(): Promise<'done' | 'retry' | 'slow'> {
-  for (let i = 0; i < 30; i += 1) {
-    const res = await fetch('/api/kyc', { cache: 'no-store' }).catch(() => null);
+async function waitForProvider(
+  signal: AbortSignal,
+  pollMs: number,
+  tries: number,
+): Promise<ProviderOutcome> {
+  for (let i = 0; i < tries; i += 1) {
+    if (signal.aborted) return 'stopped';
+    const res = await fetch('/api/kyc', { cache: 'no-store', signal }).catch(() => null);
+    if (signal.aborted) return 'stopped';
     const body = res?.ok
-      ? ((await res.json()) as { status?: string; steps?: { key: string; done: boolean }[] })
+      ? ((await res.json().catch(() => null)) as {
+          status?: string;
+          steps?: { key: string; done: boolean }[];
+        } | null)
       : null;
     if (body?.status === 'RETRY') return 'retry';
     if (body?.steps?.find((s) => s.key === 'identity')?.done) return 'done';
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    if (!(await pause(pollMs, signal))) return 'stopped';
   }
   return 'slow';
 }
 
-export function SelfieStep() {
+/** Leaves with a full page load (the client router's cache would show older answers). */
+const leaveFor = (outcome: 'done' | 'retry') =>
+  window.location.assign(
+    outcome === 'done' ? '/onboarding/kyc/review' : '/onboarding/kyc/document',
+  );
+
+/**
+ * M06. `awaiting`: the photos are already with the provider (the customer came back while it
+ * answers): the page keeps asking in the background and still offers the selfie.
+ */
+export function SelfieStep({
+  awaiting = false,
+  pollMs = 2000,
+}: {
+  awaiting?: boolean;
+  pollMs?: number;
+}) {
   const [token, setToken] = useState<string | null>(null);
   const [state, setState] = useState<'idle' | 'busy' | 'failed' | 'checking' | 'slow'>('idle');
+  const stop = useRef<AbortController | null>(null);
+
+  const watch = useCallback(
+    async (tries: number) => {
+      stop.current?.abort();
+      const controller = new AbortController();
+      stop.current = controller;
+      const outcome = await waitForProvider(controller.signal, pollMs, tries);
+      if (outcome === 'stopped') return outcome;
+      if (outcome !== 'slow') leaveFor(outcome);
+      return outcome;
+    },
+    [pollMs],
+  );
+
+  // Stop asking when the page is left (L2), and, when awaiting, keep asking until it is.
+  useEffect(() => {
+    if (awaiting) void watch(Number.POSITIVE_INFINITY);
+    return () => stop.current?.abort();
+  }, [awaiting, watch]);
 
   async function start() {
     setState('busy');
@@ -139,12 +194,8 @@ export function SelfieStep() {
 
   async function finished() {
     setState('checking');
-    const outcome = await waitForProvider();
+    const outcome = await watch(30);
     if (outcome === 'slow') setState('slow');
-    else
-      window.location.assign(
-        outcome === 'done' ? '/onboarding/kyc/review' : '/onboarding/kyc/document',
-      );
   }
 
   if (state === 'checking') {
@@ -158,6 +209,11 @@ export function SelfieStep() {
   if (token) return <Sdk token={token} stage="selfie" onDone={() => void finished()} />;
   return (
     <div className="space-y-4">
+      {awaiting ? (
+        <p role="status" className="text-muted-foreground">
+          {t('kyc.capture.awaiting')}
+        </p>
+      ) : null}
       {state === 'failed' ? <Alert tone="danger">{t('kyc.identity.unavailable')}</Alert> : null}
       <Button
         type="button"

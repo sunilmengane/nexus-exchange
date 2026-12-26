@@ -81,6 +81,7 @@ export const kycSchema = z.object({
   required: z.boolean(),
   canSend: z.boolean(),
   addressHistoryYears: z.number().int(),
+  awaitingProvider: z.boolean(),
   steps: z.array(
     z.object({ key: z.enum(['personal', 'address', 'purpose', 'identity']), done: z.boolean() }),
   ),
@@ -121,6 +122,7 @@ export const APPROVED_KYC: Kyc = {
   required: false,
   canSend: true,
   addressHistoryYears: 3,
+  awaitingProvider: false,
   steps: [],
   tasks: [],
   saved: { personal: null, address: null, purpose: null },
@@ -142,6 +144,8 @@ export function nextKycStep(kyc: Kyc): KycStep | null {
   if (!kyc.required) return null;
   if (kyc.status === 'RETRY') return 'document';
   const open = kyc.steps.find((s) => !s.done);
+  // The photos are with the provider: wait on the capture page, never a new attempt (OQ-177).
+  if (open?.key === 'identity' && kyc.awaitingProvider) return 'capture';
   return open ? PAGE_OF[open.key] : 'review';
 }
 
@@ -159,6 +163,7 @@ export function canOpenStep(kyc: Kyc, step: KycStep): boolean {
   const next = nextKycStep(kyc);
   if (!next) return false;
   if (step === 'capture' && next === 'document') return true;
+  if (step === 'document' && next === 'capture') return true;
   return KYC_STEPS.indexOf(step) <= KYC_STEPS.indexOf(next);
 }
 

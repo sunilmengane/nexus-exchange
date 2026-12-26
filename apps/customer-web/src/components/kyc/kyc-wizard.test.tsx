@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Kyc } from '../../lib/kyc/wizard';
 import { a11yProblems } from '../../lib/test/a11y';
 import { AddressForm } from './address-form';
+import { SelfieStep } from './identity-check';
 import { MockSdk } from './mock-sdk';
 import { PersonalForm } from './personal-form';
 import { KycReview } from './review';
@@ -40,6 +41,7 @@ const KYC: Kyc = {
   required: true,
   canSend: false,
   addressHistoryYears: 3,
+  awaitingProvider: false,
   tasks: [],
   steps: [
     { key: 'personal', done: true },
@@ -221,5 +223,24 @@ describe('C3-01 KYC wizard screens', () => {
       expect(a11yProblems(container)).toEqual([]);
       unmount();
     }
+  });
+
+  it('C3-01 the capture page keeps asking while the provider answers, and stops when left', async () => {
+    answer = () =>
+      json({
+        ...KYC,
+        awaitingProvider: true,
+        steps: KYC.steps.map((s) => ({ ...s, done: s.key !== 'identity' })),
+      });
+    const { unmount } = render(<SelfieStep awaiting pollMs={10} />);
+    await vi.waitFor(() =>
+      expect(calls.filter((c) => c.url === '/api/kyc').length).toBeGreaterThan(1),
+    );
+    // The selfie can still be taken meanwhile.
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy();
+    unmount();
+    const asked = calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(calls.length).toBe(asked);
   });
 });

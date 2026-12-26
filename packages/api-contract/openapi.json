@@ -1863,6 +1863,9 @@
           "addressHistoryYears": {
             "type": "integer"
           },
+          "awaitingProvider": {
+            "type": "boolean"
+          },
           "steps": {
             "type": "array",
             "items": {
@@ -1931,6 +1934,7 @@
           "required",
           "canSend",
           "addressHistoryYears",
+          "awaitingProvider",
           "steps",
           "tasks",
           "saved"

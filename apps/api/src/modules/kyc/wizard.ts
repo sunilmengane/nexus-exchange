@@ -45,6 +45,8 @@ export interface KycOverview {
   readonly required: boolean;
   /** The customer may send money (ACTIVE); otherwise Send is closed (M07). */
   readonly canSend: boolean;
+  /** OQ-177: the ID check's photos are with the provider, its answer not in yet. */
+  readonly awaitingProvider: boolean;
   readonly steps: { key: KycStepKey | 'identity'; done: boolean }[];
   /** Information requests (C3-04) arrive with Task 10. */
   readonly tasks: { id: string; kind: string }[];
@@ -77,15 +79,33 @@ async function retryPending(trx: Transaction<unknown>, a: Applicant | null): Pro
  * `result_at`, which a customer's session may read (the result itself it may not, rule 12). No retry
  * may be waiting.
  */
+async function providerAnswered(trx: Transaction<unknown>, a: Applicant): Promise<boolean> {
+  const { rows } = await sql<{ answered: boolean }>`
+    select result_at is not null as answered from kyc.applicant where id = ${a.id}`.execute(trx);
+  return rows[0]?.answered ?? false;
+}
+
 async function identityDone(
   trx: Transaction<unknown>,
   a: Applicant | null,
   retry: boolean,
 ): Promise<boolean> {
   if (!a || a.providerApplicantId === null || retry) return false;
-  const { rows } = await sql<{ answered: boolean }>`
-    select result_at is not null as answered from kyc.applicant where id = ${a.id}`.execute(trx);
-  return rows[0]?.answered ?? false;
+  return providerAnswered(trx, a);
+}
+
+/**
+ * The latest attempt is with the provider (an SDK token was issued for it, no answer yet, no retry
+ * waiting): the website resumes on the capture page and keeps asking, rather than start a new
+ * attempt (OQ-177).
+ */
+async function awaitingProvider(
+  trx: Transaction<unknown>,
+  a: Applicant | null,
+  retry: boolean,
+): Promise<boolean> {
+  if (!a || a.status !== 'IN_PROGRESS' || a.providerApplicantId === null || retry) return false;
+  return !(await providerAnswered(trx, a));
 }
 
 export async function kycOverview(
@@ -112,6 +132,7 @@ export async function kycOverview(
       facts.type === 'INDIVIDUAL' &&
       (facts.status === 'REGISTERED' || facts.status === 'KYC_IN_PROGRESS'),
     canSend: facts.status === 'ACTIVE',
+    awaitingProvider: await awaitingProvider(trx, applicant, retry),
     steps: [
       { key: 'personal', done: saved.personal !== null },
       { key: 'address', done: saved.address !== null },

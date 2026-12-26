@@ -963,5 +963,6 @@
   "home.actions.addMoney": "Add money",
   "home.actions.convert": "Convert",
   "home.actions.request": "Request",
-  "kyc.fieldInvalid": "Check this answer."
+  "kyc.fieldInvalid": "Check this answer.",
+  "kyc.capture.awaiting": "If you've already taken your selfie, we're still checking your photos and will move you on when we're done. If not, take it now."
 }

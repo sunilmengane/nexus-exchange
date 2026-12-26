@@ -32,6 +32,20 @@ describe('C3-01 next KYC step', () => {
     expect(nextKycPath(kyc({ status: 'RETRY', steps: steps(3) }))).toBe('/onboarding/kyc/document');
   });
 
+  it('C3-01 an ID check still waiting for the provider resumes on the capture page, not a new attempt', () => {
+    const waiting = kyc({ status: 'IN_PROGRESS', steps: steps(3), awaitingProvider: true });
+    expect(nextKycPath(waiting)).toBe('/onboarding/kyc/capture');
+    expect(canOpenStep(waiting, 'capture')).toBe(true);
+    expect(canOpenStep(waiting, 'review')).toBe(false);
+    // Not yet started, or a retry: the document page.
+    expect(nextKycPath(kyc({ status: 'IN_PROGRESS', steps: steps(3) }))).toBe(
+      '/onboarding/kyc/document',
+    );
+    expect(nextKycPath(kyc({ status: 'RETRY', steps: steps(3), awaitingProvider: true }))).toBe(
+      '/onboarding/kyc/document',
+    );
+  });
+
   it('C3-01 the review with steps missing, or a step ahead, does not open; the selfie goes with the ID', () => {
     const atId = kyc({ status: 'IN_PROGRESS', steps: steps(3) });
     expect(canOpenStep(atId, 'review')).toBe(false);

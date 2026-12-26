@@ -72,6 +72,8 @@ const overviewSchema = z
     canSend: z.boolean(),
     /** `kyc.address_history_years`: below this at the current address, a previous one is asked. */
     addressHistoryYears: z.number().int(),
+    /** The ID check's photos are with the provider and its answer is not in yet (OQ-177). */
+    awaitingProvider: z.boolean(),
     steps: z.array(
       z.object({ key: z.enum(['personal', 'address', 'purpose', 'identity']), done: z.boolean() }),
     ),

@@ -65,7 +65,7 @@ export default async function KycStepPage({ params }: { params: Promise<{ step: 
     case 'capture':
       return (
         <WizardFrame step={step} heading={t('kyc.selfie.heading')} intro={t('kyc.selfie.intro')}>
-          <SelfieStep />
+          <SelfieStep awaiting={kyc.awaitingProvider} />
         </WizardFrame>
       );
     case 'review':
