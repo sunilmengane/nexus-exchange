@@ -72,12 +72,21 @@ async function retryPending(trx: Transaction<unknown>, a: Applicant | null): Pro
 }
 
 /**
- * The ID check is done once the provider has the photos and has answered (a result for this
- * attempt), not when the SDK merely opened: a customer who leaves mid-way resumes at the ID check
- * (OQ-177). No retry may be waiting.
+ * The ID check is done once the provider has the photos and has answered for this attempt, not when
+ * the SDK merely opened: a customer who leaves mid-way resumes at the ID check (OQ-177). Read from
+ * `result_at`, which a customer's session may read (the result itself it may not, rule 12). No retry
+ * may be waiting.
  */
-const identityDone = (a: Applicant | null, retry: boolean) =>
-  !!a && a.providerApplicantId !== null && a.result !== null && !retry;
+async function identityDone(
+  trx: Transaction<unknown>,
+  a: Applicant | null,
+  retry: boolean,
+): Promise<boolean> {
+  if (!a || a.providerApplicantId === null || retry) return false;
+  const { rows } = await sql<{ answered: boolean }>`
+    select result_at is not null as answered from kyc.applicant where id = ${a.id}`.execute(trx);
+  return rows[0]?.answered ?? false;
+}
 
 export async function kycOverview(
   trx: Transaction<unknown>,
@@ -107,7 +116,7 @@ export async function kycOverview(
       { key: 'personal', done: saved.personal !== null },
       { key: 'address', done: saved.address !== null },
       { key: 'purpose', done: saved.purpose !== null },
-      { key: 'identity', done: later || identityDone(applicant, retry) },
+      { key: 'identity', done: later || (await identityDone(trx, applicant, retry)) },
     ],
     tasks: [],
     saved,
@@ -245,7 +254,7 @@ export async function submitKyc(
   if (!applicant || applicant.status !== 'IN_PROGRESS') {
     throw new AppError('INVALID_STATE_TRANSITION');
   }
-  if (!identityDone(applicant, await retryPending(trx, applicant))) {
+  if (!(await identityDone(trx, applicant, await retryPending(trx, applicant)))) {
     invalid('step', 'IDENTITY_MISSING');
   }
   await moveApplicant(trx, ctx, applicant, 'SUBMITTED');

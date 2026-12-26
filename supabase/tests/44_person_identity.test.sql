@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
 
-select plan(14);
+select plan(17);
 
 insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB');
@@ -93,6 +93,18 @@ select lives_ok(
   $$ update customer.person_identity set status = 'BLOCKED'
      where id = 'f0000000-0000-4000-8000-00000000000a' $$,
   'and marks a person blocked');
+select lives_ok(
+  $$ update customer.person_identity set doc_number_hash = repeat('d', 64)
+     where id = 'f0000000-0000-4000-8000-00000000000a' $$,
+  'BR-KYC-09: a person known by name and DOB gets the document number on a later match');
+select throws_ok(
+  $$ update customer.person_identity set doc_number_hash = repeat('e', 64)
+     where id = 'f0000000-0000-4000-8000-00000000000a' $$,
+  '42501', null, 'but a recorded document number is never replaced');
+select throws_ok(
+  $$ update customer.person_identity set name_dob_hash = repeat('e', 64)
+     where id = 'f0000000-0000-4000-8000-00000000000a' $$,
+  '42501', null, 'nor the name and DOB hash');
 reset role;
 
 select * from finish();

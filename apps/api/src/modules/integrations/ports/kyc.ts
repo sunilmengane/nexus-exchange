@@ -57,6 +57,13 @@ export interface KycEvent {
   readonly eventId: string;
   readonly providerApplicantId: string;
   readonly externalRef: string;
+  /**
+   * The provider's review this answer belongs to: one attempt (BR-KYC-07). A resend of the same
+   * review carries the same id under a new event id, and is counted once.
+   */
+  readonly reviewId: string;
+  /** When the provider made the answer (ISO 8601). One older than our last return is stale. */
+  readonly occurredAt: string;
   /** GREEN or RED for reviewed, AMBER when on hold for a person, PENDING while checking. */
   readonly answer: KycAnswer;
   readonly labels: readonly string[];
