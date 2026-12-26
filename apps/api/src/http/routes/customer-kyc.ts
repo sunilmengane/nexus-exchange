@@ -3,7 +3,9 @@
 //   GET  /v1/customer/kyc                   status, steps and what was saved (resume, C3-01 AC1)
 //   PUT  /v1/customer/kyc/steps/{step}      personal | address | purpose
 //   POST /v1/customer/kyc/sdk-token         a token for the ID provider's SDK
-//   POST /v1/customer/kyc/submit            the decision follows in the worker
+//   POST /v1/customer/kyc/submit            the decision follows in the worker (also after a
+//                                           request for a new ID check, C3-04)
+//   tasks and upgrade requests               customer-kyc-tasks.ts (C3-04, C3-02)
 // Customers only, in withTenant() for their own customer. The status shown never carries a provider
 // label or a reason (C3-01 AC4, rule 12). Without dependencies every request is refused with 401.
 import { AppError, londonDate } from '@nexus/core';
@@ -17,6 +19,7 @@ import { authenticate, requireCustomer, tenantContextOf } from '../auth';
 import type { AppEnv } from '../context';
 import { problemSchema } from '../problem';
 import type { CustomerRouteDeps } from './customer-recipients';
+import { kycTaskSchema, registerCustomerKycTaskRoutes } from './customer-kyc-tasks';
 
 const KEY = z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/);
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -71,8 +74,8 @@ const overviewSchema = z
     steps: z.array(
       z.object({ key: z.enum(['personal', 'address', 'purpose', 'identity']), done: z.boolean() }),
     ),
-    // C3-04 information requests (Task 10); empty until then.
-    tasks: z.array(z.object({ id: z.uuid(), kind: z.string() })),
+    // C3-04: what the customer is asked for (the document, never why: rule 12).
+    tasks: z.array(kycTaskSchema.pick({ id: true, kind: true, docType: true })),
     saved: z.object({
       personal: personalSchema.nullable(),
       address: addressStepSchema.nullable(),
@@ -161,7 +164,7 @@ const submitRoute = createRoute({
     202: { description: 'Submitted' },
     ...errors({
       409: 'INVALID_STATE_TRANSITION',
-      400: 'VALIDATION_FAILED (a step is missing)',
+      400: 'VALIDATION_FAILED (a step is missing; step: TASKS_OPEN, IDENTITY_MISSING)',
     }),
   },
 });
@@ -261,4 +264,6 @@ export function registerCustomerKycRoutes(app: OpenAPIHono<AppEnv>, deps?: Custo
     );
     return c.body(null, 202);
   });
+
+  registerCustomerKycTaskRoutes(app, deps);
 }

@@ -4,6 +4,9 @@
 //  - The first step saved starts the applicant and moves the customer REGISTERED -> KYC_IN_PROGRESS.
 //  - Submit moves the applicant IN_PROGRESS -> SUBMITTED and the customer to KYC_PENDING_REVIEW; the
 //    worker then decides (decide.ts), when the provider's result is in.
+//  - After an information request for a new ID check (C3-04, OQ-220) submit works from
+//    INFO_REQUESTED too, once the documents asked for are in and the provider answered after the
+//    request; its ID check tasks are then done.
 // The customer sees only the statuses of customerKycStatus (never a provider label, C3-01 AC4).
 // Details are stored encrypted by the customers module (ADR-016).
 import {
@@ -36,14 +39,15 @@ import {
   startApplicant,
   type Applicant,
 } from './applicants';
+import { completeIdCheckTasks, openTasks, openUploads, type KycTask } from './tasks';
 
 export type KycStepKey = 'personal' | 'address' | 'purpose';
 
 export interface KycOverview {
   readonly status: CustomerKycStatus;
   readonly steps: { key: KycStepKey | 'identity'; done: boolean }[];
-  /** Information requests (C3-04) arrive with Task 10. */
-  readonly tasks: { id: string; kind: string }[];
+  /** The customer's open tasks (C3-04): the document asked for, never why (rule 12). */
+  readonly tasks: Pick<KycTask, 'id' | 'kind' | 'docType'>[];
   /** What the customer saved, to resume on any device (C3-01 AC1). */
   readonly saved: KycProfile;
 }
@@ -65,6 +69,16 @@ async function retryPending(trx: Transaction<unknown>, a: Applicant | null): Pro
     ) r
     where a.id = ${a.id}`.execute(trx);
   return rows[0]?.pending ?? false;
+}
+
+/** The provider answered after the applicant was asked for more (C3-04). */
+async function answeredSinceRequest(trx: Transaction<unknown>, applicantId: string) {
+  const { rows } = await sql<{ answered: boolean }>`
+    select coalesce(a.result_at > (select max(h.at) from kyc.applicant_history h
+                                   where h.applicant_id = a.id and h.to_status = 'INFO_REQUESTED'),
+                    false) as answered
+    from kyc.applicant a where a.id = ${applicantId}`.execute(trx);
+  return rows[0]?.answered ?? false;
 }
 
 /** The SDK was opened at the provider, and no retry is waiting. */
@@ -93,7 +107,11 @@ export async function kycOverview(
       { key: 'purpose', done: saved.purpose !== null },
       { key: 'identity', done: later || identityDone(applicant, retry) },
     ],
-    tasks: [],
+    tasks: (await openTasks(trx, customerId)).map((t) => ({
+      id: t.id,
+      kind: t.kind,
+      docType: t.docType,
+    })),
     saved,
   };
 }
@@ -226,10 +244,16 @@ export async function submitKyc(
   if (!profile.address) invalid('step', 'ADDRESS_MISSING');
   if (!profile.purpose) invalid('step', 'PURPOSE_MISSING');
   const applicant = await applicantFor(trx, ctx, customerId, { forUpdate: true });
-  if (!applicant || applicant.status !== 'IN_PROGRESS') {
+  if (!applicant || (applicant.status !== 'IN_PROGRESS' && applicant.status !== 'INFO_REQUESTED')) {
     throw new AppError('INVALID_STATE_TRANSITION');
   }
-  if (!identityDone(applicant, await retryPending(trx, applicant))) {
+  if (applicant.status === 'INFO_REQUESTED') {
+    // C3-04: the documents asked for first; and a new ID check means a provider answer after the
+    // request (the answer itself is never read here, rule 12).
+    if ((await openUploads(trx, applicant.id)) > 0) invalid('step', 'TASKS_OPEN');
+    if (!(await answeredSinceRequest(trx, applicant.id))) invalid('step', 'IDENTITY_MISSING');
+    await completeIdCheckTasks(trx, ctx, applicant.id);
+  } else if (!identityDone(applicant, await retryPending(trx, applicant))) {
     invalid('step', 'IDENTITY_MISSING');
   }
   await moveApplicant(trx, ctx, applicant, 'SUBMITTED');

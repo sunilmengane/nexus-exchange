@@ -21,6 +21,7 @@ export {
   sendingProfile,
   type SendingProfile,
 } from './customer-type';
+export { customerAccountId } from './customer-account';
 export { customerLegalName } from './customer-name';
 export { ownProfile, type OwnProfile } from './own-profile';
 export {

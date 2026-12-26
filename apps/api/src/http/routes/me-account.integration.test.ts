@@ -63,6 +63,7 @@ const SETTINGS: Record<string, unknown> = {
   'limits.max': gbp(2_500_000n),
   'limits.biz_monthly': gbp(6_000_000n),
   'security.sesscust_web': 30,
+  'kyc.poa': true,
 };
 
 const provider = envKeyProvider(randomBytes(32).toString('base64'));
@@ -190,8 +191,17 @@ describe('GET /v1/me/limits (06 §6.1)', () => {
       rolling30: { cap: money('500000'), used: money('0'), remaining: money('500000') },
       rolling365: { cap: money('10000000'), used: money('0'), remaining: money('10000000') },
       atoCap: null,
+      // C3-02: what tier 3 needs (kyc.poa on); a business is not offered one.
+      upgrade: {
+        nextTier: 'T3',
+        requirements: ['PROOF_OF_ADDRESS', 'PROOF_OF_INCOME'],
+        request: null,
+      },
     });
-    expect(await limitsOf(company)).toMatchObject({ limit: money('6000000') });
+    expect(await limitsOf(company)).toMatchObject({
+      limit: money('6000000'),
+      upgrade: { nextTier: null, requirements: [], request: null },
+    });
   });
 
   it('T0 cannot send; T3 has its own caps (06 §6.1); a business year is per approval', async () => {

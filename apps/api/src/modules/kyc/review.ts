@@ -11,12 +11,16 @@
 // waiting, the SLA is judged at its decision, so a decided item never changes level later.
 // Every step writes kyc.review_event (staff only) and an audit event; the applicant and the customer
 // move through their state machines (rule 3). A customer never sees a reason code (rule 12).
+// C3-02, C3-04 (OQ-223): a TIER_UPGRADE item is decided the same way, but only at its target tier and
+// without moving the customer's status (they stay ACTIVE); an information request becomes the
+// customer's task (tasks.ts), and a decision cancels the tasks still open.
 import { AppError, type KycApplicantStatus } from '@nexus/core';
 import { sql, type TenantContext, type Transaction } from '@nexus/db';
 import { recordAudit, recordPlatformAudit, type AuditDb, type AuditRequestMeta } from '../audit';
 import { advanceCustomer, sendingProfile, setKycTier } from '../customers';
 import { complianceModeOf } from '../tenancy';
 import { lockApplicant, moveApplicant } from './applicants';
+import { cancelOpenTasks, createInfoTasks } from './tasks';
 
 export type ReviewLevel = 'FIRST_LINE' | 'MLRO';
 export const REVIEW_DECISIONS = ['APPROVE', 'REQUEST_INFO', 'REJECT', 'ESCALATE'] as const;
@@ -60,6 +64,9 @@ export interface ReviewItem {
   readonly tenantId: string;
   readonly customerId: string;
   readonly status: KycApplicantStatus;
+  /** ONBOARDING (the ID check) or TIER_UPGRADE (C3-02) at `targetTier`. */
+  readonly kind: 'ONBOARDING' | 'TIER_UPGRADE';
+  readonly targetTier: 'T2' | 'T3' | null;
   readonly level: ReviewLevel;
   readonly pendingSince: string;
   readonly slaDueAt: string;
@@ -77,6 +84,8 @@ interface ItemRow {
   tenant_id: string;
   subject_id: string;
   status: KycApplicantStatus;
+  kind: ReviewItem['kind'];
+  target_tier: ReviewItem['targetTier'];
   result: ReviewItem['providerResult'];
   reject_labels: string[] | null;
   screening: ReviewItem['screening'];
@@ -114,6 +123,8 @@ function itemOf(r: ItemRow, firstLineTenant: boolean, sla: SlaHours, now: Date):
     tenantId: r.tenant_id,
     customerId: r.subject_id,
     status: r.status,
+    kind: r.kind,
+    targetTier: r.target_tier,
     level: toMlro ? 'MLRO' : 'FIRST_LINE',
     pendingSince: r.pending_since.toISOString(),
     slaDueAt: new Date(due).toISOString(),
@@ -129,7 +140,7 @@ function itemOf(r: ItemRow, firstLineTenant: boolean, sla: SlaHours, now: Date):
 // The provider's result, labels, screening and referral come through kyc.applicant_for_staff (rule
 // 12: the tenant pool is not granted those columns).
 const ITEM_SELECT = sql`
-  select a.id, a.tenant_id, a.subject_id, a.status, s.result, s.reject_labels, s.screening,
+  select a.id, a.tenant_id, a.subject_id, a.status, a.kind, a.target_tier, s.result, s.reject_labels, s.screening,
          s.mlro_referral,
          coalesce((select max(h.at) from kyc.applicant_history h
                    where h.applicant_id = a.id and h.to_status = 'PENDING_REVIEW'),
@@ -291,6 +302,13 @@ export async function decideReview(
   if (!item) throw new AppError('NOT_FOUND');
   if (item.status !== 'PENDING_REVIEW') throw new AppError('INVALID_STATE_TRANSITION');
   if (!reviewActions(item, reviewer).includes(decision)) throw new AppError('FORBIDDEN');
+  // C3-02: an upgrade is approved at the tier it asked for, no other.
+  const upgrade = applicant.kind === 'TIER_UPGRADE';
+  if (upgrade && decision === 'APPROVE' && input.tier !== applicant.targetTier) {
+    throw new AppError('VALIDATION_FAILED', {
+      fields: [{ path: 'tier', code: 'NOT_THE_TARGET_TIER' }],
+    });
+  }
   // 06 §6.1: tier 3 needs the MLRO's approval.
   if (decision === 'APPROVE' && input.tier === 'T3' && reviewer.level !== 'MLRO') {
     throw new AppError('FORBIDDEN');
@@ -300,8 +318,16 @@ export async function decideReview(
   const customerId = applicant.subjectId;
   if (decision !== 'ESCALATE') {
     await moveApplicant(trx, ctx, applicant, NEXT[decision], { review: true });
-    const next = CUSTOMER_NEXT[decision];
-    await advanceCustomer(trx, ctx, customerId, next.event, next.to, null);
+    // An upgrade's customer stays as they are (ACTIVE); only their tier may change.
+    if (!upgrade) {
+      const next = CUSTOMER_NEXT[decision];
+      await advanceCustomer(trx, ctx, customerId, next.event, next.to, null);
+    }
+    if (decision === 'REQUEST_INFO' && input.templateKey) {
+      await createInfoTasks(trx, ctx, applicant, input.templateKey);
+    } else {
+      await cancelOpenTasks(trx, ctx, applicantId);
+    }
     if (decision === 'APPROVE' && input.tier) {
       const profile = await sendingProfile(trx, customerId);
       const from = profile?.kycTier ?? null;
@@ -311,9 +337,8 @@ export async function decideReview(
           insert into kyc.tier_change (tenant_id, customer_id, from_tier, to_tier, reason,
             applicant_id, decided_by)
           values (${ctx.tenantId}, ${customerId}, ${from === 'BUSINESS' ? null : from},
-                  ${input.tier}, 'KYC_REVIEW_APPROVED', ${applicantId}, ${ctx.actorId})`.execute(
-          trx,
-        );
+                  ${input.tier}, ${upgrade ? 'TIER_UPGRADE_APPROVED' : 'KYC_REVIEW_APPROVED'},
+                  ${applicantId}, ${ctx.actorId})`.execute(trx);
       }
     }
   }
@@ -400,6 +425,23 @@ export async function reviewEvents(
     actorType: r.actor_type,
     at: r.at.toISOString(),
   }));
+}
+
+/**
+ * The documents a reviewer may open for this applicant: the provider's image copies (kyc.check) and
+ * the customer's task uploads (C3-04, C3-02).
+ */
+export async function reviewDocumentIds(
+  trx: Transaction<unknown>,
+  applicantId: string,
+): Promise<string[]> {
+  const { rows } = await sql<{ document_id: string }>`
+    select document_id from kyc.check
+    where applicant_id = ${applicantId}::uuid and document_id is not null
+    union
+    select document_id from kyc.info_request
+    where applicant_id = ${applicantId}::uuid and document_id is not null`.execute(trx);
+  return rows.map((r) => r.document_id);
 }
 
 /** The applicant's checks with their document copies (staff only, kyc.check RLS). */

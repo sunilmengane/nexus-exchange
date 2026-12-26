@@ -1,6 +1,7 @@
 // story: C11-01, P9-04 · screens W01, W02, /profile/limits · 11 §3.2 (GET /v1/me/profile, GET
 // /v1/me/limits) · 06 §6.1 · BR-TR-01, BR-KYC-01, BR-SE-01 · rules 1, 4, 10, 11, 13 · The signed-in
-// customer's own name (with the website's idle sign-out time) and limits.
+// customer's own name (with the website's idle sign-out time) and limits, with what raising them
+// needs (C3-02).
 // Customers only; read inside their withTenant() transaction. Without its dependencies (unit tests,
 // contract generation) every request is refused with 401.
 import { AppError } from '@nexus/core';
@@ -9,7 +10,7 @@ import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
 import type { Money } from '@nexus/core';
 import { ownProfile } from '../../modules/customers';
-import { limitsFor } from '../../modules/kyc';
+import { limitsFor, upgradeOffer } from '../../modules/kyc';
 import type { SettingsService } from '../../modules/platform-settings';
 import { sendUsage } from '../../modules/transfers';
 import type { TenantKeyring } from '../../security';
@@ -60,6 +61,17 @@ const limitsSchema = z
     atoCap: money
       .nullable()
       .openapi({ description: 'A lower cap for a while after a password reset (BR-AML-16)' }),
+    // C3-02: raising the limit. Never a reviewer's reason (rule 12).
+    upgrade: z
+      .object({
+        nextTier: z
+          .enum(['T2', 'T3'])
+          .nullable()
+          .openapi({ description: 'null: not verified yet, or at the top tier' }),
+        requirements: z.array(z.enum(['PROOF_OF_ADDRESS', 'PROOF_OF_INCOME'])),
+        request: z.object({ status: z.enum(['DOCUMENTS_NEEDED', 'UNDER_REVIEW']) }).nullable(),
+      })
+      .openapi('CustomerLimitUpgrade'),
   })
   .openapi('CustomerLimits');
 
@@ -133,9 +145,11 @@ export function registerCustomerAccountRoutes(app: OpenAPIHono<AppEnv>, deps?: A
     const ctx = tenantContextOf(actor);
     if (!ctx.customerId) throw new AppError('FORBIDDEN');
     const customerId = ctx.customerId;
-    const limits = await withTenant(deps.db, ctx, (trx) =>
-      limitsFor({ settings: deps.settings, usage: sendUsage }, trx, ctx, customerId),
-    );
+    const poa = await deps.settings.get('kyc.poa');
+    const { limits, upgrade } = await withTenant(deps.db, ctx, async (trx) => ({
+      limits: await limitsFor({ settings: deps.settings, usage: sendUsage }, trx, ctx, customerId),
+      upgrade: await upgradeOffer(trx, customerId, { poa }),
+    }));
     const { rolling30, rolling365 } = limits;
     return c.json(
       {
@@ -148,6 +162,7 @@ export function registerCustomerAccountRoutes(app: OpenAPIHono<AppEnv>, deps?: A
         rolling30: windowJson(rolling30),
         rolling365: windowJson(rolling365),
         atoCap: nullable(limits.atoCap),
+        upgrade,
       },
       200,
     );

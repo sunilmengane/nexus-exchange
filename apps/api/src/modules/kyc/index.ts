@@ -56,6 +56,7 @@ export {
   listReviews,
   reviewActions,
   reviewChecks,
+  reviewDocumentIds,
   reviewEvents,
   type ReviewInput,
   type ReviewDecision,
@@ -65,3 +66,19 @@ export {
   type Reviewer,
   type SlaHours,
 } from './review';
+export {
+  applicantTasks,
+  cancelOpenTasks,
+  completeIdCheckTasks,
+  completeTaskUpload,
+  createInfoTasks,
+  openTasks,
+  openUploads,
+  requestTaskUpload,
+  requestUpgrade,
+  routeSubmittedToReview,
+  upgradeOffer,
+  type KycTask,
+  type UpgradeOffer,
+  type UpgradeRequestStatus,
+} from './tasks';
