@@ -72,6 +72,15 @@ export async function currentLegal(
   return { terms, privacy };
 }
 
+/** One type's document in force for this tenant, or null (GET /v1/public/legal/{type}). */
+export async function legalInForce(
+  trx: Transaction<unknown>,
+  tenantId: string,
+  type: LegalDocumentType,
+): Promise<LegalDoc | null> {
+  return (await inForce(trx, tenantId, [type])).get(type) ?? null;
+}
+
 /** Records that `accountId` accepted these exact documents, from `ip` (accepting again is a no-op). */
 export async function recordAcceptance(
   trx: Transaction<unknown>,

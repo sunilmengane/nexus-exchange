@@ -27,7 +27,7 @@ import {
   screeningPort,
 } from './modules/integrations';
 import type { InviteDeps } from './modules/customers';
-import { createStepUp } from './modules/identity';
+import { createStepUp, deriveKey } from './modules/identity';
 import { kycWebhookSource } from './modules/kyc';
 import { createIdempotencyStore, type IdempotencyDb } from './modules/jobs';
 import {
@@ -130,7 +130,13 @@ function passwordResetOrNothing(database: NonNullable<typeof db>) {
       passwordReset: {
         db: database,
         webUrl: env.CUSTOMER_WEB_URL,
-        otp: { ...messaging, codeKey: env.OTP_CODE_KEY, ...(settings ? { settings } : {}) },
+        // OQ-147, OQ-160: separate keys derived from OTP_CODE_KEY for the codes and the link.
+        otp: {
+          ...messaging,
+          codeKey: deriveKey(env.OTP_CODE_KEY, 'otp-code'),
+          ...(settings ? { settings } : {}),
+        },
+        linkKey: deriveKey(env.OTP_CODE_KEY, 'pwreset-link'),
         breached: breachedPasswordPort(env.CONNECTOR_MODE),
         setPassword: (authUserId: string, password: string) =>
           admin.setPassword(authUserId, password),
@@ -209,6 +215,50 @@ function stepUpOrNothing(database: NonNullable<typeof db>) {
   }
 }
 const stepUp = db ? stepUpOrNothing(db) : undefined;
+
+/**
+ * C2-01: customer sign-up. Needs the messaging and breached-password ports, the Auth admin API (the
+ * service role key, used only here and in packages/db/admin, G-SB-04), the alias key and the code
+ * key. Anything missing leaves sign-up out (503); a mock in production stops the API (EC-ST-14).
+ */
+function signupOrNothing(database: NonNullable<typeof db>) {
+  if (
+    !env.SUPABASE_URL ||
+    !env.SUPABASE_SERVICE_ROLE_KEY ||
+    !env.LOGIN_ALIAS_KEY ||
+    !env.PLATFORM_DOMAIN ||
+    !env.OTP_CODE_KEY
+  ) {
+    return {};
+  }
+  // OQ-147: a short secret stops the API at start-up rather than weakening every code.
+  if (env.OTP_CODE_KEY.length < 32) throw new Error('OTP_CODE_KEY must be at least 32 characters');
+  try {
+    const messaging = messagingPorts(env.CONNECTOR_MODE, env.MOCK_OUTBOX_DIR || undefined);
+    return {
+      signup: {
+        db: database,
+        aliasKey: env.LOGIN_ALIAS_KEY,
+        platformDomain: env.PLATFORM_DOMAIN,
+        // OQ-147: separate keys per use; deriveKey refuses a secret under 32 characters.
+        codeKey: deriveKey(env.OTP_CODE_KEY, 'otp-code'),
+        emailHashKey: deriveKey(env.OTP_CODE_KEY, 'signup-email-hash'),
+        email: messaging.email,
+        sms: messaging.sms,
+        breached: breachedPasswordPort(env.CONNECTOR_MODE),
+        authAdmin: createAuthAdmin({
+          supabaseUrl: env.SUPABASE_URL,
+          serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
+        }),
+        ...(settings ? { settings } : {}),
+      },
+    };
+  } catch (error) {
+    if (error instanceof MockInProductionError) throw error;
+    console.error(JSON.stringify({ level: 'error', msg: 'sign-up not configured' }));
+    return {};
+  }
+}
 
 /** C4-01: the company registry port (mock only so far); without it the business routes answer 503. */
 function registryOrNothing() {
@@ -340,6 +390,8 @@ function accountsOrNothing() {
 
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
+  // OQ-148: the customer website's shared secret for X-Client-IP.
+  ...(env.BFF_SHARED_SECRET ? { bffSecret: env.BFF_SHARED_SECRET } : {}),
   healthChecks: db ? [databaseHealthCheck(db)] : [],
   ...(db && env.SUPABASE_URL && keyring
     ? {
@@ -426,6 +478,9 @@ const app = createApp({
         },
       }
     : {}),
+  // C2-01: customer sign-up (alias logins, OQ-38; codes by email and SMS).
+  ...(db ? signupOrNothing(db) : {}),
+  ...(db ? { publicLegal: { db } } : {}),
   // P13-01, P13-02: platform staff reconcile on the app_platform pool (OQ-63); sign-in is resolved on
   // the app_user pool like every other caller.
   ...(db && platformDb && verifyToken

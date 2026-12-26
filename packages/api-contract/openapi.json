@@ -1858,6 +1858,123 @@
           "expiresIn"
         ]
       },
+      "SignupAccepted": {
+        "type": "object",
+        "properties": {
+          "signupId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "From POST /v1/me/signup."
+          }
+        },
+        "required": [
+          "signupId"
+        ]
+      },
+      "SignupRequest": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "INDIVIDUAL",
+              "BUSINESS"
+            ]
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email"
+          },
+          "phone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "As typed; E.164 is stored."
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "residenceCountry": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "acceptedLegalIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 5,
+            "description": "The ids of the terms and privacy notice in force, both required."
+          },
+          "marketingConsent": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "type",
+          "email",
+          "phone",
+          "password",
+          "residenceCountry",
+          "acceptedLegalIds"
+        ]
+      },
+      "SignupProgress": {
+        "type": "object",
+        "properties": {
+          "emailVerified": {
+            "type": "boolean"
+          },
+          "phoneVerified": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "emailVerified",
+          "phoneVerified"
+        ]
+      },
+      "LegalDocument": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "TERMS",
+              "PRIVACY",
+              "COMPLAINTS",
+              "FEES",
+              "COOKIES"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "effectiveFrom": {
+            "type": "string"
+          },
+          "bodyMd": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "version",
+          "effectiveFrom",
+          "bodyMd"
+        ]
+      },
       "StepUpToken": {
         "type": "object",
         "properties": {
@@ -7107,6 +7224,342 @@
           },
           "401": {
             "description": "Not signed in (same answer for every reason)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/signup": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Customer sign-up on the tenant of the given hostname; sends an email and an SMS code",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 260,
+              "description": "Hostname the customer is on; the customer website passes it (default: Host)."
+            },
+            "required": false,
+            "description": "Hostname the customer is on; the customer website passes it (default: Host).",
+            "name": "x-tenant-host",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted; the same answer whether or not the email already has an account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid form (field codes only)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or not live hostname",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many sign-up attempts",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Codes could not be sent",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/verify-otp": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Checks a sign-up code (email or SMS); both verified activate the account",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 260,
+              "description": "Hostname the customer is on; the customer website passes it (default: Host)."
+            },
+            "required": false,
+            "description": "Hostname the customer is on; the customer website passes it (default: Host).",
+            "name": "x-tenant-host",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "signupId": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "channel": {
+                    "type": "string",
+                    "enum": [
+                      "EMAIL",
+                      "SMS"
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "maxLength": 12
+                  }
+                },
+                "required": [
+                  "signupId",
+                  "channel",
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupProgress"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or not live hostname",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION: another sign-up for this email is finishing; the same code can be sent again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "CODE_INVALID (also for an unknown sign-up), CODE_EXPIRED or CODE_LOCKED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PROVIDER_UNAVAILABLE: the login could not be finished; the same code can be sent again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/otp/resend": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Sends a new sign-up code (after 60 s, at most 5 an hour)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 260,
+              "description": "Hostname the customer is on; the customer website passes it (default: Host)."
+            },
+            "required": false,
+            "description": "Hostname the customer is on; the customer website passes it (default: Host).",
+            "name": "x-tenant-host",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "signupId": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "channel": {
+                    "type": "string",
+                    "enum": [
+                      "EMAIL",
+                      "SMS"
+                    ]
+                  }
+                },
+                "required": [
+                  "signupId",
+                  "channel"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Sent, or nothing to send (same answer)"
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or not live hostname",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too soon, or too many codes this hour",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/public/legal/{type}": {
+      "get": {
+        "tags": [
+          "public"
+        ],
+        "summary": "The legal document in force for the tenant of the given hostname",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "TERMS",
+                "PRIVACY",
+                "COMPLAINTS",
+                "FEES",
+                "COOKIES"
+              ]
+            },
+            "required": true,
+            "name": "type",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 260,
+              "description": "Hostname the customer is on; the customer website passes it (default: Host)."
+            },
+            "required": false,
+            "description": "Hostname the customer is on; the customer website passes it (default: Host).",
+            "name": "x-tenant-host",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The document in force",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalDocument"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown host, or no document of this type in force",
             "content": {
               "application/problem+json": {
                 "schema": {

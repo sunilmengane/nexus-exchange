@@ -3,6 +3,7 @@
 export {
   LEGAL_DOCUMENT_TYPES,
   currentLegal,
+  legalInForce,
   recordAcceptance,
   type LegalDoc,
   type LegalDocumentType,
