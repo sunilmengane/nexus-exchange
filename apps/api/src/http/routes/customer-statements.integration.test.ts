@@ -4,7 +4,7 @@
 // with customer labels only, and the CSV. Fresh tenant every run.
 import { randomUUID } from 'node:crypto';
 import { londonMonthOf, recentStatementMonths } from '@nexus/core';
-import { withTenant } from '@nexus/db';
+import { sql, withTenant } from '@nexus/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app';
 import { LedgerService } from '../../modules/ledger';
@@ -210,6 +210,54 @@ describe('GET /v1/customer/wallets/{ccy}/transactions (C9-05, W05)', () => {
       data: Movement[];
     };
     expect(adas.data.map((m) => m.amount.amountMinor)).toEqual(['900']);
+  });
+
+  it('two movements posted in one transaction (same microsecond time) both appear across a page boundary', async () => {
+    const p = await addPerson(w, { customer: true });
+    await postAsPlatform(w, p, {
+      eventType: 'WALLET_TOPUP',
+      reference: { type: 'wallet_tx', id: randomUUID() },
+      currency: 'GBP',
+      minor: 1n,
+      direction: 'IN',
+    });
+    await w.platformDb.transaction().execute(async (trx) => {
+      await sql`select set_config('app.actor_type', 'SYSTEM', true)`.execute(trx);
+      const wallet = await LedgerService.resolvePlatformAccount(trx, 'CUSTOMER_WALLET', {
+        currency: 'GBP',
+        tenantId: p.tenant,
+        customerId: p.customer ?? '',
+      });
+      const bank = await LedgerService.resolvePlatformAccount(trx, 'SAFEGUARD_BANK', {
+        currency: 'GBP',
+      });
+      for (const minor of [200n, 300n]) {
+        const id = randomUUID();
+        await LedgerService.postPlatform(trx, {
+          idempotencyKey: `WALLET_TOPUP:${id}`,
+          eventType: 'WALLET_TOPUP',
+          tenantId: p.tenant,
+          reference: { type: 'wallet_tx', id },
+          lines: [
+            { account: bank, side: 'DEBIT', amountMinor: minor, currency: 'GBP' },
+            { account: wallet, side: 'CREDIT', amountMinor: minor, currency: 'GBP' },
+          ],
+        });
+      }
+    });
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = (await (
+        await get(
+          p,
+          `/v1/customer/wallets/GBP/transactions?limit=1${cursor ? `&cursor=${cursor}` : ''}`,
+        )
+      ).json()) as { data: Movement[]; nextCursor: string | null };
+      seen.push(...page.data.map((m) => m.amount.amountMinor));
+      cursor = page.nextCursor;
+    } while (cursor && seen.length < 10);
+    expect(seen.sort()).toEqual(['1', '200', '300']);
   });
 
   it('a bad cursor or currency is 400; staff are 403', async () => {
