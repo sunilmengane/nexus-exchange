@@ -1,7 +1,7 @@
 'use client';
 // story: C3-01 · step 6 of 6 · Every answer, with an edit link per section, then submit
 // (POST /api/kyc/submit); the waiting page follows.
-import { t } from '@nexus/i18n';
+import { formatShortDate, t } from '@nexus/i18n';
 import { Alert, Button } from '@nexus/ui';
 import NextLink from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -66,7 +66,7 @@ export function KycReview({ kyc }: { kyc: Kyc }) {
               value={[personal.firstName, personal.middleName].filter(Boolean).join(' ')}
             />
             <Row label={t('kyc.personal.lastName')} value={personal.lastName} />
-            <Row label={t('kyc.personal.dob')} value={personal.dob} />
+            <Row label={t('kyc.personal.dob')} value={formatShortDate(personal.dob)} />
             <Row
               label={t('kyc.personal.nationality')}
               value={personal.nationality.map((c) => t(optionLabel('country', c))).join(', ')}
@@ -86,7 +86,7 @@ export function KycReview({ kyc }: { kyc: Kyc }) {
         {address ? (
           <>
             <Row label={t('kyc.review.address')} value={oneLine(address.address)} />
-            <Row label={t('kyc.address.since')} value={address.addressSince} />
+            <Row label={t('kyc.address.since')} value={formatShortDate(address.addressSince)} />
             {address.previousAddress ? (
               <Row
                 label={t('kyc.review.previousAddress')}
@@ -114,7 +114,7 @@ export function KycReview({ kyc }: { kyc: Kyc }) {
           </>
         ) : null}
       </Section>
-      <Section title={t('kyc.review.identity')} step="identity">
+      <Section title={t('kyc.review.identity')} step="document">
         {identity ? (
           <Row label={t('kyc.review.identity')} value={t('kyc.review.identityDone')} />
         ) : null}

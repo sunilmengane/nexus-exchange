@@ -5,6 +5,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Kyc } from '../../lib/kyc/wizard';
+import { a11yProblems } from '../../lib/test/a11y';
 import { AddressForm } from './address-form';
 import { MockSdk } from './mock-sdk';
 import { PersonalForm } from './personal-form';
@@ -38,6 +39,7 @@ const KYC: Kyc = {
   status: 'IN_PROGRESS',
   required: true,
   canSend: false,
+  addressHistoryYears: 3,
   tasks: [],
   steps: [
     { key: 'personal', done: true },
@@ -123,7 +125,8 @@ describe('C3-01 KYC wizard screens', () => {
     for (const text of [
       'Green',
       'Okafor',
-      '1990-01-31',
+      '31 Jan 1990',
+      '1 May 2024',
       'United Kingdom',
       'Healthcare',
       'Employed',
@@ -140,7 +143,7 @@ describe('C3-01 KYC wizard screens', () => {
       '/onboarding/kyc/personal',
       '/onboarding/kyc/address',
       '/onboarding/kyc/purpose',
-      '/onboarding/kyc/identity',
+      '/onboarding/kyc/document',
     ]);
     expect(screen.getByRole('button', { name: 'Send for checking' }).hasAttribute('disabled')).toBe(
       false,
@@ -162,5 +165,61 @@ describe('C3-01 KYC wizard screens', () => {
     await user.click(screen.getByRole('button', { name: 'Capture my selfie' }));
     expect(calls).toEqual([{ url: '/api/kyc/mock-complete', body: { token: 'mocksdk_abc.def' } }]);
     expect(onDone).toHaveBeenCalledOnce();
+  });
+
+  it('WCAG the API refusing a field marks it invalid, describes it and moves focus to it', async () => {
+    const user = userEvent.setup();
+    answer = () =>
+      json(
+        {
+          code: 'VALIDATION_FAILED',
+          fields: [
+            { path: 'addressSince', code: 'IN_FUTURE' },
+            { path: 'address.country', code: 'COUNTRY_NOT_SUPPORTED' },
+          ],
+        },
+        400,
+      );
+    render(<AddressForm saved={KYC.saved.address} today="2026-12-25" years={3} />);
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    const country = await screen
+      .findByLabelText('Country', { selector: 'select' })
+      .catch(() => screen.getAllByLabelText('Country')[0] as HTMLElement);
+    expect(country.getAttribute('aria-invalid')).toBe('true');
+    const countryError = document.getElementById(country.getAttribute('aria-describedby') ?? '');
+    expect(countryError?.textContent).toContain("can't open accounts");
+    const since = screen.getByLabelText('Living here since');
+    expect(since.getAttribute('aria-invalid')).toBe('true');
+    expect(
+      document.getElementById(since.getAttribute('aria-describedby') ?? '')?.textContent,
+    ).toContain('future');
+    // The first invalid field in the form's order has the focus.
+    expect(document.activeElement).toBe(country);
+  });
+
+  it('WCAG any refused field the API names is marked on that field', async () => {
+    const user = userEvent.setup();
+    answer = () =>
+      json({ code: 'VALIDATION_FAILED', fields: [{ path: 'lastName', code: 'TOO_LONG' }] }, 400);
+    render(<PersonalForm saved={KYC.saved.personal} />);
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    const last = screen.getByLabelText('Last name');
+    await vi.waitFor(() => expect(last.getAttribute('aria-invalid')).toBe('true'));
+    expect(document.getElementById(last.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+      'Check this answer.',
+    );
+    expect(document.activeElement).toBe(last);
+  });
+
+  it('WCAG the forms and the review pass the structural checks', () => {
+    for (const ui of [
+      <PersonalForm key="p" saved={null} />,
+      <AddressForm key="a" saved={KYC.saved.address} today="2026-12-25" years={3} />,
+      <KycReview key="r" kyc={KYC} />,
+    ]) {
+      const { container, unmount } = render(ui);
+      expect(a11yProblems(container)).toEqual([]);
+      unmount();
+    }
   });
 });

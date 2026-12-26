@@ -1,6 +1,6 @@
 // story: C3-01 · Where the wizard continues, and when a previous address is needed.
 import { describe, expect, it } from 'vitest';
-import { APPROVED_KYC, needsPreviousAddress, nextKycPath, type Kyc } from './wizard';
+import { APPROVED_KYC, canOpenStep, needsPreviousAddress, nextKycPath, type Kyc } from './wizard';
 
 const kyc = (over: Partial<Kyc>): Kyc => ({
   ...APPROVED_KYC,
@@ -29,7 +29,19 @@ describe('C3-01 next KYC step', () => {
   });
 
   it('C3-01 AC4 goes back to the ID check after a failed one', () => {
-    expect(nextKycPath(kyc({ status: 'RETRY', steps: steps(3) }))).toBe('/onboarding/kyc/identity');
+    expect(nextKycPath(kyc({ status: 'RETRY', steps: steps(3) }))).toBe('/onboarding/kyc/document');
+  });
+
+  it('C3-01 the review with steps missing, or a step ahead, does not open; the selfie goes with the ID', () => {
+    const atId = kyc({ status: 'IN_PROGRESS', steps: steps(3) });
+    expect(canOpenStep(atId, 'review')).toBe(false);
+    expect(canOpenStep(atId, 'document')).toBe(true);
+    expect(canOpenStep(atId, 'capture')).toBe(true);
+    expect(canOpenStep(atId, 'personal')).toBe(true);
+    const atStart = kyc({ status: 'NOT_STARTED', steps: steps(0) });
+    expect(canOpenStep(atStart, 'purpose')).toBe(false);
+    expect(canOpenStep(atStart, 'capture')).toBe(false);
+    expect(canOpenStep(kyc({ status: 'IN_PROGRESS', steps: steps(4) }), 'review')).toBe(true);
   });
 
   it('asks for a previous address under 3 years at the current one', () => {

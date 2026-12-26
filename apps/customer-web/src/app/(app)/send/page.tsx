@@ -9,7 +9,7 @@ import { redirect } from 'next/navigation';
 import { SendMoneyForm } from '../../../components/send/send-money-form';
 import { getLimits, listWallets } from '../../../lib/api/account-source';
 import { getCustomerApi } from '../../../lib/api/customer-api';
-import { getKyc } from '../../../lib/api/kyc-source';
+import { getKycOrNull } from '../../../lib/api/kyc-source';
 import { nextKycPath } from '../../../lib/kyc/wizard';
 import { listRecipients } from '../../../lib/api/recipients-source';
 
@@ -24,8 +24,9 @@ export default async function SendPage({
   searchParams: Promise<{ amount?: string; to?: string }>;
 }) {
   // C3-01: Send opens once the customer is verified; before that, their next KYC step or Home (M07).
-  const kyc = await getKyc();
-  if (!kyc.canSend) redirect(nextKycPath(kyc) ?? '/home');
+  // When the status cannot be read, Send stays closed: Home says why.
+  const kyc = await getKycOrNull();
+  if (!kyc?.canSend) redirect((kyc && nextKycPath(kyc)) ?? '/home');
   const api = getCustomerApi();
   const [params, recipients, limits, wallets, corridors, tenant] = await Promise.all([
     searchParams,

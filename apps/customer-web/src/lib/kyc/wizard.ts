@@ -3,12 +3,13 @@
 import type { MessageKey } from '@nexus/i18n';
 import { z } from 'zod';
 
+/** Spec 23: M05 is /onboarding/kyc/document (choose and photograph the ID), M06 /capture (selfie). */
 export const KYC_STEPS = [
   'personal',
   'address',
   'purpose',
-  'identity',
-  'selfie',
+  'document',
+  'capture',
   'review',
 ] as const;
 export type KycStep = (typeof KYC_STEPS)[number];
@@ -79,6 +80,7 @@ export const kycSchema = z.object({
   ]),
   required: z.boolean(),
   canSend: z.boolean(),
+  addressHistoryYears: z.number().int(),
   steps: z.array(
     z.object({ key: z.enum(['personal', 'address', 'purpose', 'identity']), done: z.boolean() }),
   ),
@@ -113,25 +115,51 @@ export const kycSchema = z.object({
 });
 export type Kyc = z.infer<typeof kycSchema>;
 
-/** A customer who can send, or one with nothing for us to ask (a business: KYB, C4). */
+/** Sample mode only (no API configured): the sample customer is verified. Never an error fallback. */
 export const APPROVED_KYC: Kyc = {
   status: 'APPROVED',
   required: false,
   canSend: true,
+  addressHistoryYears: 3,
   steps: [],
   tasks: [],
   saved: { personal: null, address: null, purpose: null },
 };
 
+/** The API's step keys as the website's pages: the ID check is the document page (M05). */
+const PAGE_OF = {
+  personal: 'personal',
+  address: 'address',
+  purpose: 'purpose',
+  identity: 'document',
+} as const;
+
 /**
- * Where the wizard continues: the first step not done; the ID check again after a failed one
+ * The step the wizard continues at: the first one not done; the ID check again after a failed one
  * (C3-01 AC4); the review once everything is in. Null when the wizard is not this customer's to do.
  */
-export function nextKycPath(kyc: Kyc): string | null {
+export function nextKycStep(kyc: Kyc): KycStep | null {
   if (!kyc.required) return null;
-  if (kyc.status === 'RETRY') return '/onboarding/kyc/identity';
+  if (kyc.status === 'RETRY') return 'document';
   const open = kyc.steps.find((s) => !s.done);
-  return `/onboarding/kyc/${open?.key ?? 'review'}`;
+  return open ? PAGE_OF[open.key] : 'review';
+}
+
+export function nextKycPath(kyc: Kyc): string | null {
+  const step = nextKycStep(kyc);
+  return step ? `/onboarding/kyc/${step}` : null;
+}
+
+/**
+ * Whether a step's page may open: any step up to the next one (earlier ones to edit); the selfie
+ * (capture) together with the document, as both are the one ID check. Later ones send the customer
+ * to the next step (e.g. the review with steps missing).
+ */
+export function canOpenStep(kyc: Kyc, step: KycStep): boolean {
+  const next = nextKycStep(kyc);
+  if (!next) return false;
+  if (step === 'capture' && next === 'document') return true;
+  return KYC_STEPS.indexOf(step) <= KYC_STEPS.indexOf(next);
 }
 
 /** C3-01: a previous address is needed below `years` at the current one (the API decides too). */

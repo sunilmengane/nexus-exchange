@@ -25,7 +25,7 @@ export function VerifyingPoll({
       const res = await fetch('/api/kyc', { cache: 'no-store' }).catch(() => null);
       const body = res?.ok ? ((await res.json()) as { status?: string }) : null;
       if (stopped) return;
-      if (body?.status === 'RETRY') return go('/onboarding/kyc/identity');
+      if (body?.status === 'RETRY') return go('/onboarding/kyc/document');
       if (body?.status && body.status !== 'VERIFYING') return go('/home');
       if (tries >= maxTries) return go('/home');
       timer = setTimeout(() => void tick(), intervalMs);

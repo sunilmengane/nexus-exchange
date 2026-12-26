@@ -71,9 +71,13 @@ async function retryPending(trx: Transaction<unknown>, a: Applicant | null): Pro
   return rows[0]?.pending ?? false;
 }
 
-/** The SDK was opened at the provider, and no retry is waiting. */
+/**
+ * The ID check is done once the provider has the photos and has answered (a result for this
+ * attempt), not when the SDK merely opened: a customer who leaves mid-way resumes at the ID check
+ * (OQ-177). No retry may be waiting.
+ */
 const identityDone = (a: Applicant | null, retry: boolean) =>
-  !!a && a.providerApplicantId !== null && !retry;
+  !!a && a.providerApplicantId !== null && a.result !== null && !retry;
 
 export async function kycOverview(
   trx: Transaction<unknown>,

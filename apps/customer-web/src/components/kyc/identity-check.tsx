@@ -53,7 +53,7 @@ export function IdentityStep({ retry }: { retry: boolean }) {
 
   if (token) {
     return (
-      <Sdk token={token} stage="document" onDone={() => router.push('/onboarding/kyc/selfie')} />
+      <Sdk token={token} stage="document" onDone={() => router.push('/onboarding/kyc/capture')} />
     );
   }
   return (
@@ -106,29 +106,65 @@ export function IdentityStep({ retry }: { retry: boolean }) {
   );
 }
 
+/**
+ * After the selfie the provider checks the photos; the ID check counts as done only once it has
+ * answered (OQ-177). Asks every 2 seconds for up to a minute, then goes on with a full page load
+ * (the client router's cache would show older answers).
+ */
+async function waitForProvider(): Promise<'done' | 'retry' | 'slow'> {
+  for (let i = 0; i < 30; i += 1) {
+    const res = await fetch('/api/kyc', { cache: 'no-store' }).catch(() => null);
+    const body = res?.ok
+      ? ((await res.json()) as { status?: string; steps?: { key: string; done: boolean }[] })
+      : null;
+    if (body?.status === 'RETRY') return 'retry';
+    if (body?.steps?.find((s) => s.key === 'identity')?.done) return 'done';
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  return 'slow';
+}
+
 export function SelfieStep() {
-  const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [state, setState] = useState<'idle' | 'busy' | 'failed' | 'checking' | 'slow'>('idle');
 
   async function start() {
-    setBusy(true);
+    setState('busy');
     const got = await sdkToken();
-    setBusy(false);
-    if (got) setToken(got);
-    else setFailed(true);
+    if (got) {
+      setToken(got);
+      setState('idle');
+    } else setState('failed');
   }
 
-  if (token) {
+  async function finished() {
+    setState('checking');
+    const outcome = await waitForProvider();
+    if (outcome === 'slow') setState('slow');
+    else
+      window.location.assign(
+        outcome === 'done' ? '/onboarding/kyc/review' : '/onboarding/kyc/document',
+      );
+  }
+
+  if (state === 'checking') {
     return (
-      <Sdk token={token} stage="selfie" onDone={() => router.push('/onboarding/kyc/review')} />
+      <p role="status" className="text-muted-foreground">
+        {t('kyc.capture.processing')}
+      </p>
     );
   }
+  if (state === 'slow') return <Alert tone="info">{t('kyc.capture.slow')}</Alert>;
+  if (token) return <Sdk token={token} stage="selfie" onDone={() => void finished()} />;
   return (
     <div className="space-y-4">
-      {failed ? <Alert tone="danger">{t('kyc.identity.unavailable')}</Alert> : null}
-      <Button type="button" className="w-full" onClick={() => void start()} disabled={busy}>
+      {state === 'failed' ? <Alert tone="danger">{t('kyc.identity.unavailable')}</Alert> : null}
+      <Button
+        type="button"
+        className="w-full"
+        onClick={() => void start()}
+        disabled={state === 'busy'}
+      >
         {t('kyc.continue')}
       </Button>
     </div>

@@ -1860,6 +1860,9 @@
           "canSend": {
             "type": "boolean"
           },
+          "addressHistoryYears": {
+            "type": "integer"
+          },
           "steps": {
             "type": "array",
             "items": {
@@ -1927,6 +1930,7 @@
           "status",
           "required",
           "canSend",
+          "addressHistoryYears",
           "steps",
           "tasks",
           "saved"

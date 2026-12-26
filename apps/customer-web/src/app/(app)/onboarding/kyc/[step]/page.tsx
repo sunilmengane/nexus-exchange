@@ -1,6 +1,6 @@
 // story: C3-01 · screens M05–M07 (docs/mockups/screens/M05-kyc-doc.png, M06-kyc-capture.png)
-// The personal ID check, one step per page (/onboarding/kyc/{personal|address|purpose|identity|
-// selfie|review}). What was saved comes from the API, so the wizard resumes on any device
+// The personal ID check, one step per page (/onboarding/kyc/{personal|address|purpose|document|
+// capture|review}; spec 23 names M05 /document and M06 /capture). What was saved comes from the API, so the wizard resumes on any device
 // (C3-01 AC1). A customer with nothing to do here goes Home.
 import { londonDate } from '@nexus/core';
 import { t } from '@nexus/i18n';
@@ -13,19 +13,18 @@ import { PurposeForm } from '../../../../../components/kyc/purpose-form';
 import { KycReview } from '../../../../../components/kyc/review';
 import { WizardFrame } from '../../../../../components/kyc/wizard-frame';
 import { getKyc } from '../../../../../lib/api/kyc-source';
-import { isKycStep } from '../../../../../lib/kyc/wizard';
+import { canOpenStep, isKycStep, nextKycPath } from '../../../../../lib/kyc/wizard';
 
 export const metadata: Metadata = { title: t('kyc.title') };
 export const dynamic = 'force-dynamic';
-
-/** OQ-172: the website asks with the default; the API applies `kyc.address_history_years`. */
-const ADDRESS_HISTORY_YEARS = 3;
 
 export default async function KycStepPage({ params }: { params: Promise<{ step: string }> }) {
   const { step } = await params;
   if (!isKycStep(step)) notFound();
   const kyc = await getKyc();
   if (!kyc.required) redirect('/home');
+  // A step ahead of the next one (e.g. the review with steps missing) goes to the next step.
+  if (!canOpenStep(kyc, step)) redirect(nextKycPath(kyc) ?? '/home');
   switch (step) {
     case 'personal':
       return (
@@ -43,7 +42,7 @@ export default async function KycStepPage({ params }: { params: Promise<{ step: 
           <AddressForm
             saved={kyc.saved.address}
             today={londonDate(new Date())}
-            years={ADDRESS_HISTORY_YEARS}
+            years={kyc.addressHistoryYears}
           />
         </WizardFrame>
       );
@@ -53,7 +52,7 @@ export default async function KycStepPage({ params }: { params: Promise<{ step: 
           <PurposeForm saved={kyc.saved.purpose} />
         </WizardFrame>
       );
-    case 'identity':
+    case 'document':
       return (
         <WizardFrame
           step={step}
@@ -63,7 +62,7 @@ export default async function KycStepPage({ params }: { params: Promise<{ step: 
           <IdentityStep retry={kyc.status === 'RETRY'} />
         </WizardFrame>
       );
-    case 'selfie':
+    case 'capture':
       return (
         <WizardFrame step={step} heading={t('kyc.selfie.heading')} intro={t('kyc.selfie.intro')}>
           <SelfieStep />

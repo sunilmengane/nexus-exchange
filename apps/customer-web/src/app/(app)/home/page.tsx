@@ -14,14 +14,16 @@ import {
   PageHeader,
   RateDisplay,
 } from '@nexus/ui';
-import { Clock, Send, TriangleAlert } from 'lucide-react';
+import { ArrowDown, ArrowLeftRight, Clock, Plus, Send, TriangleAlert } from 'lucide-react';
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import NextLink from 'next/link';
 import { QuoteCalculator } from '../../../components/quote-calculator';
 import { TransferTable } from '../../../components/transfers/transfer-table';
 import { getLimits, getProfile, listWallets } from '../../../lib/api/account-source';
-import { getKyc } from '../../../lib/api/kyc-source';
+import { getKycOrNull } from '../../../lib/api/kyc-source';
+import { listRecipients } from '../../../lib/api/recipients-source';
+import { SetupChecklist } from '../../../components/kyc/setup-checklist';
 import { nextKycPath } from '../../../lib/kyc/wizard';
 import { indicativeQuote } from '../../../lib/api/quotes-source';
 import type { CustomerTransfer } from '../../../lib/api/schemas';
@@ -34,10 +36,9 @@ export const dynamic = 'force-dynamic';
 export default async function HomePage() {
   const now = new Date();
   // C3-01: a customer still to verify continues the wizard; one being checked sees M07's banner.
-  const kyc = await getKyc();
-  const next = nextKycPath(kyc);
-  if (next) redirect(next);
-  const [profile, limits, wallets, recent, needing, rate] = await Promise.all([
+  // When the status cannot be read, Send stays closed and nothing redirects.
+  const [kyc, profile, limits, wallets, recent, needing, rate, recipients] = await Promise.all([
+    getKycOrNull(),
     getProfile(),
     getLimits(),
     listWallets(),
@@ -45,7 +46,11 @@ export default async function HomePage() {
     listTransfers({ limit: 2, filter: 'NEEDS_YOU' }),
     // P5-02: today's rate is a live quote; when rates are unavailable the card says so.
     indicativeQuote({ minor: 10000n, currency: 'GBP' }, 'NGN').catch(() => null),
+    listRecipients().catch(() => null),
   ]);
+  const next = kyc ? nextKycPath(kyc) : null;
+  if (next) redirect(next);
+  const canSend = kyc?.canSend ?? false;
   const needsYou = needing.data;
   const name = profile.firstName ?? profile.displayName;
   const gbp = wallets.find((w) => w.currency === 'GBP');
@@ -71,7 +76,7 @@ export default async function HomePage() {
         description={formatLongDate(now)}
       />
 
-      {kyc.status === 'VERIFYING' || kyc.status === 'UNDER_REVIEW' ? (
+      {kyc?.status === 'VERIFYING' ? (
         <Alert tone="warning" className="mb-4">
           <Clock aria-hidden="true" />
           <p>
@@ -79,7 +84,24 @@ export default async function HomePage() {
           </p>
         </Alert>
       ) : null}
-      {kyc.status === 'REJECTED' && !kyc.canSend ? (
+      {kyc?.status === 'UNDER_REVIEW' ? (
+        <Alert tone="warning" className="mb-4">
+          <Clock aria-hidden="true" />
+          <p>
+            <strong>{t('kyc.underReview.title')}</strong> {t('kyc.underReview.body')}
+          </p>
+        </Alert>
+      ) : null}
+      {!kyc ? (
+        <Alert tone="warning" className="mb-4">
+          <TriangleAlert aria-hidden="true" />
+          <p>{t('kyc.unavailable')}</p>
+        </Alert>
+      ) : null}
+      {kyc && (kyc.status === 'VERIFYING' || kyc.status === 'UNDER_REVIEW') ? (
+        <SetupChecklist kyc={kyc} hasRecipient={(recipients?.length ?? 0) > 0} />
+      ) : null}
+      {kyc?.status === 'REJECTED' && !canSend ? (
         <Alert tone="danger" className="mb-4">
           <TriangleAlert aria-hidden="true" />
           <p>
@@ -137,7 +159,7 @@ export default async function HomePage() {
           </p>
 
           <div className="mt-4 flex flex-wrap gap-2">
-            {kyc.canSend ? (
+            {canSend ? (
               <NextLink
                 href="/send"
                 className="inline-flex h-[38px] items-center gap-2 rounded-[10px] bg-white/20 px-3.5 text-sm font-semibold hover:bg-white/30 [&_svg]:size-4"
@@ -146,15 +168,31 @@ export default async function HomePage() {
                 {t('home.actions.send')}
               </NextLink>
             ) : (
-              // M07: Send is shown but closed until the details are checked.
-              <span
-                aria-disabled="true"
-                title={t('kyc.sendClosed')}
-                className="inline-flex h-[38px] items-center gap-2 rounded-[10px] bg-white/10 px-3.5 text-sm font-semibold opacity-60 [&_svg]:size-4"
-              >
-                <Send aria-hidden="true" />
-                {t('home.actions.send')}
-              </span>
+              // M07: the balance actions are shown closed until the details are checked.
+              <>
+                {(
+                  [
+                    [Send, 'home.actions.send'],
+                    [Plus, 'home.actions.addMoney'],
+                    [ArrowLeftRight, 'home.actions.convert'],
+                    [ArrowDown, 'home.actions.request'],
+                  ] as const
+                ).map(([Icon, label]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    disabled
+                    aria-describedby="send-closed"
+                    className="inline-flex h-[38px] items-center gap-2 rounded-[10px] bg-white/10 px-3.5 text-sm font-semibold opacity-60 [&_svg]:size-4"
+                  >
+                    <Icon aria-hidden="true" />
+                    {t(label)}
+                  </button>
+                ))}
+                <p id="send-closed" className="w-full text-sm opacity-90">
+                  {t('kyc.sendClosed')}
+                </p>
+              </>
             )}
           </div>
 

@@ -3,15 +3,28 @@
 // and date of birth as on the ID, nationality, occupation and employment status, each chosen from a
 // list. Saved on Continue, so the wizard resumes on any device (C3-01 AC1); the API refuses under 18.
 import { t } from '@nexus/i18n';
-import { Alert, Button, FieldError, Input, Label, Select } from '@nexus/ui';
+import { Alert, Button, Input, Label, Select } from '@nexus/ui';
 import { useRouter } from 'next/navigation';
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { COUNTRIES, EMPLOYMENT, OCCUPATIONS, optionLabel, type Kyc } from '../../lib/kyc/wizard';
-import { fieldCode, saveStep } from './save-step';
+import { FieldMessage } from './field-message';
+import { focusFirstInvalid, invalidProps, matches, saveStep } from './save-step';
+
+/** The fields this form can mark; a refusal of anything else gets the general message. */
+const PATHS = [
+  'firstName',
+  'middleName',
+  'lastName',
+  'dob',
+  'nationality',
+  'occupation',
+  'employmentStatus',
+];
 
 export function PersonalForm({ saved }: { saved: Kyc['saved']['personal'] }) {
   const router = useRouter();
   const id = useId();
+  const form = useRef<HTMLFormElement>(null);
   const [firstName, setFirstName] = useState(saved?.firstName ?? '');
   const [middleName, setMiddleName] = useState(saved?.middleName ?? '');
   const [lastName, setLastName] = useState(saved?.lastName ?? '');
@@ -39,42 +52,54 @@ export function PersonalForm({ saved }: { saved: Kyc['saved']['personal'] }) {
     else setFields(result.fields);
   }
 
-  const under18 = fields ? fieldCode(fields, 'dob') === 'UNDER_18' : false;
+  useEffect(() => {
+    if (fields?.length) focusFirstInvalid(form.current);
+  }, [fields]);
+
+  // A refusal the form cannot point at a field (or the network) gets the general message.
+  const unplaced =
+    fields !== null && !fields.some((f) => PATHS.some((path) => matches(f.path, path)));
   return (
-    <form onSubmit={onSubmit} className="space-y-4" noValidate={false}>
+    <form ref={form} onSubmit={onSubmit} className="space-y-4" noValidate={false}>
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <Label htmlFor={`${id}-first`}>{t('kyc.personal.firstName')}</Label>
           <Input
             id={`${id}-first`}
+            {...invalidProps(fields, id, 'firstName')}
             required
             autoComplete="given-name"
             maxLength={100}
             value={firstName}
             onChange={(e) => setFirstName(e.target.value)}
           />
+          <FieldMessage fields={fields} formId={id} path="firstName" />
         </div>
         <div>
           <Label htmlFor={`${id}-middle`}>{t('kyc.personal.middleName')}</Label>
           <Input
             id={`${id}-middle`}
+            {...invalidProps(fields, id, 'middleName')}
             autoComplete="additional-name"
             maxLength={100}
             value={middleName}
             onChange={(e) => setMiddleName(e.target.value)}
           />
+          <FieldMessage fields={fields} formId={id} path="middleName" />
         </div>
       </div>
       <div>
         <Label htmlFor={`${id}-last`}>{t('kyc.personal.lastName')}</Label>
         <Input
           id={`${id}-last`}
+          {...invalidProps(fields, id, 'lastName')}
           required
           autoComplete="family-name"
           maxLength={100}
           value={lastName}
           onChange={(e) => setLastName(e.target.value)}
         />
+        <FieldMessage fields={fields} formId={id} path="lastName" />
       </div>
       <div>
         <Label htmlFor={`${id}-dob`}>{t('kyc.personal.dob')}</Label>
@@ -84,18 +109,21 @@ export function PersonalForm({ saved }: { saved: Kyc['saved']['personal'] }) {
           required
           autoComplete="bday"
           value={dob}
-          aria-invalid={under18 || undefined}
-          aria-describedby={under18 ? `${id}-dob-error` : undefined}
+          {...invalidProps(fields, id, 'dob')}
           onChange={(e) => setDob(e.target.value)}
         />
-        {under18 ? (
-          <FieldError id={`${id}-dob-error`}>{t('kyc.personal.under18')}</FieldError>
-        ) : null}
+        <FieldMessage
+          fields={fields}
+          formId={id}
+          path="dob"
+          messages={{ UNDER_18: 'kyc.personal.under18' }}
+        />
       </div>
       <div>
         <Label htmlFor={`${id}-nat`}>{t('kyc.personal.nationality')}</Label>
         <Select
           id={`${id}-nat`}
+          {...invalidProps(fields, id, 'nationality')}
           required
           value={nationality}
           onChange={(e) => setNationality(e.target.value)}
@@ -107,11 +135,13 @@ export function PersonalForm({ saved }: { saved: Kyc['saved']['personal'] }) {
             </option>
           ))}
         </Select>
+        <FieldMessage fields={fields} formId={id} path="nationality" />
       </div>
       <div>
         <Label htmlFor={`${id}-occ`}>{t('kyc.personal.occupation')}</Label>
         <Select
           id={`${id}-occ`}
+          {...invalidProps(fields, id, 'occupation')}
           required
           value={occupation}
           onChange={(e) => setOccupation(e.target.value)}
@@ -123,11 +153,13 @@ export function PersonalForm({ saved }: { saved: Kyc['saved']['personal'] }) {
             </option>
           ))}
         </Select>
+        <FieldMessage fields={fields} formId={id} path="occupation" />
       </div>
       <div>
         <Label htmlFor={`${id}-emp`}>{t('kyc.personal.employmentStatus')}</Label>
         <Select
           id={`${id}-emp`}
+          {...invalidProps(fields, id, 'employmentStatus')}
           required
           value={employment}
           onChange={(e) => setEmployment(e.target.value)}
@@ -139,8 +171,9 @@ export function PersonalForm({ saved }: { saved: Kyc['saved']['personal'] }) {
             </option>
           ))}
         </Select>
+        <FieldMessage fields={fields} formId={id} path="employmentStatus" />
       </div>
-      {fields && !under18 ? <Alert tone="danger">{t('kyc.saveFailed')}</Alert> : null}
+      {unplaced ? <Alert tone="danger">{t('kyc.saveFailed')}</Alert> : null}
       <Button type="submit" className="w-full" disabled={saving}>
         {saving ? t('kyc.saving') : t('kyc.continue')}
       </Button>

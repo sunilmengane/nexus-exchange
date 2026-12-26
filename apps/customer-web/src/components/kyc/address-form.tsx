@@ -3,9 +3,9 @@
 // under `kyc.address_history_years` there, the previous address. The API decides (sending countries,
 // the years setting); the form asks for the previous address as soon as the date shows it's needed.
 import { t } from '@nexus/i18n';
-import { Alert, Button, FieldError, Input, Label, Select } from '@nexus/ui';
+import { Alert, Button, Input, Label, Select } from '@nexus/ui';
 import { useRouter } from 'next/navigation';
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
   ADDRESS_COUNTRIES,
   COUNTRIES,
@@ -14,7 +14,11 @@ import {
   type Kyc,
   type KycAddress,
 } from '../../lib/kyc/wizard';
-import { fieldCode, saveStep } from './save-step';
+import { FieldMessage } from './field-message';
+import { fieldCode, focusFirstInvalid, invalidProps, matches, saveStep } from './save-step';
+
+/** The fields this form can mark; a refusal of anything else gets the general message. */
+const PATHS = ['address', 'addressSince', 'previousAddress'];
 
 const EMPTY: KycAddress = { line1: '', line2: '', city: '', postcode: '', country: 'GB' };
 
@@ -23,13 +27,16 @@ function AddressFields({
   value,
   onChange,
   countries,
-  countryError,
+  prefix,
+  fields,
 }: {
   legend: string;
   value: KycAddress;
   onChange: (a: KycAddress) => void;
   countries: readonly string[];
-  countryError?: string | null;
+  /** The API's path of this address: `address` or `previousAddress`. */
+  prefix: 'address' | 'previousAddress';
+  fields: { path: string; code: string }[] | null;
 }) {
   const id = useId();
   const set = (k: keyof KycAddress) => (e: { target: { value: string } }) =>
@@ -41,55 +48,63 @@ function AddressFields({
         <Label htmlFor={`${id}-l1`}>{t('kyc.address.line1')}</Label>
         <Input
           id={`${id}-l1`}
+          {...invalidProps(fields, id, `${prefix}.line1`)}
           required
           maxLength={200}
           autoComplete="address-line1"
           value={value.line1}
           onChange={set('line1')}
         />
+        <FieldMessage fields={fields} formId={id} path={`${prefix}.line1`} />
       </div>
       <div>
         <Label htmlFor={`${id}-l2`}>{t('kyc.address.line2')}</Label>
         <Input
           id={`${id}-l2`}
+          {...invalidProps(fields, id, `${prefix}.line2`)}
           maxLength={200}
           autoComplete="address-line2"
           value={value.line2 ?? ''}
           onChange={set('line2')}
         />
+        <FieldMessage fields={fields} formId={id} path={`${prefix}.line2`} />
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <Label htmlFor={`${id}-city`}>{t('kyc.address.city')}</Label>
           <Input
             id={`${id}-city`}
+            {...invalidProps(fields, id, `${prefix}.city`)}
             required
             maxLength={100}
             autoComplete="address-level2"
             value={value.city}
             onChange={set('city')}
           />
+          <FieldMessage fields={fields} formId={id} path={`${prefix}.city`} />
         </div>
         <div>
           <Label htmlFor={`${id}-pc`}>{t('kyc.address.postcode')}</Label>
           <Input
             id={`${id}-pc`}
+            {...invalidProps(fields, id, `${prefix}.postcode`)}
             required
             maxLength={20}
             autoComplete="postal-code"
             value={value.postcode}
             onChange={set('postcode')}
           />
+          <FieldMessage fields={fields} formId={id} path={`${prefix}.postcode`} />
         </div>
       </div>
       <div>
         <Label htmlFor={`${id}-country`}>{t('kyc.address.country')}</Label>
         <Select
           id={`${id}-country`}
+          {...invalidProps(fields, id, `${prefix}.country`)}
           required
           value={value.country}
           onChange={set('country')}
-          aria-invalid={countryError ? true : undefined}
         >
           {countries.map((c) => (
             <option key={c} value={c}>
@@ -97,7 +112,12 @@ function AddressFields({
             </option>
           ))}
         </Select>
-        {countryError ? <FieldError>{countryError}</FieldError> : null}
+        <FieldMessage
+          fields={fields}
+          formId={id}
+          path={`${prefix}.country`}
+          messages={{ COUNTRY_NOT_SUPPORTED: 'kyc.address.countryNotSupported' }}
+        />
       </div>
     </fieldset>
   );
@@ -114,6 +134,7 @@ export function AddressForm({
 }) {
   const router = useRouter();
   const id = useId();
+  const form = useRef<HTMLFormElement>(null);
   const [address, setAddress] = useState<KycAddress>(saved?.address ?? EMPTY);
   const [since, setSince] = useState(saved?.addressSince ?? '');
   const [previous, setPrevious] = useState<KycAddress>(saved?.previousAddress ?? EMPTY);
@@ -137,19 +158,23 @@ export function AddressForm({
     else setFields(result.fields);
   }
 
-  const country = fields ? fieldCode(fields, 'address.country') : null;
-  const sinceCode = fields ? fieldCode(fields, 'addressSince') : null;
-  const known = country === 'COUNTRY_NOT_SUPPORTED' || sinceCode === 'IN_FUTURE';
+  useEffect(() => {
+    if (fields?.length) focusFirstInvalid(form.current);
+  }, [fields]);
+
+  // A refusal the form cannot point at a field (or the network) gets the general message; a
+  // previous address the API asks for (REQUIRED) opens its fields instead.
+  const unplaced =
+    fields !== null && !fields.some((f) => PATHS.some((path) => matches(f.path, path)));
   return (
-    <form onSubmit={onSubmit} className="space-y-6">
+    <form ref={form} onSubmit={onSubmit} className="space-y-6">
       <AddressFields
         legend={t('kyc.address.heading')}
         value={address}
         onChange={setAddress}
         countries={ADDRESS_COUNTRIES}
-        countryError={
-          country === 'COUNTRY_NOT_SUPPORTED' ? t('kyc.address.countryNotSupported') : null
-        }
+        prefix="address"
+        fields={fields}
       />
       <div>
         <Label htmlFor={`${id}-since`}>{t('kyc.address.since')}</Label>
@@ -159,9 +184,15 @@ export function AddressForm({
           required
           max={today}
           value={since}
+          {...invalidProps(fields, id, 'addressSince')}
           onChange={(e) => setSince(e.target.value)}
         />
-        {sinceCode === 'IN_FUTURE' ? <FieldError>{t('kyc.address.inFuture')}</FieldError> : null}
+        <FieldMessage
+          fields={fields}
+          formId={id}
+          path="addressSince"
+          messages={{ IN_FUTURE: 'kyc.address.inFuture' }}
+        />
       </div>
       {askPrevious ? (
         <div className="space-y-2">
@@ -173,10 +204,12 @@ export function AddressForm({
             value={previous}
             onChange={setPrevious}
             countries={COUNTRIES}
+            prefix="previousAddress"
+            fields={fields}
           />
         </div>
       ) : null}
-      {fields && !known && !askPrevious ? <Alert tone="danger">{t('kyc.saveFailed')}</Alert> : null}
+      {unplaced ? <Alert tone="danger">{t('kyc.saveFailed')}</Alert> : null}
       <Button type="submit" className="w-full" disabled={saving}>
         {saving ? t('kyc.saving') : t('kyc.continue')}
       </Button>

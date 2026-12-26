@@ -70,6 +70,8 @@ const overviewSchema = z
     ]),
     required: z.boolean(),
     canSend: z.boolean(),
+    /** `kyc.address_history_years`: below this at the current address, a previous one is asked. */
+    addressHistoryYears: z.number().int(),
     steps: z.array(
       z.object({ key: z.enum(['personal', 'address', 'purpose', 'identity']), done: z.boolean() }),
     ),
@@ -200,7 +202,8 @@ export function registerCustomerKycRoutes(app: OpenAPIHono<AppEnv>, deps?: Custo
     const view = await withTenant(d.db, ctx, async (trx) =>
       kycOverview(trx, await d.keyring.forTenant(trx, ctx.tenantId), ctx, customerId),
     );
-    return c.json(view, 200);
+    const addressHistoryYears = d.settings ? await d.settings.get('kyc.address_history_years') : 3;
+    return c.json({ ...view, addressHistoryYears }, 200);
   });
 
   const save = async (
