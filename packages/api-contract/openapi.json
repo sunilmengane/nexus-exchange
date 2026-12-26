@@ -2016,13 +2016,19 @@
               "string",
               "null"
             ]
+          },
+          "idleTimeoutMinutes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "BR-SE-01, C2-08: the website signs out after this many idle minutes (security.sesscust_web)"
           }
         },
         "required": [
           "id",
           "customerType",
           "firstName",
-          "displayName"
+          "displayName",
+          "idleTimeoutMinutes"
         ]
       },
       "CustomerLimits": {
@@ -2102,6 +2108,26 @@
           "limit",
           "used",
           "remaining"
+        ]
+      },
+      "CustomerSessionList": {
+        "type": "object",
+        "properties": {
+          "idleTimeoutMinutes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "BR-SE-01: website idle sign-out (security.sesscust_web)"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerSession"
+            }
+          }
+        },
+        "required": [
+          "idleTimeoutMinutes",
+          "data"
         ]
       },
       "Quote": {
@@ -7558,6 +7584,156 @@
           },
           "403": {
             "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/sessions": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Devices the customer is signed in on, and the idle sign-out time (C2-06, C2-08)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerSessionList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Log out everywhere, this device included (C2-06)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Every session ended"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/sessions/{id}": {
+      "delete": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Log one device out (C2-06)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ended"
+          },
+          "400": {
+            "description": "Invalid id",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
             "content": {
               "application/problem+json": {
                 "schema": {
