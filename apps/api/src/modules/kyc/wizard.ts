@@ -41,6 +41,12 @@ export type KycStepKey = 'personal' | 'address' | 'purpose';
 
 export interface KycOverview {
   readonly status: CustomerKycStatus;
+  /** C3-01: the personal ID check is this customer's next thing to do (the website sends them to it). */
+  readonly required: boolean;
+  /** The customer may send money (ACTIVE); otherwise Send is closed (M07). */
+  readonly canSend: boolean;
+  /** OQ-177: the ID check's photos are with the provider, its answer not in yet. */
+  readonly awaitingProvider: boolean;
   readonly steps: { key: KycStepKey | 'identity'; done: boolean }[];
   /** Information requests (C3-04) arrive with Task 10. */
   readonly tasks: { id: string; kind: string }[];
@@ -67,9 +73,40 @@ async function retryPending(trx: Transaction<unknown>, a: Applicant | null): Pro
   return rows[0]?.pending ?? false;
 }
 
-/** The SDK was opened at the provider, and no retry is waiting. */
-const identityDone = (a: Applicant | null, retry: boolean) =>
-  !!a && a.providerApplicantId !== null && !retry;
+/**
+ * The ID check is done once the provider has the photos and has answered for this attempt, not when
+ * the SDK merely opened: a customer who leaves mid-way resumes at the ID check (OQ-177). Read from
+ * `result_at`, which a customer's session may read (the result itself it may not, rule 12). No retry
+ * may be waiting.
+ */
+async function providerAnswered(trx: Transaction<unknown>, a: Applicant): Promise<boolean> {
+  const { rows } = await sql<{ answered: boolean }>`
+    select result_at is not null as answered from kyc.applicant where id = ${a.id}`.execute(trx);
+  return rows[0]?.answered ?? false;
+}
+
+async function identityDone(
+  trx: Transaction<unknown>,
+  a: Applicant | null,
+  retry: boolean,
+): Promise<boolean> {
+  if (!a || a.providerApplicantId === null || retry) return false;
+  return providerAnswered(trx, a);
+}
+
+/**
+ * The latest attempt is with the provider (an SDK token was issued for it, no answer yet, no retry
+ * waiting): the website resumes on the capture page and keeps asking, rather than start a new
+ * attempt (OQ-177).
+ */
+async function awaitingProvider(
+  trx: Transaction<unknown>,
+  a: Applicant | null,
+  retry: boolean,
+): Promise<boolean> {
+  if (!a || a.status !== 'IN_PROGRESS' || a.providerApplicantId === null || retry) return false;
+  return !(await providerAnswered(trx, a));
+}
 
 export async function kycOverview(
   trx: Transaction<unknown>,
@@ -79,19 +116,28 @@ export async function kycOverview(
 ): Promise<KycOverview> {
   const applicant = await applicantFor(trx, ctx, customerId);
   const saved = await kycProfile(trx, keys, customerId);
+  const facts = await customerKycFacts(trx, customerId);
+  if (!facts) throw new AppError('NOT_FOUND');
   const retry = await retryPending(trx, applicant);
-  // Only the status reaches the customer; the result only tells a pending retry apart.
-  const status = customerKycStatus(
-    applicant && { status: applicant.status, result: retry ? 'RED' : null },
-  );
+  // Only the status reaches the customer; the result only tells a pending retry apart. A customer
+  // verified before this wizard existed (no applicant, already ACTIVE) is APPROVED.
+  const status =
+    !applicant && facts.status === 'ACTIVE'
+      ? 'APPROVED'
+      : customerKycStatus(applicant && { status: applicant.status, result: retry ? 'RED' : null });
   const later = status !== 'NOT_STARTED' && status !== 'IN_PROGRESS' && status !== 'RETRY';
   return {
     status,
+    required:
+      facts.type === 'INDIVIDUAL' &&
+      (facts.status === 'REGISTERED' || facts.status === 'KYC_IN_PROGRESS'),
+    canSend: facts.status === 'ACTIVE',
+    awaitingProvider: await awaitingProvider(trx, applicant, retry),
     steps: [
       { key: 'personal', done: saved.personal !== null },
       { key: 'address', done: saved.address !== null },
       { key: 'purpose', done: saved.purpose !== null },
-      { key: 'identity', done: later || identityDone(applicant, retry) },
+      { key: 'identity', done: later || (await identityDone(trx, applicant, retry)) },
     ],
     tasks: [],
     saved,
@@ -229,7 +275,7 @@ export async function submitKyc(
   if (!applicant || applicant.status !== 'IN_PROGRESS') {
     throw new AppError('INVALID_STATE_TRANSITION');
   }
-  if (!identityDone(applicant, await retryPending(trx, applicant))) {
+  if (!(await identityDone(trx, applicant, await retryPending(trx, applicant)))) {
     invalid('step', 'IDENTITY_MISSING');
   }
   await moveApplicant(trx, ctx, applicant, 'SUBMITTED');

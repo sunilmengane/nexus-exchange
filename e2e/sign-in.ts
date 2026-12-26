@@ -56,14 +56,25 @@ export async function signInToConsole(
   await expect(page).not.toHaveURL(/\/login/);
 }
 
-export async function signInToWeb(page: Page, path = '/'): Promise<void> {
+export interface WebLogin {
+  readonly email: string;
+  readonly password: string;
+  readonly totpSecret: string;
+}
+
+/** The sample customer by default; C3-01's journeys sign in fresh customers from their factory. */
+export async function signInToWeb(
+  page: Page,
+  path = '/',
+  who: WebLogin = LOCAL_CUSTOMER,
+): Promise<void> {
   await page.goto(`${WEB}${path}`);
   await expect(page).toHaveURL(/\/login/);
-  await page.getByLabel('Email').fill(LOCAL_CUSTOMER.email);
-  await page.getByLabel('Password').fill(LOCAL_CUSTOMER.password);
+  await page.getByLabel('Email').fill(who.email);
+  await page.getByLabel('Password').fill(who.password);
   await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('heading', { name: 'Two-step sign-in' })).toBeVisible();
-  await page.getByLabel('6-digit code').fill(await freshCode(page, LOCAL_CUSTOMER.totpSecret));
+  await page.getByLabel('6-digit code').fill(await freshCode(page, who.totpSecret));
   await page.getByRole('button', { name: 'Confirm' }).click();
   await expect(page).not.toHaveURL(/\/login/);
 }

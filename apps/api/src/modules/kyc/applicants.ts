@@ -201,3 +201,21 @@ export async function registerWithProvider(
     return providerApplicantId;
   });
 }
+
+/**
+ * C3-01, mock mode only: what the mock ID provider needs to finish an applicant's check from its SDK
+ * page: our reference, and the attempt (one more than the results recorded, so a retry is a new
+ * provider event). Runs on the platform pool (the mock route has no customer session).
+ */
+export async function mockCompletionTarget(
+  trx: Transaction<unknown>,
+  providerApplicantId: string,
+): Promise<{ externalRef: string; attempt: string } | null> {
+  const { rows } = await sql<{ external_ref: string; results: number }>`
+    select a.external_ref,
+           (select count(*)::int from kyc.check c
+             where c.applicant_id = a.id and c.check_type = 'IDENTITY') as results
+    from kyc.applicant a where a.provider_applicant_id = ${providerApplicantId}`.execute(trx);
+  const r = rows[0];
+  return r ? { externalRef: r.external_ref, attempt: String(r.results + 1) } : null;
+}
