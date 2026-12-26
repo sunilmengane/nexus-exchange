@@ -238,9 +238,7 @@ export async function setKycTier(
 }
 
 export type DuplicateReferral =
-  | 'DUPLICATE_OF_BLOCKED'
-  | 'DUPLICATE_OF_EXITED'
-  | 'POSSIBLE_DUPLICATE_OF_EXITED';
+  'DUPLICATE_OF_BLOCKED' | 'DUPLICATE_OF_EXITED' | 'POSSIBLE_DUPLICATE_OF_EXITED';
 
 /**
  * BR-KYC-09 (minimal, OQ-107): links the customer to the one person_identity of their hashes,
