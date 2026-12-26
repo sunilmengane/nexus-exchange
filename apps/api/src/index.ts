@@ -40,9 +40,12 @@ import {
 } from './modules/platform-settings';
 import { createTenantFeatureReader, type TenantFeatureDb } from './modules/tenancy';
 import { envKeyProvider, tenantKeyring } from './security';
+import { requiredBffSecret } from './security/startup-secrets';
 import { assertJobSecrets, consumers } from './worker';
 
 const env = process.env;
+// OQ-158: no start on Vercel without the website's shared secret, nor anywhere with a short one.
+const bffSecret = requiredBffSecret(env);
 const db = env.DATABASE_URL ? createDatabase({ connectionString: env.DATABASE_URL }) : null;
 const platformDb = env.DATABASE_URL_PLATFORM
   ? createDatabase<unknown>({
@@ -391,7 +394,7 @@ function accountsOrNothing() {
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
   // OQ-148: the customer website's shared secret for X-Client-IP.
-  ...(env.BFF_SHARED_SECRET ? { bffSecret: env.BFF_SHARED_SECRET } : {}),
+  ...(bffSecret ? { bffSecret } : {}),
   healthChecks: db ? [databaseHealthCheck(db)] : [],
   ...(db && env.SUPABASE_URL && keyring
     ? {
@@ -495,7 +498,7 @@ const app = createApp({
     : {}),
   // C2-01: customer sign-up (alias logins, OQ-38; codes by email and SMS).
   ...(db ? signupOrNothing(db) : {}),
-  ...(db ? { publicLegal: { db } } : {}),
+  ...(db ? { publicLegal: { db, ...(settings ? { settings } : {}) } } : {}),
   // P13-01, P13-02: platform staff reconcile on the app_platform pool (OQ-63); sign-in is resolved on
   // the app_user pool like every other caller.
   ...(db && platformDb && verifyToken

@@ -12,8 +12,8 @@ export interface AuthMiddlewareOptions {
   /** Default '/login/two-step'. */
   readonly twoStepPath?: string;
   /**
-   * C2-05: pages anyone may open, signed in or not (forgot password). Whole path segments: '/a'
-   * covers '/a' and '/a/b', never '/ab'.
+   * Pages anyone may open, with or without a session (C2-01 sign-up, C2-05 forgot password). Whole
+   * path segments: '/a' covers '/a' and '/a/b', never '/ab' (`/signup` covers `/signup/two-step`).
    */
   readonly publicPaths?: readonly string[];
 }
@@ -52,7 +52,9 @@ export function createAuthMiddleware({
       return res;
     };
 
+    // Sign-up pages: open without a session, and with a password-only one while setting up two-step.
     if (isPublic(path)) return response;
+
     if (!user) {
       return path === loginPath
         ? response

@@ -2267,6 +2267,72 @@
           "bodyMd"
         ]
       },
+      "SignupOptions": {
+        "type": "object",
+        "properties": {
+          "sendingCountries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 2
+            }
+          },
+          "passwordMinLength": {
+            "type": "integer"
+          },
+          "resendSeconds": {
+            "type": "integer"
+          },
+          "terms": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "bodyMd": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "version",
+              "bodyMd"
+            ]
+          },
+          "privacy": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "bodyMd": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "version",
+              "bodyMd"
+            ]
+          }
+        },
+        "required": [
+          "sendingCountries",
+          "passwordMinLength",
+          "resendSeconds",
+          "terms",
+          "privacy"
+        ]
+      },
       "StepUpToken": {
         "type": "object",
         "properties": {
@@ -8025,6 +8091,49 @@
           },
           "404": {
             "description": "Unknown host, or no document of this type in force",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/public/signup-options": {
+      "get": {
+        "tags": [
+          "public"
+        ],
+        "summary": "What the sign-up page offers at the tenant of the given hostname",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 260,
+              "description": "Hostname the customer is on; the customer website passes it (default: Host)."
+            },
+            "required": false,
+            "description": "Hostname the customer is on; the customer website passes it (default: Host).",
+            "name": "x-tenant-host",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Countries a customer may live in, and the documents to accept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupOptions"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown host",
             "content": {
               "application/problem+json": {
                 "schema": {
