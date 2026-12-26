@@ -168,7 +168,8 @@ const LONDON_TIME = new Intl.DateTimeFormat('en-GB', {
 
 /** RFC 4180 quoting, and no cell a spreadsheet would run as a formula (OWASP CSV injection). */
 export function csvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  // A leading tab, CR or newline, or a first non-space character a spreadsheet reads as a formula.
+  const safe = /^[\t\r\n]|^ *[\t\r\n=+\-@|]/.test(value) ? `'${value}` : value;
   return `"${safe.replaceAll('"', '""')}"`;
 }
 
