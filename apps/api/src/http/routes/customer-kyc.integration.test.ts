@@ -240,6 +240,7 @@ beforeAll(async () => {
             cross join (values (${TENANT_A}::uuid), (${TENANT_B}::uuid)) t(id)
             where c.source_country = 'GB' and c.status = 'ACTIVE'`.execute(admin);
   app = createApp({
+    mockKyc: { platformDb: platform, kyc: port },
     customer: {
       db,
       keyring,
@@ -340,9 +341,9 @@ describe('C3-01 KYC wizard API', () => {
     screening = 'CLEAR';
     const p = await newPerson();
     const applicantId = await fillIn(p, 'Green');
+    await providerAnswers(p);
     await submit(p);
     expect((await overview(p)).status).toBe('VERIFYING');
-    await providerAnswers(p);
     await workerDecides(p);
     expect((await applicantOf(p)).status).toBe('AUTO_APPROVED');
     expect(await customer(p)).toMatchObject({ status: 'ACTIVE', kyc_tier: 'T1' });
@@ -364,8 +365,8 @@ describe('C3-01 KYC wizard API', () => {
     screening = 'POTENTIAL_MATCH';
     const p = await newPerson();
     await fillIn(p, 'Green');
-    await submit(p);
     await providerAnswers(p);
+    await submit(p);
     await workerDecides(p);
     screening = 'CLEAR';
     expect((await applicantOf(p)).status).toBe('PENDING_REVIEW');
@@ -386,8 +387,8 @@ describe('C3-01 KYC wizard API', () => {
   it('C3-01 AC4 the customer sees RETRY, never a provider label', async () => {
     const p = await newPerson();
     await fillIn(p, 'Red');
-    await submit(p);
     await providerAnswers(p);
+    await submit(p);
     await workerDecides(p);
     const res = await call(p, 'GET', '/v1/customer/kyc');
     const text = await res.text();
@@ -448,12 +449,12 @@ describe('C3-01 KYC wizard API', () => {
   it('BR-KYC-08 is checked again at decision: a residence no longer in a sending country goes to review', async () => {
     const p = await newPerson();
     await fillIn(p, 'Green');
+    await providerAnswers(p);
     await submit(p);
     // The residence changed after submit (e.g. a corrected address): no longer a sending country.
     await sql`update customer.customer set residence_country = 'FR' where id = ${p.customer}`.execute(
       admin,
     );
-    await providerAnswers(p);
     await workerDecides(p);
     expect((await applicantOf(p)).status).toBe('PENDING_REVIEW');
     expect((await customer(p))?.status).toBe('KYC_PENDING_REVIEW');
@@ -468,8 +469,8 @@ describe('C3-01 KYC wizard API', () => {
       [second, '1986-06-06'],
     ] as const) {
       await fillIn(p, 'Green', dob, `Doc${p.customer.slice(0, 6)}`);
-      await submit(p);
       await providerAnswers(p);
+      await submit(p);
       await workerDecides(p, doc);
     }
     const [a, b] = [await customer(first), await customer(second)];
@@ -484,8 +485,8 @@ describe('C3-01 KYC wizard API', () => {
     const lastName = `Twin${first.customer.slice(0, 6)}`;
     for (const p of [first, second]) {
       await fillIn(p, 'Green', '1991-01-11', lastName);
-      await submit(p);
       await providerAnswers(p);
+      await submit(p);
       // The mock gives each applicant its own document number.
       await workerDecides(p);
     }
@@ -501,14 +502,14 @@ describe('C3-01 KYC wizard API', () => {
     const again = await newPerson(TENANT_B);
     const lastName = `Near${exited.customer.slice(0, 6)}`;
     await fillIn(exited, 'Green', '1977-07-17', lastName);
-    await submit(exited);
     await providerAnswers(exited);
+    await submit(exited);
     await workerDecides(exited);
     await sql`update customer.customer set status = 'CLOSED_BY_COMPLIANCE'
               where id = ${exited.customer}`.execute(admin);
     await fillIn(again, 'Green', '1977-07-17', lastName);
-    await submit(again);
     await providerAnswers(again);
+    await submit(again);
     // The mock gives this applicant its own document number: two people, but the MLRO looks.
     await workerDecides(again);
     expect(await applicantOf(again)).toMatchObject({
@@ -525,15 +526,15 @@ describe('C3-01 KYC wizard API', () => {
     const again = await newPerson(TENANT_B);
     const lastName = `Blok${blocked.customer.slice(0, 6)}`;
     await fillIn(blocked, 'Green', '1976-06-16', lastName);
-    await submit(blocked);
     await providerAnswers(blocked);
+    await submit(blocked);
     await workerDecides(blocked);
     const person = (await customer(blocked))?.person_identity_id;
     await sql`update customer.person_identity set status = 'BLOCKED'
               where id = ${person ?? null}::uuid`.execute(admin);
     await fillIn(again, 'Green', '1976-06-16', lastName);
-    await submit(again);
     await providerAnswers(again);
+    await submit(again);
     await workerDecides(again);
     expect(await applicantOf(again)).toMatchObject({
       status: 'PENDING_REVIEW',
@@ -548,14 +549,14 @@ describe('C3-01 KYC wizard API', () => {
     const lastName = `Back${first.customer.slice(0, 6)}`;
     const doc = { country: 'GB', number: `B${String(randomInt(10_000_000, 99_999_999))}` };
     await fillIn(first, 'Green', '1982-02-12', lastName);
-    await submit(first);
     await providerAnswers(first);
+    await submit(first);
     await workerDecides(first, null);
     const person = (await customer(first))?.person_identity_id;
     expect((await identity(person))?.doc_number_hash).toBeNull();
     await fillIn(second, 'Green', '1982-02-12', lastName);
-    await submit(second);
     await providerAnswers(second);
+    await submit(second);
     await workerDecides(second, doc);
     expect((await customer(second))?.person_identity_id).toBe(person);
     expect((await identity(person))?.doc_number_hash).toMatch(/^[0-9a-f]{64}$/);
@@ -568,8 +569,8 @@ describe('C3-01 KYC wizard API', () => {
     await fillIn(first, 'Green', '1983-03-13', `Race${first.customer.slice(0, 6)}`);
     await fillIn(second, 'Green', '1984-04-14', `Race${second.customer.slice(0, 6)}`);
     for (const p of [first, second]) {
-      await submit(p);
       await providerAnswers(p);
+      await submit(p);
     }
     await Promise.all([workerDecides(first, doc), workerDecides(second, doc)]);
     const [a, b] = [await customer(first), await customer(second)];
@@ -582,8 +583,8 @@ describe('C3-01 KYC wizard API', () => {
     const again = await newPerson(TENANT_B);
     const lastName = `Exit${exited.customer.slice(0, 6)}`;
     await fillIn(exited, 'Green', '1979-09-09', lastName);
-    await submit(exited);
     await providerAnswers(exited);
+    await submit(exited);
     await workerDecides(exited);
     expect((await customer(exited))?.status).toBe('ACTIVE');
     // Exited by Compliance (the exit flow is P8; set here as test data).
@@ -591,8 +592,8 @@ describe('C3-01 KYC wizard API', () => {
               where id = ${exited.customer}`.execute(admin);
 
     await fillIn(again, 'Green', '1979-09-09', lastName);
-    await submit(again);
     await providerAnswers(again);
+    await submit(again);
     // The provider read no document number this time: name and date of birth decide (OQ-107).
     await workerDecides(again, null);
     const a = await applicantOf(again);
@@ -623,8 +624,8 @@ describe('C3-01 KYC wizard API', () => {
   it('every customer status change writes history and an outbox event', async () => {
     const p = await newPerson();
     await fillIn(p, 'Green');
-    await submit(p);
     await providerAnswers(p);
+    await submit(p);
     await workerDecides(p);
     const { rows } = await sql<{ event: string; from_status: string; to_status: string }>`
       select event, from_status, to_status from customer.customer_status_history
@@ -644,10 +645,62 @@ describe('C3-01 KYC wizard API', () => {
     expect(events).toEqual(rows.map((r) => r.event));
   });
 
+  it('C3-01 the ID check is done only once the provider has the photos, not when the SDK opens', async () => {
+    const p = await newPerson();
+    await fillIn(p, 'Green');
+    // The SDK token was issued, but the customer left before finishing (no provider result yet).
+    expect((await overview(p)).steps.find((s) => s.key === 'identity')?.done).toBe(false);
+    expect(await overview(p)).toMatchObject({ awaitingProvider: true });
+    const res = await call(p, 'POST', '/v1/customer/kyc/submit');
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(await res.json())).toContain('IDENTITY_MISSING');
+    await providerAnswers(p);
+    expect((await overview(p)).steps.find((s) => s.key === 'identity')?.done).toBe(true);
+    expect(await overview(p)).toMatchObject({ awaitingProvider: false });
+  });
+
+  it('C3-01 the overview carries the address history years', async () => {
+    const p = await newPerson();
+    expect(await overview(p)).toMatchObject({ addressHistoryYears: 3 });
+  });
+
+  it('C3-01 the website is told whether the ID check comes next and whether Send is open', async () => {
+    const p = await newPerson();
+    expect(await overview(p)).toMatchObject({
+      status: 'NOT_STARTED',
+      required: true,
+      canSend: false,
+    });
+    // Verified before the wizard existed: no applicant, already ACTIVE.
+    await sql`update customer.customer set status = 'ACTIVE' where id = ${p.customer}`.execute(
+      admin,
+    );
+    expect(await overview(p)).toMatchObject({ status: 'APPROVED', required: false, canSend: true });
+  });
+
+  it('C3-01 the mock SDK page finishes the check with its SDK token (mock mode only)', async () => {
+    const p = await newPerson();
+    await call(p, 'PUT', '/v1/customer/kyc/steps/personal', personal('Green'));
+    const { token } = (await (await call(p, 'POST', '/v1/customer/kyc/sdk-token')).json()) as {
+      token: string;
+    };
+    const done = (body: unknown) =>
+      app.request('/v1/internal/mocks/kyc/complete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    expect((await done({ token: `${token}x` })).status).toBe(404);
+    const res = await done({ token });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: 1, duplicates: 0 });
+  });
+
   it('401 without a token; the steps refuse a submitted customer', async () => {
     expect((await app.request('/v1/customer/kyc')).status).toBe(401);
     const p = await newPerson();
     await fillIn(p, 'Green');
+    await providerAnswers(p);
     await submit(p);
     expect((await call(p, 'PUT', '/v1/customer/kyc/steps/purpose', purpose)).status).toBe(409);
   });

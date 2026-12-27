@@ -2473,6 +2473,18 @@
               "REJECTED"
             ]
           },
+          "required": {
+            "type": "boolean"
+          },
+          "canSend": {
+            "type": "boolean"
+          },
+          "addressHistoryYears": {
+            "type": "integer"
+          },
+          "awaitingProvider": {
+            "type": "boolean"
+          },
           "steps": {
             "type": "array",
             "items": {
@@ -2538,6 +2550,10 @@
         },
         "required": [
           "status",
+          "required",
+          "canSend",
+          "addressHistoryYears",
+          "awaitingProvider",
           "steps",
           "tasks",
           "saved"

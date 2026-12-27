@@ -8,7 +8,8 @@
     "start": "tsx --env-file-if-exists=.env.local src/server.ts",
     "api:generate": "tsx scripts/generate-contract.ts",
     "typecheck": "tsc --noEmit",
-    "seed:sample": "tsx --env-file-if-exists=.env.local scripts/seed-sample-customers.ts"
+    "seed:sample": "tsx --env-file-if-exists=.env.local scripts/seed-sample-customers.ts",
+    "e2e:kyc-customer": "tsx --env-file-if-exists=.env.local scripts/e2e-kyc-customer.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.11",
