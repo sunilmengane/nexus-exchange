@@ -19,7 +19,7 @@ import {
   decideReview,
   getReview,
   listReviews,
-  reviewChecks,
+  reviewDocumentIds,
   type Reviewer,
 } from '../../modules/kyc';
 import type { SettingsService } from '../../modules/platform-settings';
@@ -267,8 +267,8 @@ export function registerPlatformKycReviewRoutes(
     const shown = await withPlatform(s.d.db, s.who, async (trx) => {
       const item = await getReview(trx, id, { sla, now: s.now });
       if (!item) return null;
-      const checks = await reviewChecks(trx, id);
-      if (!checks.some((k) => k.documentId === documentId)) return null;
+      // Only this applicant's documents: its checks' images and its task uploads (C3-04).
+      if (!(await reviewDocumentIds(trx, id)).includes(documentId)) return null;
       const out = await viewDocument(
         trx,
         s.on(item.tenantId),

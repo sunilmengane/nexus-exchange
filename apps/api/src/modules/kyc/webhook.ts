@@ -232,7 +232,8 @@ export async function onKycEvent(
     const result = event.answer;
     // Review Focus 3, on the status alone: decided (or waiting for a person). A reviewer's earlier
     // step (reviewed_by) does not close an applicant sent back for more information; while
-    // INFO_REQUESTED the answer is stored and decided at resubmit (OQ-215).
+    // INFO_REQUESTED the answer is stored, and at resubmit the decision screens and links it, then
+    // leaves it to a person (OQ-224: a case a person has looked at is never decided automatically).
     if (!acceptsProviderResult(applicant.status)) {
       // Kept in provider_event, nothing else.
       await finish(null);

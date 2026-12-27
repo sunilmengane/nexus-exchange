@@ -1,12 +1,16 @@
-// story: P9-04 · screen: /profile/limits (23 §2; read-only part, raising a limit is C3-02)
+// story: P9-04, C3-02 · screen: /profile/limits (23 §2)
 // Server component: the customer's tier and limits from GET /v1/me/limits (06 §6.1). What is sent
-// counts every account of the same person (BR-KYC-01). Design tokens and i18n keys only (rule 14).
+// counts every account of the same person (BR-KYC-01). C3-02: what the next tier needs and a "Raise
+// my limit" button, or how the open request stands (never a reason, rule 12). Design tokens and
+// i18n keys only (rule 14).
 import { formatMoney, type Money } from '@nexus/core';
 import { t } from '@nexus/i18n';
-import { Alert, Card, CardTitle, PageHeader } from '@nexus/ui';
+import { Alert, Button, Card, CardTitle, PageHeader, buttonVariants } from '@nexus/ui';
+import Link from 'next/link';
 import type { Metadata } from 'next';
 import { getLimits } from '../../../../lib/api/account-source';
 import type { Limits } from '../../../../lib/api/schemas';
+import { askForUpgrade } from './actions';
 
 export const metadata: Metadata = { title: t('limits.title') };
 export const dynamic = 'force-dynamic';
@@ -58,8 +62,67 @@ function WindowCard({
   );
 }
 
-export default async function LimitsPage() {
+function UpgradeCard({ upgrade, failed }: { upgrade: Limits['upgrade']; failed: boolean }) {
+  const { nextTier, requirements, request } = upgrade;
+  if (!request && !nextTier)
+    return <p className="text-muted-foreground text-sm">{t('limits.raise')}</p>;
+  return (
+    <Card>
+      <section aria-labelledby="limits-upgrade">
+        <CardTitle id="limits-upgrade" className="text-base">
+          {t('limits.upgrade.title')}
+        </CardTitle>
+        {request?.status === 'UNDER_REVIEW' ? (
+          <p className="mt-2 text-sm">{t('limits.upgrade.underReview')}</p>
+        ) : request ? (
+          <>
+            <p className="mt-2 text-sm">{t('limits.upgrade.documentsNeeded')}</p>
+            <Link href="/profile/documents" className={buttonVariants({ className: 'mt-3' })}>
+              {t('limits.upgrade.sendDocuments')}
+            </Link>
+          </>
+        ) : nextTier ? (
+          <>
+            <p className="mt-2 text-sm">
+              {t('limits.upgrade.body', { tier: tierLabel(nextTier) })}
+            </p>
+            {requirements.length > 0 ? (
+              <>
+                <p className="text-muted-foreground mt-2 text-sm">{t('limits.upgrade.needs')}</p>
+                <ul className="mt-1 list-disc pl-5 text-sm">
+                  {requirements.map((doc) => (
+                    <li key={doc}>{t(`kycDocs.doc.${doc}`)}</li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p className="text-muted-foreground mt-2 text-sm">
+                {t('limits.upgrade.noDocuments')}
+              </p>
+            )}
+            {failed ? (
+              <Alert tone="warning" className="mt-3">
+                {t('limits.upgrade.notStarted')}
+              </Alert>
+            ) : null}
+            <form action={askForUpgrade} className="mt-3">
+              <input type="hidden" name="targetTier" value={nextTier} />
+              <Button type="submit">{t('limits.upgrade.ask')}</Button>
+            </form>
+          </>
+        ) : null}
+      </section>
+    </Card>
+  );
+}
+
+export default async function LimitsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ upgrade?: string }>;
+}) {
   const limits = await getLimits();
+  const failed = (await searchParams).upgrade === 'failed';
   const cannotSend = limits.perTransfer.minor === 0n;
   return (
     <>
@@ -89,7 +152,7 @@ export default async function LimitsPage() {
           <WindowCard id="limits-30" title={t('limits.rolling30')} window={limits.rolling30} />
           <WindowCard id="limits-365" title={t('limits.rolling365')} window={limits.rolling365} />
         </div>
-        <p className="text-muted-foreground text-sm">{t('limits.raise')}</p>
+        <UpgradeCard upgrade={limits.upgrade} failed={failed} />
       </div>
     </>
   );

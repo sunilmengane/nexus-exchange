@@ -6,7 +6,8 @@
 //      so problems show at once. A new document, or a new version of an existing one (never an
 //      overwrite, BR-DOC-01), is recorded UPLOADED and a short-lived signed URL into `quarantine`
 //      returned (storage port, rule 9).
-//   2. completeUpload: the stored object must be there with the declared size; then UPLOADED ->
+//   2. completeUpload: the stored object must be there with the declared size and type (its magic
+//      bytes, C3-04); then UPLOADED ->
 //      SCANNING -> scan (port) -> clean: moved to `documents`, PENDING_REVIEW; infected: INFECTED ->
 //      REJECTED and the file stays in quarantine (24 h lifecycle). Each move through the state
 //      machine with an outbox event (rule 3). No transaction waits on a provider: `run` opens a
@@ -17,6 +18,7 @@ import {
   AppError,
   checkUpload,
   documentTransition,
+  fileTypeMatches,
   newVersionAllowed,
   type DocumentStatus,
 } from '@nexus/core';
@@ -231,6 +233,86 @@ export async function recordUpload(
   return { documentId, version, path };
 }
 
+/**
+ * C3-04 · Step 1 again for the same file (a retry, a second tap) while its document has not been
+ * scanned yet (still UPLOADED): the same document and version are used again, so asking twice
+ * never leaves an unused document behind. Versions never change (BR-DOC-01), so another file (a
+ * different name, size or type) is null: the caller records a new document. The caller signs a new
+ * URL for the returned path.
+ */
+export async function reissueUpload(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  meta: AuditRequestMeta,
+  req: UploadRequest & { readonly documentId: string },
+  today: string,
+): Promise<{ documentId: string; version: number; path: string } | null> {
+  const types = await docTypes(trx, req.ownerType);
+  const type = types.find((t) => t.key === req.docType);
+  if (!type) {
+    throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'docType', code: 'UNKNOWN' }] });
+  }
+  const problems = checkUpload(type, req, today);
+  if (problems.length > 0) {
+    throw new AppError('DOCUMENT_REJECTED', {
+      fields: problems.map((code) => ({ path: 'file', code })),
+    });
+  }
+  const { rows } = await sql<{ current_version: number; version: number; storage_path: string }>`
+    select d.current_version, d.version, v.storage_path from document.document d
+    join document.document_version v on v.document_id = d.id and v.version = d.current_version
+    where d.id = ${req.documentId} and d.owner_type = ${req.ownerType}
+      and d.owner_id = ${req.ownerId} and d.doc_type = ${req.docType} and d.status = 'UPLOADED'
+      and v.file_name = ${req.fileName} and v.size_bytes = ${req.sizeBytes} and v.mime = ${req.mime}
+    for update of d`.execute(trx);
+  const doc = rows[0];
+  if (!doc) return null; // scanned already, or another file: a new document is needed
+  await sql`
+    update document.document set issued_on = ${req.issuedOn}, expires_at = ${req.expiresOn},
+      version = version + 1
+    where id = ${req.documentId} and version = ${doc.version}`.execute(trx);
+  await recordAudit(trx as Transaction<AuditDb>, ctx, meta, {
+    action: 'document.upload.request',
+    targetType: 'document',
+    targetId: req.documentId,
+    after: {
+      docType: req.docType,
+      version: doc.current_version,
+      sizeBytes: req.sizeBytes,
+      mime: req.mime,
+      reissued: true,
+    },
+  });
+  return { documentId: req.documentId, version: doc.current_version, path: doc.storage_path };
+}
+
+/**
+ * C3-04 (OQ-230): a document whose file was never uploaded (still UPLOADED), replaced by another
+ * file for the same purpose, is SUPERSEDED, so it does not stay UPLOADED for good. A file already
+ * being scanned, or scanned, is left as it is. True when it was superseded.
+ */
+export async function supersedeUnscanned(
+  trx: Transaction<unknown>,
+  ctx: TenantContext,
+  meta: AuditRequestMeta,
+  owner: { ownerType: OwnerType; ownerId: string },
+  documentId: string,
+): Promise<boolean> {
+  const { rows } = await sql<{ id: string }>`
+    update document.document set status = 'SUPERSEDED', version = version + 1
+    where id = ${documentId} and owner_type = ${owner.ownerType} and owner_id = ${owner.ownerId}
+      and status = 'UPLOADED'
+    returning id`.execute(trx);
+  if (!rows[0]) return false;
+  await recordAudit(trx as Transaction<AuditDb>, ctx, meta, {
+    action: 'document.supersede',
+    targetType: 'document',
+    targetId: documentId,
+    after: { status: 'SUPERSEDED', reason: 'REPLACED_BEFORE_UPLOAD' },
+  });
+  return true;
+}
+
 type Run = <T>(fn: (trx: Transaction<unknown>) => Promise<T>) => Promise<T>;
 
 /** Step 1 with its signed URL (issued after the transaction). */
@@ -320,6 +402,12 @@ export async function completeUpload(
     if (stored.sizeBytes !== before.size_bytes) {
       throw new AppError('DOCUMENT_REJECTED', {
         fields: [{ path: 'file', code: 'SIZE_MISMATCH' }],
+      });
+    }
+    // C3-04: the file must be the type it was declared as (its magic bytes), never only its name.
+    if (!fileTypeMatches(before.mime, stored.head)) {
+      throw new AppError('DOCUMENT_REJECTED', {
+        fields: [{ path: 'file', code: 'TYPE_MISMATCH' }],
       });
     }
     await run(async (trx) => {

@@ -40,6 +40,22 @@ describe('KycDecisionForm (T4-01)', () => {
     expect(screen.queryByLabelText('What to ask the customer for')).toBeNull();
   });
 
+  it('C3-04 offers no request for more when the item lists no template', () => {
+    render(
+      <KycDecisionForm
+        applicantId={ID}
+        actions={['APPROVE', 'REQUEST_INFO']}
+        tiers={TIERS}
+        reasons={REASONS}
+        templates={[]}
+        action={ok}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Ask for more' })).toBeNull();
+    expect(screen.queryByLabelText('What to ask the customer for')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy();
+  });
+
   it('draws nothing when the API offers nothing (an item that is the MLRO’s)', () => {
     const { container } = render(form([]));
     expect(container.textContent).toBe('');

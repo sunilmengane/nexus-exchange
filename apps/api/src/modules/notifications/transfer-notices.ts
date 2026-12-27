@@ -79,6 +79,21 @@ export function renderTransferNotice(
  *  run that crashed has run out; a send call times out well inside it. */
 export const NOTICE_CLAIM_SECONDS = 100;
 
+/** One event's message to one person, already rendered per channel (any notice kind). */
+export interface NoticeInput {
+  readonly tenantId: string;
+  /** The outbox event the message is for (dedupe key with channel and person). */
+  readonly eventId: string;
+  readonly aggregateId: string;
+  /** The template, e.g. transfer.paymentReceived (notify.message.event_key). */
+  readonly eventKey: string;
+  readonly brand: string;
+  readonly person: TransferNoticeInput['person'];
+  /** The channels to use (settings and a phone number already checked). */
+  readonly channels: readonly NoticeChannel[];
+  readonly render: (channel: NoticeChannel) => { subject: string; text: string };
+}
+
 /**
  * Records the messages of one event (once per channel and person), then claims those not sent yet
  * (QUEUED, or SENDING whose claim ran out) under a fresh token and returns them rendered, for the
@@ -86,20 +101,17 @@ export const NOTICE_CLAIM_SECONDS = 100;
  * person is still open under another run's live claim: the event is not done, so the worker fails
  * the run and the queue brings the event back (rules 5, 6).
  */
-export async function queueTransferNotices(
+export async function queueNotices(
   trx: Transaction<unknown>,
-  input: TransferNoticeInput,
+  input: NoticeInput,
 ): Promise<{ pending: PendingNotice[]; claimedElsewhere: boolean }> {
   const { person } = input;
-  const channels = NOTICE_CHANNELS[input.kind].filter(
-    (c) => input.channelsOn[c] && (c === 'EMAIL' || person.phone !== null),
-  );
-  for (const channel of channels) {
+  for (const channel of input.channels) {
     await sql`
       insert into notify.message (tenant_id, recipient_user_id, event_key, channel, source_event_id,
         aggregate_id)
-      values (${input.tenantId}::uuid, ${person.accountId}::uuid, ${`transfer.${input.kind}`},
-        ${channel}, ${input.eventId}::uuid, ${input.transferId})
+      values (${input.tenantId}::uuid, ${person.accountId}::uuid, ${input.eventKey},
+        ${channel}, ${input.eventId}::uuid, ${input.aggregateId})
       on conflict (source_event_id, channel, recipient_user_id) do nothing`.execute(trx);
   }
   const token = randomUUID();
@@ -119,7 +131,7 @@ export async function queueTransferNotices(
       and claim_token is distinct from ${token}::uuid
     limit 1`.execute(trx);
   const pending = rows.map(({ id, channel }): PendingNotice => {
-    const copy = renderTransferNotice(input.kind, channel, input);
+    const copy = input.render(channel);
     const reference = `notify-${id}`;
     return channel === 'EMAIL'
       ? {
@@ -131,7 +143,7 @@ export async function queueTransferNotices(
             fromName: input.brand,
             subject: copy.subject,
             text: copy.text,
-            tag: `transfer.${input.kind}`,
+            tag: input.eventKey,
             reference,
           },
         }
@@ -148,6 +160,26 @@ export async function queueTransferNotices(
         };
   });
   return { pending, claimedElsewhere: open.rows.length > 0 };
+}
+
+/** A transfer's messages (17 §1): the channels of its kind that are on and reachable. */
+export function queueTransferNotices(
+  trx: Transaction<unknown>,
+  input: TransferNoticeInput,
+): Promise<{ pending: PendingNotice[]; claimedElsewhere: boolean }> {
+  const { person } = input;
+  return queueNotices(trx, {
+    tenantId: input.tenantId,
+    eventId: input.eventId,
+    aggregateId: input.transferId,
+    eventKey: `transfer.${input.kind}`,
+    brand: input.brand,
+    person,
+    channels: NOTICE_CHANNELS[input.kind].filter(
+      (c) => input.channelsOn[c] && (c === 'EMAIL' || person.phone !== null),
+    ),
+    render: (channel) => renderTransferNotice(input.kind, channel, input),
+  });
 }
 
 /** The provider took the message. Only the run holding the claim marks it; false when it no longer

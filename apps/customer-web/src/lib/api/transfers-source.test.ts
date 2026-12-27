@@ -131,8 +131,11 @@ describe('account source', () => {
       rolling30: { cap: money('500000'), used: money('5000'), remaining: money('495000') },
       rolling365: { cap: money('10000000'), used: money('5000'), remaining: money('9995000') },
       atoCap: null,
+      upgrade: { nextTier: 'T3', requirements: ['PROOF_OF_ADDRESS'], request: null },
     });
-    expect((await getLimits()).remaining).toEqual({ minor: 495000n, currency: 'GBP' });
+    const limits = await getLimits();
+    expect(limits.remaining).toEqual({ minor: 495000n, currency: 'GBP' });
+    expect(limits.upgrade.nextTier).toBe('T3');
 
     answer({
       data: [

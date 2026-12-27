@@ -1,12 +1,13 @@
 'use client';
 // story: C3-01 · step 6 of 6 · Every answer, with an edit link per section, then submit
-// (POST /api/kyc/submit); the waiting page follows.
+// (POST /api/kyc/submit); the waiting page follows. C3-04: the open tasks are linked (OQ-226).
 import { formatShortDate, t } from '@nexus/i18n';
 import { Alert, Button } from '@nexus/ui';
 import NextLink from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 import { optionLabel, type Kyc, type KycAddress } from '../../lib/kyc/wizard';
+import { KycTasksBanner } from './tasks-banner';
 
 const oneLine = (a: KycAddress) =>
   [a.line1, a.line2, a.city, a.postcode, t(optionLabel('country', a.country))]
@@ -46,6 +47,8 @@ export function KycReview({ kyc }: { kyc: Kyc }) {
   const [failed, setFailed] = useState(false);
   const { personal, address, purpose } = kyc.saved;
   const identity = kyc.steps.find((s) => s.key === 'identity')?.done ?? false;
+  // C3-04: a document asked for is sent on /profile/documents; sending it submits again by itself.
+  const uploadsOpen = kyc.tasks.some((task) => task.kind === 'UPLOAD');
 
   async function submit() {
     setBusy(true);
@@ -58,6 +61,7 @@ export function KycReview({ kyc }: { kyc: Kyc }) {
 
   return (
     <div className="space-y-4">
+      <KycTasksBanner tasks={kyc.tasks} />
       <Section title={t('kyc.review.personal')} step="personal">
         {personal ? (
           <>
@@ -120,14 +124,16 @@ export function KycReview({ kyc }: { kyc: Kyc }) {
         ) : null}
       </Section>
       {failed ? <Alert tone="danger">{t('kyc.review.submitFailed')}</Alert> : null}
-      <Button
-        type="button"
-        className="w-full"
-        onClick={() => void submit()}
-        disabled={busy || !personal || !address || !purpose || !identity}
-      >
-        {t('kyc.review.submit')}
-      </Button>
+      {uploadsOpen ? null : (
+        <Button
+          type="button"
+          className="w-full"
+          onClick={() => void submit()}
+          disabled={busy || !personal || !address || !purpose || !identity}
+        >
+          {t('kyc.review.submit')}
+        </Button>
+      )}
     </div>
   );
 }

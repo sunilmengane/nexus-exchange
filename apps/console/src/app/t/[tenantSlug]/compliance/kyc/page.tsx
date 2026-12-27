@@ -7,11 +7,7 @@ import { t } from '@nexus/i18n';
 import { Alert, Card, EmptyState, PageHeader } from '@nexus/ui';
 import type { Metadata } from 'next';
 import { KycQueue, KycReviewDetail } from '../../../../../components/compliance/kyc-review';
-import {
-  KYC_INFO_TEMPLATES,
-  KYC_REJECT_REASONS,
-  kycReviewSource,
-} from '../../../../../lib/api/kyc-review-source';
+import { KYC_REJECT_REASONS, kycReviewSource } from '../../../../../lib/api/kyc-review-source';
 import { decideKyc, openKycDocument, verifyKycCode } from './actions';
 
 export const metadata: Metadata = { title: t('console.kyc.title') };
@@ -61,7 +57,7 @@ export default async function TenantKycReviewPage({
             now={now}
             tiers={FIRST_LINE_TIERS}
             reasons={KYC_REJECT_REASONS}
-            templates={KYC_INFO_TEMPLATES}
+            templates={detail.infoTemplates}
             decide={decideKyc}
             verifyCode={verifyKycCode}
             openDocument={openKycDocument.bind(null, detail.id)}

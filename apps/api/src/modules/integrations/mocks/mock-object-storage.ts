@@ -69,6 +69,7 @@ export function mockObjectStorage(
       return {
         sizeBytes: body.byteLength,
         sha256: createHash('sha256').update(body).digest('hex'),
+        head: new Uint8Array(body.subarray(0, 16)),
       };
     },
     async move({ from, to, path }) {

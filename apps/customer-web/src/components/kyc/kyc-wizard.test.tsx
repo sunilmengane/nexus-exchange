@@ -152,6 +152,28 @@ describe('C3-01 KYC wizard screens', () => {
     );
   });
 
+  it('C3-04 with a document asked for, the review links to it and does not submit', () => {
+    render(
+      <KycReview
+        kyc={{
+          ...KYC,
+          status: 'UNDER_REVIEW',
+          tasks: [
+            {
+              id: 'f0000000-0000-4000-8000-000000000001',
+              kind: 'UPLOAD',
+              docType: 'PROOF_OF_ADDRESS',
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByRole('link', { name: 'Send documents' }).getAttribute('href')).toBe(
+      '/profile/documents',
+    );
+    expect(screen.queryByRole('button', { name: /submit/i })).toBeNull();
+  });
+
   it('the review submits, then waits on the Verifying page', async () => {
     const user = userEvent.setup();
     render(<KycReview kyc={KYC} />);

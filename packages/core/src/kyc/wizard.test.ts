@@ -55,6 +55,15 @@ describe('C3-01 KYC wizard rules', () => {
     ...over,
   });
 
+  it('C3-04 a case a person asked about is never decided automatically, even Green or Red', () => {
+    const REVIEW = { applicant: 'PENDING_REVIEW', customer: 'KYC_PENDING_REVIEW' };
+    expect(decideKyc(facts({ personDecides: true }))).toEqual(REVIEW);
+    expect(decideKyc(facts({ personDecides: true, answer: 'RED' }))).toEqual(REVIEW);
+    expect(decideKyc(facts({ personDecides: true, answer: 'RED', failedAttempts: 3 }))).toEqual(
+      REVIEW,
+    );
+  });
+
   it('BR-KYC-06 Green + clear screening + LOW risk + kyc.auto is approved at once', () => {
     expect(decideKyc(facts())).toEqual({ applicant: 'AUTO_APPROVED', customer: 'ACTIVE' });
   });

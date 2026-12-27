@@ -50,6 +50,11 @@ export const kycItemSchema = z.object({
   /** The tenant's names could not be read: the name is empty (T4-01 review fix). */
   nameUnavailable: z.boolean().default(false),
   actions: z.array(z.enum(KYC_DECISIONS)),
+  /** C3-02: a request to raise a limit (at targetTier) or the onboarding ID check. */
+  kind: z.enum(['ONBOARDING', 'TIER_UPGRADE']).default('ONBOARDING'),
+  targetTier: z.enum(['T2', 'T3']).nullable().default(null),
+  /** The information requests REQUEST_INFO may make here, as the API lists them (rule 14): none if absent. */
+  infoTemplates: z.array(z.enum(KYC_INFO_TEMPLATES)).default([]),
 });
 export type KycItem = z.infer<typeof kycItemSchema>;
 

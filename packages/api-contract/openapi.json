@@ -1269,6 +1269,25 @@
           "status": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ONBOARDING",
+              "TIER_UPGRADE"
+            ],
+            "description": "C3-02: a request to raise a limit, at targetTier"
+          },
+          "targetTier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "T2",
+              "T3",
+              null
+            ]
+          },
           "level": {
             "type": "string",
             "enum": [
@@ -1341,6 +1360,19 @@
               ]
             },
             "description": "What the caller may decide now (rule 14)."
+          },
+          "infoTemplates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "kyc.info.clearer_document",
+                "kyc.info.other_document",
+                "kyc.info.new_selfie",
+                "kyc.info.proof_of_address"
+              ]
+            },
+            "description": "The information requests REQUEST_INFO may make on this item (an upgrade: uploads only)."
           }
         },
         "required": [
@@ -1349,6 +1381,8 @@
           "customerId",
           "customerName",
           "status",
+          "kind",
+          "targetTier",
           "level",
           "pendingSince",
           "slaDueAt",
@@ -1359,7 +1393,8 @@
           "mlroReferral",
           "escalated",
           "nameUnavailable",
-          "actions"
+          "actions",
+          "infoTemplates"
         ]
       },
       "KycReviewDetail": {
@@ -1428,6 +1463,54 @@
                   ]
                 }
               },
+              "tasks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "UPLOAD",
+                        "ID_CHECK"
+                      ]
+                    },
+                    "docType": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "OPEN",
+                        "DONE",
+                        "CANCELLED"
+                      ]
+                    },
+                    "documentId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "docType",
+                    "status",
+                    "documentId",
+                    "at"
+                  ]
+                },
+                "description": "C3-04: what the customer was asked for, and what they sent"
+              },
               "events": {
                 "type": "array",
                 "items": {
@@ -1488,6 +1571,7 @@
             "required": [
               "customer",
               "checks",
+              "tasks",
               "events"
             ]
           }
@@ -2519,12 +2603,29 @@
                   "format": "uuid"
                 },
                 "kind": {
-                  "type": "string"
+                  "type": "string",
+                  "enum": [
+                    "UPLOAD",
+                    "ID_CHECK"
+                  ],
+                  "description": "UPLOAD: send the document; ID_CHECK: do the ID check again, then submit"
+                },
+                "docType": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "PROOF_OF_ADDRESS",
+                    "PROOF_OF_INCOME",
+                    null
+                  ]
                 }
               },
               "required": [
                 "id",
-                "kind"
+                "kind",
+                "docType"
               ]
             }
           },
@@ -2719,6 +2820,80 @@
         "required": [
           "token",
           "expiresAt"
+        ]
+      },
+      "KycTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "UPLOAD",
+              "ID_CHECK"
+            ],
+            "description": "UPLOAD: send the document; ID_CHECK: do the ID check again, then submit"
+          },
+          "docType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "PROOF_OF_ADDRESS",
+              "PROOF_OF_INCOME",
+              null
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "DONE",
+              "CANCELLED"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "docType",
+          "status",
+          "createdAt"
+        ]
+      },
+      "KycUpgradeRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "DOCUMENTS_NEEDED",
+              "UNDER_REVIEW"
+            ]
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KycTask"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "tasks"
         ]
       },
       "CustomerSession": {
@@ -3217,6 +3392,9 @@
               "currency"
             ],
             "description": "A lower cap for a while after a password reset (BR-AML-16)"
+          },
+          "upgrade": {
+            "$ref": "#/components/schemas/CustomerLimitUpgrade"
           }
         },
         "required": [
@@ -3228,7 +3406,58 @@
           "perTransfer",
           "rolling30",
           "rolling365",
-          "atoCap"
+          "atoCap",
+          "upgrade"
+        ]
+      },
+      "CustomerLimitUpgrade": {
+        "type": "object",
+        "properties": {
+          "nextTier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "T2",
+              "T3",
+              null
+            ],
+            "description": "null: not verified yet, or at the top tier"
+          },
+          "requirements": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "PROOF_OF_ADDRESS",
+                "PROOF_OF_INCOME"
+              ]
+            }
+          },
+          "request": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "DOCUMENTS_NEEDED",
+                  "UNDER_REVIEW"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          }
+        },
+        "required": [
+          "nextTier",
+          "requirements",
+          "request"
         ]
       },
       "CustomerSessionList": {
@@ -9282,7 +9511,7 @@
             "description": "Submitted"
           },
           "400": {
-            "description": "VALIDATION_FAILED (a step is missing)",
+            "description": "VALIDATION_FAILED (a step is missing; step: TASKS_OPEN, IDENTITY_MISSING)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9313,6 +9542,493 @@
           },
           "409": {
             "description": "INVALID_STATE_TRANSITION",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/kyc/tasks": {
+      "get": {
+        "tags": [
+          "customer"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "What the customer is asked to send or do (C3-04)",
+        "responses": {
+          "200": {
+            "description": "Open tasks, oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/KycTask"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a personal customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/kyc/tasks/{id}/documents": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Check a file for a task and get a signed upload URL (C3-04)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "fileName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "mime": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "sizeBytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 104857600
+                  },
+                  "issuedOn": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  }
+                },
+                "required": [
+                  "fileName",
+                  "mime",
+                  "sizeBytes",
+                  "issuedOn"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "PUT the file to `upload.url` with `upload.headers`, then call complete",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "documentId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "version": {
+                      "type": "integer"
+                    },
+                    "upload": {
+                      "type": "object",
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        },
+                        "method": {
+                          "type": "string",
+                          "enum": [
+                            "PUT"
+                          ]
+                        },
+                        "headers": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "url",
+                        "method",
+                        "headers",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "documentId",
+                    "version",
+                    "upload"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED (task: NOT_AN_UPLOAD)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a personal customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION (the task is no longer open)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "DOCUMENT_REJECTED (FILE_TYPE_NOT_ALLOWED, FILE_TOO_LARGE, DATE_REQUIRED, TOO_OLD, …)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PROVIDER_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/kyc/tasks/{id}/documents/{documentId}/complete": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The file is uploaded: scan it; a clean file completes the task (C3-04)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "documentId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The task and how the document reads now (received, or needs a new file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "OPEN",
+                            "DONE",
+                            "CANCELLED"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ]
+                    },
+                    "document": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "tone": {
+                          "type": "string"
+                        },
+                        "provided": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "tone",
+                        "provided"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "task",
+                    "document"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nothing uploaded yet (file: NOT_UPLOADED)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a personal customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION (the task is no longer open)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "DOCUMENT_REJECTED (file: SIZE_MISMATCH)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PROVIDER_UNAVAILABLE (the scan is retried by calling complete again)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/customer/kyc/upgrade-requests": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ask to raise the sending limit to the next tier (C3-02)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "targetTier": {
+                    "type": "string",
+                    "enum": [
+                      "T2",
+                      "T3"
+                    ]
+                  }
+                },
+                "required": [
+                  "targetTier"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Asked: send the documents listed in tasks (none: under review at once)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KycUpgradeRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED (targetTier: NOT_THE_NEXT_TIER)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a personal customer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_STATE_TRANSITION (not verified, at the top tier, or a request is open)",
             "content": {
               "application/problem+json": {
                 "schema": {

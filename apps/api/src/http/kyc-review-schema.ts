@@ -11,6 +11,8 @@ import {
   REVIEW_DECISIONS,
   REVIEW_TIERS,
   reviewActions,
+  applicantTasks,
+  infoTemplatesFor,
   reviewChecks,
   reviewEvents,
   type ReviewItem,
@@ -28,6 +30,10 @@ export const reviewItemSchema = z
     customerId: z.uuid(),
     customerName: z.string(),
     status: z.string(),
+    kind: z
+      .enum(['ONBOARDING', 'TIER_UPGRADE'])
+      .openapi({ description: 'C3-02: a request to raise a limit, at targetTier' }),
+    targetTier: z.enum(['T2', 'T3']).nullable(),
     level: z.enum(['FIRST_LINE', 'MLRO']),
     pendingSince: z.iso.datetime(),
     slaDueAt: z.iso.datetime(),
@@ -43,6 +49,10 @@ export const reviewItemSchema = z
     actions: z
       .array(z.enum(REVIEW_DECISIONS))
       .openapi({ description: 'What the caller may decide now (rule 14).' }),
+    infoTemplates: z.array(z.enum(INFO_TEMPLATES)).openapi({
+      description:
+        'The information requests REQUEST_INFO may make on this item (an upgrade: uploads only).',
+    }),
   })
   .openapi('KycReviewItem');
 
@@ -61,6 +71,17 @@ export const reviewDetailSchema = reviewItemSchema
         at: z.iso.datetime(),
       }),
     ),
+    tasks: z
+      .array(
+        z.object({
+          kind: z.enum(['UPLOAD', 'ID_CHECK']),
+          docType: z.string().nullable(),
+          status: z.enum(['OPEN', 'DONE', 'CANCELLED']),
+          documentId: z.uuid().nullable(),
+          at: z.iso.datetime(),
+        }),
+      )
+      .openapi({ description: 'C3-04: what the customer was asked for, and what they sent' }),
     events: z.array(
       z.object({
         type: z.string(),
@@ -171,6 +192,7 @@ export async function itemsView(
     customerName: names.get(i.customerId) ?? '',
     nameUnavailable: unavailable.has(i.tenantId),
     actions: reviewActions(i, reviewer),
+    infoTemplates: infoTemplatesFor(i.kind),
   }));
 }
 
@@ -191,6 +213,7 @@ export async function detailView(
     customerName: summary?.name ?? '',
     nameUnavailable: false,
     actions: reviewActions(item, reviewer),
+    infoTemplates: infoTemplatesFor(item.kind),
     customer: {
       name: summary?.name ?? '',
       country: summary?.country ?? 'ZZ',
@@ -202,6 +225,13 @@ export async function detailView(
       documentId: string | null;
       at: string;
     }[],
+    tasks: (await applicantTasks(trx, item.id)).map((t) => ({
+      kind: t.kind,
+      docType: t.docType,
+      status: t.status,
+      documentId: t.documentId,
+      at: t.completedAt ?? t.createdAt,
+    })),
     // Rule 12: the first line never reads the MLRO's events.
     events: await reviewEvents(trx, item.id, reviewer),
   };
