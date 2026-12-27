@@ -9,17 +9,6 @@ export {
   type Applicant,
 } from './applicants';
 export {
-  copyApplicantDocuments,
-  kycWebhookSource,
-  onKycEvent,
-  providerAnswerDecision,
-  type CopyDeps,
-  type CopyTarget,
-  type KycDecide,
-  type KycEventDeps,
-  type KycEventOutcome,
-} from './webhook';
-export {
   limitBreach,
   limitsFor,
   tierLimits,
@@ -30,6 +19,17 @@ export {
   type SendUsage,
   type TierCaps,
 } from './limits';
+export {
+  copyApplicantDocuments,
+  kycWebhookSource,
+  onKycEvent,
+  providerAnswerDecision,
+  type CopyDeps,
+  type CopyTarget,
+  type KycDecide,
+  type KycEventDeps,
+  type KycEventOutcome,
+} from './webhook';
 export {
   kycOverview,
   kycSdkToken,

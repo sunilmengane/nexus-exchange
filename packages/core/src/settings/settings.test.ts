@@ -24,6 +24,22 @@ describe('registry', () => {
       expect(settingDefault(key), key).toBe(false);
   });
 
+  it('P9-04 (06 §6.1, OQ-27): the tier caps per transfer, 30 and 365 days are the spec values', () => {
+    const pounds = (key: Parameters<typeof settingDefault>[0]) =>
+      (settingDefault(key) as unknown as { minor: bigint }).minor / 100n;
+    expect(
+      [
+        'kyc.tier1_per_transfer',
+        'kyc.tier1_yearly',
+        'kyc.tier2_per_transfer',
+        'kyc.tier2_yearly',
+        'kyc.tier3_per_transfer',
+        'kyc.tier3_monthly',
+        'kyc.tier3_yearly',
+      ].map((key) => pounds(key as Parameters<typeof settingDefault>[0])),
+    ).toEqual([1_000n, 12_000n, 15_000n, 100_000n, 25_000n, 60_000n, 500_000n]);
+  });
+
   it('C2-01 (BR-SE-02): one-time codes are valid 10 minutes, 5 tries, resend after 60 s, 5 an hour', () => {
     expect(settingDefault('security.otp_ttl_seconds')).toBe(600);
     expect(settingDefault('security.otp_max_attempts')).toBe(5);

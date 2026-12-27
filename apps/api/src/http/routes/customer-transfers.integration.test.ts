@@ -301,6 +301,12 @@ afterAll(async () => {
       .execute(admin)
       .catch(() => {});
   }
+  await sql`delete from customer.customer where person_identity_id = ${KEMI_PERSON}`
+    .execute(admin)
+    .catch(() => {});
+  await sql`delete from customer.person_identity where id = ${KEMI_PERSON}`
+    .execute(admin)
+    .catch(() => {});
   for (const table of [
     'identity.step_up_challenge',
     'customer.customer_user',

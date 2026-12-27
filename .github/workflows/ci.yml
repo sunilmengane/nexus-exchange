@@ -103,6 +103,18 @@ jobs:
           echo "PLATFORM_DOMAIN=nexus.test" >> "$GITHUB_ENV"
           echo "::add-mask::$(openssl rand -base64 32 | tee /tmp/alias-key)"
           echo "LOGIN_ALIAS_KEY=$(cat /tmp/alias-key)" >> "$GITHUB_ENV" && rm /tmp/alias-key
+          # Customer sign-up (C2-01): the local stack's service key (alias logins), the code key, and
+          # the secrets shared by the website and the API (OQ-147, OQ-148, OQ-154), for this run only.
+          eval "$(supabase status -o env | grep -E '^SERVICE_ROLE_KEY=')"
+          echo "::add-mask::$SERVICE_ROLE_KEY"
+          echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY" >> "$GITHUB_ENV"
+          for name in OTP_CODE_KEY SIGNUP_COOKIE_SECRET; do
+            echo "::add-mask::$(openssl rand -hex 32 | tee /tmp/run-key)"
+            echo "$name=$(cat /tmp/run-key)" >> "$GITHUB_ENV" && rm /tmp/run-key
+          done
+          echo "::add-mask::$(openssl rand -hex 32 | tee /tmp/bff-key)"
+          echo "BFF_SHARED_SECRET=$(cat /tmp/bff-key)" >> "$GITHUB_ENV"
+          echo "NEXUS_BFF_SECRET=$(cat /tmp/bff-key)" >> "$GITHUB_ENV" && rm /tmp/bff-key
       - uses: pnpm/action-setup@v5
       - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
