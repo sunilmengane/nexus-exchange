@@ -14,4 +14,6 @@ Database access for the API (08 §7, 09 §0), through the Supabase transaction p
 
 Tests: `*.integration.test.ts` run against the local stack with `pnpm test:integration`
 (`supabase start` first). Generated table types (`pnpm db:types`) arrive with the first tables.
-Only `packages/db/admin` will ever create a Supabase service client (G-SB-04).
+- `supabaseAuthAdmin(url, serviceRoleKey)` from `@nexus/db/admin` (C2-01): the only Supabase service
+  client (G-SB-04), for creating and deleting customer alias logins. dependency-cruiser lets only the
+  API entry point import it; modules get the `AuthAdminPort` interface.

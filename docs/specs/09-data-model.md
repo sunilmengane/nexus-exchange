@@ -67,7 +67,9 @@ identity.device(id, user_id, fingerprint_hash, platform ('WEB','IOS','ANDROID'),
    push_token, trusted bool, first_seen_at, last_seen_at, last_ip inet, rooted bool)
 identity.step_up_challenge(id, tenant_id, account_id, action, method, code_hash, status, attempts, expires_at, verified_at, token_hash, token_expires_at, used_at, created_at)
    -- P1-03: built as this (RLS forced + own-account policy; hashes only). account_id replaces user_id; no binding_hash: `action` names the record (e.g. transfer.pay:<id>).
-identity.otp_challenge(id, tenant_id, account_id, channel ('EMAIL','SMS'), purpose ('SIGNUP','PASSWORD_RESET'), code_hash (HMAC), status ('PENDING','VERIFIED','LOCKED','DEAD'), attempts, expires_at, verified_at, created_at)  -- C2-01, BR-SE-02
+identity.otp_challenge(id, tenant_id, account_id | signup_id (exactly one), channel ('EMAIL','SMS'), purpose ('SIGNUP','PASSWORD_RESET'), code_hash (HMAC), status ('PENDING','VERIFIED','LOCKED','DEAD'), attempts, expires_at, verified_at, created_at)  -- C2-01, BR-SE-02
+identity.signup(id = signupId, tenant_id, decoy, status ('PENDING','COMPLETED','EXPIRED','SUPERSEDED'), email_ci, phone_e164, customer_type, residence_country, marketing_consent, legal_document_ids, auth_user_id, account_id, expires_at, created_at, completed_at)  -- C2-01, OQ-145; SYSTEM only
+identity.signup_attempt(id, tenant_id, email_hash (keyed HMAC), ip, created_at)  -- C2-01, OQ-140; SYSTEM only
 identity.password_reset(id, tenant_id, account_id, token_hash (SHA-256 of the emailed token), otp_challenge_id, expires_at (30 min), used_at, replaced_at, created_at)  -- C2-05; SYSTEM context only
 identity.security_event(id, tenant_id, account_id, customer_id, kind ('PASSWORD','EMAIL','PHONE','MFA','DEVICE'), created_at)  -- C2-05, BR-AML-16; insert-only
 identity.idempotency_record(key, tenant_id, user_id, route, request_hash, response_status, response_body jsonb, created_at, pk(key, user_id))
@@ -81,6 +83,7 @@ customer.customer(id, tenant_id, type check in ('INDIVIDUAL','BUSINESS'), status
 customer.individual_profile(customer_id pk, first_name🔒, middle_name🔒, last_name🔒, name_search_hash, dob🔒, nationality,
    occupation, employment_status, address jsonb🔒, address_since, purpose, expected_monthly_band, source_of_funds, is_pep bool, vulnerable_flag bool)
 customer.customer_user(customer_id, user_id, biz_role null, status, pk(customer_id,user_id))  -- individual has 1 row
+customer.customer_status_history(id, tenant_id, customer_id, from_status, to_status, event, actor_type, actor_id, reason, at)  -- OQ-104; append-only; app_user cannot SELECT reason (OQ-146)
 customer.business(customer_id pk, legal_name, trading_name, registration_number, registration_country, incorporation_date,
    registered_address jsonb, trading_address jsonb, industry_code, website, description, expected_monthly_volume_minor,
    expected_corridors text[], approval_policy jsonb, risk_rating, limits jsonb)

@@ -2,7 +2,10 @@
 // a browser PUTs a file to the signed URL the mock issued, exactly as it would to Supabase Storage.
 // Registered only when the mock storage is in use (CONNECTOR_MODE=mock, never production); the HMAC
 // signature and expiry are checked on every call. Plain routes: not part of the public contract.
+// C3-04: the website (another origin) PUTs from the browser, so the routes answer CORS as Supabase
+// Storage does; any origin, since only the signed URL grants anything and this is local mock only.
 import type { OpenAPIHono } from '@hono/zod-openapi';
+import { cors } from 'hono/cors';
 import {
   MOCK_STORAGE_ROUTE,
   isMockBucket,
@@ -29,6 +32,16 @@ export function registerMockStorageRoutes(app: OpenAPIHono<AppEnv>, storage: Moc
       sig: c.req.query('sig') ?? '',
     };
   };
+
+  app.use(
+    `${MOCK_STORAGE_ROUTE}/*`,
+    cors({
+      origin: (origin) => origin,
+      allowMethods: ['PUT', 'GET'],
+      allowHeaders: ['content-type'],
+      maxAge: 600,
+    }),
+  );
 
   app.put(`${MOCK_STORAGE_ROUTE}/:bucket/*`, async (c) => {
     const t = target(c);

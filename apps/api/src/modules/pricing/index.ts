@@ -21,3 +21,4 @@ export {
   type QuoteTerms,
   type RepriceBasis,
 } from './quote-lock';
+export { corridorSourceCountries } from './sending-countries';

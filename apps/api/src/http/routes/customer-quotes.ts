@@ -8,6 +8,7 @@ import { AppError, isCurrencyCode, toMinor } from '@nexus/core';
 import { withTenant, type Kysely } from '@nexus/db';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { MiddlewareHandler } from 'hono';
+import { assertActiveCustomer } from '../../modules/customers';
 import type { FxRatePort } from '../../modules/integrations';
 import type { SettingsService } from '../../modules/platform-settings';
 import { createIndicativeQuote } from '../../modules/pricing';
@@ -76,7 +77,7 @@ const indicativeRoute = createRoute({
       content: { 'application/json': { schema: quoteSchema } },
     },
     401: problem('Not signed in'),
-    403: problem('Not a customer'),
+    403: problem('Not a customer, CUSTOMER_NOT_ACTIVE or CUSTOMER_FROZEN'),
     422: problem(
       'VALIDATION_FAILED, AMOUNT_BELOW_MIN, AMOUNT_ABOVE_MAX, CORRIDOR_DISABLED or PRICING_OUT_OF_BOUNDS',
     ),
@@ -104,6 +105,8 @@ export function registerCustomerQuoteRoutes(app: OpenAPIHono<AppEnv>, deps?: Quo
     }
     if (body.receive && body.receive.currency !== body.to) throw new AppError('VALIDATION_FAILED');
     if (!isCurrencyCode(body.to)) throw new AppError('CORRIDOR_DISABLED');
+    // Review Focus 4 (P9-04): only an ACTIVE customer gets a price (BR-TR-01).
+    await withTenant(deps.db, ctx, (trx) => assertActiveCustomer(trx, ctx.customerId ?? ''));
     const quote = await createIndicativeQuote(
       { rates: deps.rates, settings: deps.settings },
       ctx,

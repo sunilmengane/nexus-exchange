@@ -58,7 +58,7 @@ describe('checkPassword', () => {
     });
   });
 
-  it('only the first five characters of the SHA-1 leave for the range lookup', async () => {
+  it('the port gets the SHA-1 split into its five-character prefix and the rest (only the prefix leaves, OQ-112)', async () => {
     const isBreached = vi.fn(async () => false);
     await checkPassword('glacier-tram-velvet-49', { email, breached: { isBreached } });
     const sha1 = createHash('sha1').update('glacier-tram-velvet-49').digest('hex').toUpperCase();

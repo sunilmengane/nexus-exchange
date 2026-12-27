@@ -5,9 +5,12 @@ import { parseAmountInput } from '@nexus/core';
 import { t } from '@nexus/i18n';
 import { Card, EmptyState, PageHeader } from '@nexus/ui';
 import type { Metadata } from 'next';
+import { redirect } from 'next/navigation';
 import { SendMoneyForm } from '../../../components/send/send-money-form';
 import { getLimits, listWallets } from '../../../lib/api/account-source';
 import { getCustomerApi } from '../../../lib/api/customer-api';
+import { getKycOrNull } from '../../../lib/api/kyc-source';
+import { nextKycPath } from '../../../lib/kyc/wizard';
 import { listRecipients } from '../../../lib/api/recipients-source';
 
 export const metadata: Metadata = { title: t('customer.nav.send') };
@@ -20,6 +23,10 @@ export default async function SendPage({
 }: {
   searchParams: Promise<{ amount?: string; to?: string }>;
 }) {
+  // C3-01: Send opens once the customer is verified; before that, their next KYC step or Home (M07).
+  // When the status cannot be read, Send stays closed: Home says why.
+  const kyc = await getKycOrNull();
+  if (!kyc?.canSend) redirect((kyc && nextKycPath(kyc)) ?? '/home');
   const api = getCustomerApi();
   const [params, recipients, limits, wallets, corridors, tenant] = await Promise.all([
     searchParams,

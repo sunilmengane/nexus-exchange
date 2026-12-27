@@ -3,4 +3,5 @@ export * from './decision-due';
 export * from './document-view';
 export * from './eligibility';
 export * from './status';
+export * from './file-type';
 export * from './upload-checks';

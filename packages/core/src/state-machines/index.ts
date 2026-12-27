@@ -12,3 +12,6 @@ export * from './payout-attempt';
 export * from './refund';
 export * from './wallet-tx';
 export * from './recon-break';
+export * from './kyc-applicant';
+export * from './customer';
+export * from './kyc-task';

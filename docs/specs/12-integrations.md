@@ -118,7 +118,7 @@ interface HelpdeskPort { upsertTicket(..); addMessage(..) }   // optional Freshd
 | Payout | NUBAN `0000000001` → name "ADA OKAFOR"; `0000000002` → name "JOHN DOE" (mismatch); `0000000003` → enquiry timeout; submit amount ending `13` kobo → failed `INVALID_ACCOUNT`; ending `99` → UNKNOWN then success after 2 polls; ending `77` → success then RETURNED after 1 min; account number ending `0013` → failed `INVALID_ACCOUNT` whatever the amount (OQ-102) |
 | OB | bank "Mock Bank Success" (settles after 5 s), "Mock Bank Fail", "Mock Bank Slow" (settles after 20 min → tests lock expiry) |
 | Card | test PANs: success, 3DS challenge, declined, chargeback-later |
-| KYC | first name `Green` → auto approve, `Red` → reject, `Amber` → review |
+| KYC | first name `Green` → auto approve, `Red` → reject (label `UNSATISFACTORY_PHOTOS`), `Amber` → review (on hold); any other name passes; `POST /v1/internal/mocks/kyc/complete` sends the signed webhook (OQ-125) |
 | Screening | surname `Sanction` → potential match on UK list; `Pep` → PEP hit |
 | FX | rate random walk around configured mid; `breaker` mode to jump 3% |
 Mock state controllable via `/v1/internal/mocks/*` (Dev/UAT only, disabled in Prod by build flag).

@@ -4,8 +4,11 @@ export {
   failUnsentNotices,
   markNoticeFailed,
   markNoticeSent,
+  queueNotices,
   queueTransferNotices,
   renderTransferNotice,
+  type NoticeInput,
   type PendingNotice,
   type TransferNoticeInput,
 } from './transfer-notices';
+export { kycNotice, queueKycNotice, renderKycNotice, type KycNoticeKind } from './kyc-notices';

@@ -41,6 +41,11 @@ export const ERRORS = define({
     title: 'This may be a provider settlement the ledger already holds',
   },
   RATE_LIMITED: { status: 429, title: 'Too many requests' },
+  // C2-01 (BR-SE-02): a one-time code that is wrong (or for an unknown sign-up), past its life or
+  // replaced, or locked after too many wrong tries.
+  CODE_INVALID: { status: 422, title: 'The code is not right' },
+  CODE_EXPIRED: { status: 422, title: 'The code has expired' },
+  CODE_LOCKED: { status: 422, title: 'Too many wrong codes' },
   TENANT_NOT_LIVE: { status: 403, title: 'This service is not available yet' },
   FEATURE_NOT_ENABLED: { status: 403, title: 'Feature not enabled' },
   /** P21-02 · BR-ST-01: a platform kill switch (25 "modules.*") is Off, e.g. sending money. */
@@ -50,6 +55,8 @@ export const ERRORS = define({
   CUSTOMER_FROZEN: { status: 403, title: 'Account needs attention' },
   KYC_TIER_INSUFFICIENT: { status: 403, title: 'Verification level too low' },
   LIMIT_EXCEEDED: { status: 422, title: 'Limit exceeded' },
+  /** P9-04 · OQ-182: no tier cap is set in the transfer's currency, so it is refused (fail closed). */
+  LIMIT_NOT_CONFIGURED: { status: 422, title: 'No limit is set for this currency' },
   AMOUNT_BELOW_MIN: { status: 422, title: 'Amount below the minimum' },
   AMOUNT_ABOVE_MAX: { status: 422, title: 'Amount above the maximum' },
   CORRIDOR_DISABLED: { status: 422, title: 'Corridor not available' },

@@ -3,10 +3,10 @@
 // signs in to Supabase itself: it asks the API (POST /v1/me/login), which knows the tenant from this
 // site's hostname and the customer's alias login (OQ-38), then keeps the returned session in this
 // site's secure cookies. One message for every failure, so nobody learns which emails have accounts.
-import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { safeNext } from '@nexus/web-auth';
 import { createSupabaseServer } from '@nexus/web-auth/server';
+import { bffHeaders } from '../../../lib/bff';
 
 interface CustomerSession {
   accessToken: string;
@@ -15,12 +15,13 @@ interface CustomerSession {
 
 async function apiLogin(email: string, password: string): Promise<CustomerSession | null> {
   const api = process.env.NEXUS_API_URL;
-  const host = (await headers()).get('host');
-  if (!api || !host) return null;
+  // The visitor's address goes with the shared secret, for the per-IP limits (OQ-148).
+  const headers = await bffHeaders();
+  if (!api || !headers['X-Tenant-Host']) return null;
   try {
     const res = await fetch(new URL('/v1/me/login', api), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Tenant-Host': host },
+      headers,
       body: JSON.stringify({ email, password }),
       cache: 'no-store',
       signal: AbortSignal.timeout(15_000),

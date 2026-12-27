@@ -58,12 +58,18 @@ export function mockObjectStorage(
         expiresAt: new Date(expires * 1000),
       };
     },
+    async put({ bucket, path, body }) {
+      const target = file(bucket, path);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, body);
+    },
     async stat({ bucket, path }) {
       const body = await readFile(file(bucket, path)).catch(() => null);
       if (!body) return null;
       return {
         sizeBytes: body.byteLength,
         sha256: createHash('sha256').update(body).digest('hex'),
+        head: new Uint8Array(body.subarray(0, 16)),
       };
     },
     async move({ from, to, path }) {

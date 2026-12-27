@@ -29,14 +29,43 @@ export const profileSchema = z.object({
   idleTimeoutMinutes: z.number().int().positive().optional(),
 });
 
-/** GET /v1/me/limits: "Tier, used, remaining" (11 §3.2), over a rolling 30 days (06 §6.1). */
+const limitWindowSchema = z.object({
+  /** cap and remaining are null when set per approval (a business's 365 days). */
+  cap: moneySchema.nullable(),
+  used: moneySchema,
+  remaining: moneySchema.nullable(),
+});
+
+/**
+ * GET /v1/me/limits: "Tier, used, remaining" (11 §3.2, 06 §6.1, P9-04). limit, used and remaining
+ * are the rolling 30 days (W01, W02); used counts every account of the same person (BR-KYC-01).
+ */
 export const limitsSchema = z.object({
   tier: z.string().nullable(),
   period: z.literal('ROLLING_30_DAYS'),
-  /** limit and remaining are null when the limit is set per approval (tier 3). */
   limit: moneySchema.nullable(),
   used: moneySchema,
   remaining: moneySchema.nullable(),
+  perTransfer: moneySchema,
+  rolling30: limitWindowSchema,
+  rolling365: limitWindowSchema,
+  /** A lower cap for a while after a password reset (BR-AML-16). */
+  atoCap: moneySchema.nullable(),
+  /** C3-02: what raising the limit needs, and the open request (never a reason, rule 12). */
+  upgrade: z.object({
+    nextTier: z.enum(['T2', 'T3']).nullable(),
+    requirements: z.array(z.enum(['PROOF_OF_ADDRESS', 'PROOF_OF_INCOME'])),
+    request: z.object({ status: z.enum(['DOCUMENTS_NEEDED', 'UNDER_REVIEW']) }).nullable(),
+  }),
+});
+
+/** C3-04: a document or check the customer is asked for (the document only, never why). */
+export const kycTaskSchema = z.object({
+  id: z.uuid(),
+  kind: z.enum(['UPLOAD', 'ID_CHECK']),
+  docType: z.enum(['PROOF_OF_ADDRESS', 'PROOF_OF_INCOME']).nullable(),
+  status: z.enum(['OPEN', 'DONE', 'CANCELLED']),
+  createdAt: z.string(),
 });
 
 /** GET /v1/customer/wallets (C9-01): available = balance − reserved (BR-WL-03). */
@@ -208,6 +237,7 @@ export const createdTransferSchema = customerTransferSchema.extend({
 
 export type Profile = z.infer<typeof profileSchema>;
 export type Limits = z.infer<typeof limitsSchema>;
+export type KycTask = z.infer<typeof kycTaskSchema>;
 export type Wallet = z.infer<typeof walletSchema>;
 export type Recipient = z.infer<typeof recipientSchema>;
 export type Quote = z.infer<typeof quoteSchema>;
