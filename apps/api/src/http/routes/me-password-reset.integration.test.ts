@@ -5,7 +5,7 @@ import { createDatabase, sql, withTenant, type Kysely } from '@nexus/db';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app';
-import { atoWindow, recordSecurityChange } from '../../modules/identity';
+import { atoWindow, recordSecurityChange, resetLinkToken } from '../../modules/identity';
 import type { EmailMessage, MessagingPorts, SmsMessage } from '../../modules/integrations';
 import { drain } from '../../worker';
 import { passwordResetLinkConsumer } from '../../worker/consumers';
@@ -73,6 +73,8 @@ const post = (path: string, body: unknown, host = HOST) =>
     body: JSON.stringify(body),
   });
 const CODE_KEY = 'password-reset-integration-key-000000000000';
+// OQ-160: the link token has a key of its own, never the code key.
+const LINK_KEY = 'password-reset-link-integration-key-0000000';
 const messaging: MessagingPorts = {
   email: {
     send: async (m) => {
@@ -91,7 +93,7 @@ const messaging: MessagingPorts = {
 // The link email leaves through the outbox (OQ-194): the worker sends it, never the request.
 const linkMail = passwordResetLinkConsumer({
   messaging: () => messaging,
-  codeKey: () => CODE_KEY,
+  linkKey: () => LINK_KEY,
   webUrl: () => WEB,
   now: () => clock,
 });
@@ -137,6 +139,7 @@ beforeAll(async () => {
       db,
       webUrl: WEB,
       otp: { ...messaging, codeKey: CODE_KEY, now: () => clock },
+      linkKey: LINK_KEY,
       breached: { isBreached: async () => false },
       setPassword: async (authUserId, password) => {
         if (passwordStoreDown) throw new Error('auth admin down');
@@ -180,6 +183,18 @@ describe('POST /v1/me/password-reset (C2-05)', () => {
       admin,
     );
     expect(rows[0]?.token_hash).not.toContain(token);
+  });
+
+  it('OQ-160 the link token is keyed with the link key, not the code key', async () => {
+    const known = await newCustomer();
+    expect((await post('/v1/me/password-reset', { email: known.email })).status).toBe(202);
+    const token = await linkTokenFor(known.email);
+    const { rows } = await sql<{ id: string }>`
+      select id from identity.password_reset where account_id = ${known.account}
+      order by created_at desc limit 1`.execute(admin);
+    const id = rows[0]?.id ?? '';
+    expect(token).toBe(resetLinkToken(LINK_KEY, id));
+    expect(token).not.toBe(resetLinkToken(CODE_KEY, id));
   });
 
   it('OQ-194 a provider failure for a known email still gives 202, and the worker sends it later', async () => {

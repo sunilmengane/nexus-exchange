@@ -43,7 +43,27 @@ const PEOPLE = {
     'TENANT_STAFF',
     null,
   ],
+  // Review Focus 4 (P9-04): signed up, ID check not finished or waiting for a person.
+  registered: [
+    'e8000000-0000-4000-8000-000000000004',
+    'f8000000-0000-4000-8000-000000000004',
+    TENANT_A,
+    'CUSTOMER',
+    'c8000000-0000-4000-8000-000000000004',
+  ],
+  pending: [
+    'e8000000-0000-4000-8000-000000000005',
+    'f8000000-0000-4000-8000-000000000005',
+    TENANT_A,
+    'CUSTOMER',
+    'c8000000-0000-4000-8000-000000000005',
+  ],
 } as const;
+/** Customer status by person; everyone else is ACTIVE. */
+const STATUS: Partial<Record<keyof typeof PEOPLE, string>> = {
+  registered: 'REGISTERED',
+  pending: 'KYC_PENDING_REVIEW',
+};
 
 let rates: FxRates;
 let admin: Kysely<unknown>;
@@ -75,14 +95,15 @@ beforeAll(async () => {
               values (${id}, ${slug}, 'IT', 'IT', 'GB')`.execute(admin);
   }
   let ref = 98001;
-  for (const [authUser, account, tenant, actorType, customer] of Object.values(PEOPLE)) {
+  for (const [who, [authUser, account, tenant, actorType, customer]] of Object.entries(PEOPLE)) {
     const email = `${account}@test.invalid`;
     await sql`insert into auth.users (id, email) values (${authUser}, ${email})`.execute(admin);
     await sql`insert into identity.user_account (id, auth_user_id, actor_type, tenant_id, email_ci)
               values (${account}, ${authUser}, ${actorType}, ${tenant}, ${email})`.execute(admin);
     if (customer) {
       await sql`insert into customer.customer (id, tenant_id, type, status, customer_ref, kyc_tier)
-                values (${customer}, ${tenant}, 'INDIVIDUAL', 'ACTIVE', ${`CUS-${ref++}`}, 'T2')`.execute(
+                values (${customer}, ${tenant}, 'INDIVIDUAL',
+                        ${STATUS[who as keyof typeof PEOPLE] ?? 'ACTIVE'}, ${`CUS-${ref++}`}, 'T2')`.execute(
         admin,
       );
       await sql`insert into customer.customer_user (customer_id, user_id, tenant_id)
@@ -271,5 +292,17 @@ describe('POST /v1/customer/quotes/indicative (P5-02)', () => {
       to: 'NGN',
     });
     expect(await codeOf(usd)).toBe('CORRIDOR_DISABLED');
+  });
+
+  it('Review Focus 4: a REGISTERED or KYC_PENDING_REVIEW customer gets CUSTOMER_NOT_ACTIVE and no quote', async () => {
+    rates = freshRates();
+    for (const who of [PEOPLE.registered, PEOPLE.pending]) {
+      const res = await quote(who[0], eur('50000'));
+      expect([res.status, await codeOf(res)]).toEqual([403, 'CUSTOMER_NOT_ACTIVE']);
+      const { rows } = await sql`select 1 from pricing.quote where customer_id = ${who[4]}`.execute(
+        admin,
+      );
+      expect(rows).toHaveLength(0);
+    }
   });
 });

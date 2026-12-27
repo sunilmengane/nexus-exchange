@@ -10,3 +10,4 @@ export {
 export { tenantCorridor, type TenantCorridor } from './tenant-corridor';
 export { complianceModeOf, tenantComplianceMode, type ComplianceMode } from './compliance-mode';
 export { listVerifiedDomains } from './domains';
+export { enabledCorridorIds } from './sending-corridors';

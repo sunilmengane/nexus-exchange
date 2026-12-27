@@ -1,8 +1,9 @@
 // story: C7-07, P4-01, P4-05 · screen W02 · 11 §3.2 (POST /v1/customer/transfers, /cancel), §5 ·
-// 07 §1 · BR-TR-01, BR-TR-02, BR-QT-02, BR-QT-05, BR-RC-05 · 06 §6.1 · rules 3, 4, 5, 8, 11, 12, 13
+// 07 §1 · BR-TR-01, BR-TR-02, BR-QT-02, BR-QT-05, BR-RC-05 · 06 §6.1, BR-KYC-01 (P9-04) · rules 3, 4,
+// 5, 8, 11, 12, 13
 // The customer confirms the review screen:
 //   1. their indicative quote is read and fresh rates fetched, outside any transaction (pricing);
-//   2. one transaction: the BR-TR-01 checks (active customer, tier and 30-day limit, recipient that
+//   2. one transaction: the BR-TR-01 checks (active customer, tier and limits, recipient that
 //      can be paid, pay-in method on), the quote locked as a new snapshot (BR-QT-02), the transfer
 //      created AWAITING_PAYMENT through the state machine with its NX reference, the recipient
 //      version pinned (BR-RC-05), an outbox event and an audit event.
@@ -23,11 +24,13 @@ import { randomBytes } from 'node:crypto';
 import { recordAudit, type AuditDb, type AuditRequestMeta } from '../audit';
 import { sendingProfile } from '../customers';
 import type { FxRatePort } from '../integrations';
+import { limitBreach, limitsFor } from '../kyc';
 import { hasLivePayment } from '../payments';
 import type { SettingsService } from '../platform-settings';
 import { prepareQuoteLock, type QuoteView } from '../pricing';
 import { pinnedRecipient, recipientForTransfer } from '../recipients';
 import type { TenantKeys } from '../../security';
+import { lockSendUsage, sendUsage } from './send-usage';
 
 export const PURPOSES = [
   'FAMILY_SUPPORT',
@@ -49,9 +52,6 @@ const PAY_IN_SETTING = {
 } as const;
 
 export type CustomerAction = CustomerTransferAction;
-
-/** Transfers in these states no longer count towards the 30-day allowance. */
-const NOT_COUNTED: readonly TransferStatus[] = ['CANCELLED', 'EXPIRED', 'REFUNDED'];
 
 export interface NewTransfer {
   readonly indicativeQuoteId: string;
@@ -99,69 +99,6 @@ export interface TransferDeps {
 type Run = <T>(fn: (trx: Transaction<unknown>, keys: TenantKeys) => Promise<T>) => Promise<T>;
 
 const json = (m: Money): MoneyJson => ({ amountMinor: m.minor.toString(), currency: m.currency });
-
-/** 06 §6.1: the tier's rolling 30-day send limit; null when set per approval (T3). */
-async function monthlyLimit(
-  settings: TransferDeps['settings'],
-  profile: { type: string; kycTier: string | null },
-): Promise<Money | null> {
-  if (profile.type === 'BUSINESS') return settings.get('limits.biz_monthly');
-  switch (profile.kycTier) {
-    case 'T1':
-      return settings.get('kyc.tier1');
-    case 'T2':
-      return settings.get('kyc.tier2');
-    case 'T3':
-      return null;
-    default:
-      throw new AppError('KYC_TIER_INSUFFICIENT'); // T0 cannot send
-  }
-}
-
-async function usedLast30Days(trx: Transaction<unknown>, currency: string, now: Date) {
-  const { rows } = await sql<{ used: string }>`
-    select coalesce(sum(send_minor), 0)::text as used from transfer.transfer
-    where send_currency = ${currency} and created_at > ${now}::timestamptz - interval '30 days'
-      and status <> all(${NOT_COUNTED as TransferStatus[]})`.execute(trx);
-  return BigInt(rows[0]?.used ?? '0');
-}
-
-export interface SendingAllowance {
-  readonly tier: string | null;
-  /** null when the limit is set per approval (tier 3). */
-  readonly limit: MoneyJson | null;
-  readonly used: MoneyJson;
-  readonly remaining: MoneyJson | null;
-}
-
-/** 11 §3.2 GET /v1/me/limits: the same rolling 30-day figures that create() enforces (06 §6.1). */
-export async function sendingAllowance(
-  deps: Pick<TransferDeps, 'settings' | 'now'>,
-  ctx: TenantContext,
-  run: <T>(fn: (trx: Transaction<unknown>) => Promise<T>) => Promise<T>,
-): Promise<SendingAllowance> {
-  if (!ctx.customerId) throw new AppError('FORBIDDEN');
-  return run(async (trx) => {
-    const profile = await sendingProfile(trx, ctx.customerId ?? '');
-    if (!profile) throw new AppError('FORBIDDEN');
-    const cannotSend =
-      profile.type !== 'BUSINESS' && !['T1', 'T2', 'T3'].includes(profile.kycTier ?? '');
-    // Tier 0 cannot send (create() refuses it), so its allowance reads zero.
-    const limit: Money | null = cannotSend
-      ? { minor: 0n, currency: 'GBP' }
-      : await monthlyLimit(deps.settings, profile);
-    const currency = limit?.currency ?? 'GBP';
-    const used = await usedLast30Days(trx, currency, deps.now?.() ?? new Date());
-    return {
-      tier: profile.kycTier,
-      limit: limit ? json(limit) : null,
-      used: json({ minor: used, currency }),
-      remaining: limit
-        ? json({ minor: limit.minor > used ? limit.minor - used : 0n, currency })
-        : null,
-    };
-  });
-}
 
 async function writeOutbox(
   trx: Transaction<unknown>,
@@ -211,22 +148,24 @@ export async function createTransfer(
     if (!profile) throw new AppError('FORBIDDEN');
     if (profile.status === 'FROZEN') throw new AppError('CUSTOMER_FROZEN');
     if (profile.status !== 'ACTIVE') throw new AppError('CUSTOMER_NOT_ACTIVE');
-    const limit = await monthlyLimit(deps.settings, profile);
+    // P9-04: tier and limits, across every customer of the same person (BR-KYC-01). The person's
+    // lock first: a second transfer of theirs waits here until this one commits, then counts it.
+    await lockSendUsage(trx, ctx.customerId ?? '');
+    const limits = await limitsFor(
+      { settings: deps.settings, usage: sendUsage, now: () => now },
+      trx,
+      ctx,
+      ctx.customerId ?? '',
+    );
+    if (!limits.canSend) throw new AppError('KYC_TIER_INSUFFICIENT'); // T0 cannot send
     const recipient = await recipientForTransfer(trx, keys, input.recipientId);
     if (!recipient) throw new AppError('NOT_FOUND');
     if (!recipient.customerStatus.canSend) throw new AppError('RECIPIENT_NOT_VERIFIED');
 
     const { view: quote, snapshot } = await lock(trx, input.payInMethod);
     if (recipient.currency !== snapshot.receive.currency) throw new AppError('VALIDATION_FAILED');
-    if (limit && limit.currency === snapshot.send.currency) {
-      const used = await usedLast30Days(trx, snapshot.send.currency, now);
-      if (used + snapshot.send.minor > limit.minor) {
-        const remaining = limit.minor > used ? limit.minor - used : 0n;
-        throw new AppError('LIMIT_EXCEEDED', {
-          extra: { limitWindow: 'ROLLING_30_DAYS', remainingMinor: remaining.toString() },
-        });
-      }
-    }
+    const breach = limitBreach(limits, snapshot.send);
+    if (breach) throw new AppError('LIMIT_EXCEEDED', { extra: breach });
 
     const move = transferTransition(null, 'create', 'AWAITING_PAYMENT');
     const ref = transferReference(now, () => randomBytes(4));

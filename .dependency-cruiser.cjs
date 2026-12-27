@@ -47,6 +47,15 @@ module.exports = {
       },
     },
     {
+      name: 'service-client-only-from-api-entry',
+      comment:
+        'The Supabase service role client (@nexus/db/admin) is created only in packages/db/admin and ' +
+        'wired only by the API entry point (G-SB-04, C2-01); modules get the AuthAdmin interface.',
+      severity: 'error',
+      from: { pathNot: ['^packages/db/', '^apps/api/src/index\\.ts$'] },
+      to: { path: '^packages/db/src/admin\\.ts$' },
+    },
+    {
       name: 'platform-db-only-in-platform-code',
       comment:
         'withPlatform() / the app_platform pool (@nexus/db/platform) only in platform modules, ' +

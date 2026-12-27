@@ -15,6 +15,7 @@ export {
   type TierLimit,
 } from './get-customer';
 export {
+  assertActiveCustomer,
   customerInTenant,
   customerType,
   sendingProfile,
@@ -61,3 +62,5 @@ export {
 } from './business-submit';
 export { customerScreeningSubject } from './screening-subject';
 export { customerSummaries, type CustomerSummary } from './summaries';
+export { registerCustomer, type RegisterCustomerInput } from './register-customer';
+export { advanceCustomer } from './advance-customer';

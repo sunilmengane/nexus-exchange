@@ -27,6 +27,12 @@ export interface ObjectStoragePort {
     sizeBytes: number;
     expiresInSeconds: number;
   }): Promise<SignedUpload>;
+  /**
+   * Server-side write of bytes the API fetched itself (P9-01: the ID provider's images). Into
+   * `quarantine` only, so the file is scanned like any upload before it reaches `documents`.
+   * Idempotent: writing the same path again replaces the unscanned object.
+   */
+  put(req: { bucket: 'quarantine'; path: string; mime: string; body: Uint8Array }): Promise<void>;
   /** Null when nothing has been uploaded there. */
   stat(req: { bucket: StorageBucket; path: string }): Promise<StoredObject | null>;
   /** Idempotent: moving an object that is already at the destination succeeds. */

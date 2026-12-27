@@ -6,6 +6,7 @@ export {
   ownerDocuments,
   recordUpload,
   requestUpload,
+  storeFetchedFile,
   type DocType,
   type OwnerDocument,
   type OwnerType,

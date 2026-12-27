@@ -73,7 +73,7 @@ nexus-exchange/
 
 | Module | Owns schema | Depends on (via exported service interface only) |
 |--------|-------------|-----------------------------------------------|
-| `identity` | `identity.*` (staff profile, customer login map, devices, step_up, sessions meta) + Supabase `auth.*` (read via hook only) | — |
+| `identity` | `identity.*` (staff profile, customer login map, devices, step_up, sessions meta) + Supabase `auth.*` (read via hook only) | tenancy (host, brand), content (legal acceptance at sign-up, C2-01); sign-up reaches customers and pricing only through hooks the route wires (no cycle) |
 | `tenancy` | `tenancy.*` (tenant, domain, branding, features, plan link) | identity |
 | `platform-settings` | `platform.setting`, `platform.setting_change` ([25](25-platform-settings-catalogue.md)) | audit |
 | `customers` | `customer.*` (customer, business, party, business_member) | tenancy, kyc, compliance |

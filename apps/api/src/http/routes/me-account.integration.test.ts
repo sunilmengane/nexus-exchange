@@ -53,6 +53,14 @@ const gbp = (minor: bigint): Money => ({ minor, currency: 'GBP' });
 const SETTINGS: Record<string, unknown> = {
   'kyc.tier1': gbp(100_000n),
   'kyc.tier2': gbp(500_000n),
+  'kyc.tier1_per_transfer': gbp(100_000n),
+  'kyc.tier1_yearly': gbp(1_200_000n),
+  'kyc.tier2_per_transfer': gbp(1_500_000n),
+  'kyc.tier2_yearly': gbp(10_000_000n),
+  'kyc.tier3_per_transfer': gbp(2_500_000n),
+  'kyc.tier3_monthly': gbp(6_000_000n),
+  'kyc.tier3_yearly': gbp(50_000_000n),
+  'limits.max': gbp(2_500_000n),
   'limits.biz_monthly': gbp(6_000_000n),
   'security.sesscust_web': 30,
 };
@@ -171,22 +179,36 @@ describe('GET /v1/me/limits (06 §6.1)', () => {
     expect((await get(staff, '/v1/me/limits')).status).toBe(403);
   });
 
-  it("gives the tier's rolling 30-day limit and what is left", async () => {
+  it('GET /v1/me/limits returns used and remaining as strings', async () => {
     expect(await limitsOf(ada)).toEqual({
       tier: 'T2',
       period: 'ROLLING_30_DAYS',
       limit: money('500000'),
       used: money('0'),
       remaining: money('500000'),
+      perTransfer: money('1500000'),
+      rolling30: { cap: money('500000'), used: money('0'), remaining: money('500000') },
+      rolling365: { cap: money('10000000'), used: money('0'), remaining: money('10000000') },
+      atoCap: null,
     });
     expect(await limitsOf(company)).toMatchObject({ limit: money('6000000') });
   });
 
-  it('T0 cannot send; T3 has no fixed number', async () => {
+  it('T0 cannot send; T3 has its own caps (06 §6.1); a business year is per approval', async () => {
     expect(await limitsOf(unverified)).toMatchObject({
       limit: money('0'),
       remaining: money('0'),
+      perTransfer: money('0'),
+      rolling365: { cap: money('0'), remaining: money('0') },
     });
-    expect(await limitsOf(perApproval)).toMatchObject({ limit: null, remaining: null });
+    expect(await limitsOf(perApproval)).toMatchObject({
+      limit: money('6000000'),
+      perTransfer: money('2500000'),
+      rolling365: { cap: money('50000000') },
+    });
+    expect(await limitsOf(company)).toMatchObject({
+      perTransfer: money('2500000'),
+      rolling365: { cap: null, remaining: null },
+    });
   });
 });

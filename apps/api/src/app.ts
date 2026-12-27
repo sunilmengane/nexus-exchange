@@ -34,8 +34,11 @@ import {
   registerPasswordResetRoutes,
   type PasswordResetRouteDeps,
 } from './http/routes/me-password-reset';
+import { registerSignupRoutes, type SignupRouteDeps } from './http/routes/me-signup';
+import { registerPublicLegalRoutes, type PublicLegalDeps } from './http/routes/public-legal';
 import { registerStepUpRoutes, type StepUpRouteDeps } from './http/routes/step-up';
 import { registerMockCardRoutes, type MockCardRouteDeps } from './http/routes/mock-card';
+import { registerMockKycRoutes, type MockKycRouteDeps } from './http/routes/mock-kyc';
 import { registerTenantCustomerRoutes, type TenantRouteDeps } from './http/routes/tenant-customers';
 import { registerTenantTransferRoutes } from './http/routes/tenant-transfers';
 import {
@@ -46,6 +49,8 @@ import { registerJobRoutes, type WorkerDeps } from './worker/routes';
 import { registerPlatformReconRoutes, type ReconPlatformRouteDeps } from './http/platform/recon';
 
 export interface AppDeps {
+  /** OQ-148: the customer website's shared secret; with it, X-Client-IP is the caller's address. */
+  bffSecret?: string;
   /** Dependency checks for /health/deep (database from P22-02, then queues and rates). */
   healthChecks?: readonly HealthCheck[];
   /** Test seam for RequestContext.receivedAt. */
@@ -61,6 +66,8 @@ export interface AppDeps {
   cards?: CardRouteDeps;
   /** Dev/UAT only: the mock card acquirer's hosted fields and 3-D Secure page (C8-02, 12 §6). */
   mockCard?: MockCardRouteDeps;
+  /** P9-01: the mock ID provider's "complete" call (mock mode only). */
+  mockKyc?: MockKycRouteDeps;
   /** /v1/customer/* (C6-01): auth, the app_user pool and the keyring. Without it the routes still
    *  exist (and are in the contract) but refuse every request with 401. */
   customer?: CustomerRouteDeps;
@@ -73,6 +80,10 @@ export interface AppDeps {
   statements?: StatementRouteDeps;
   /** POST /v1/me/login (C2-03); without it the route refuses every request with 401. */
   customerLogin?: CustomerLoginDeps;
+  /** POST /v1/me/signup, /v1/me/verify-otp, /v1/me/otp/resend (C2-01); without it they answer 503. */
+  signup?: SignupRouteDeps;
+  /** GET /v1/public/legal/{type} (C2-01); without it every type is 404. */
+  publicLegal?: PublicLegalDeps;
   /** POST /v1/me/password-reset* (C2-05); without it the request answers 202 and does nothing. */
   passwordReset?: PasswordResetRouteDeps;
   /** POST /v1/me/step-up/{challengeId}/verify (P1-03); without it the route refuses every request with 401. */
@@ -112,7 +123,7 @@ export function createApp(deps: AppDeps = {}) {
     },
   });
 
-  app.use('*', requestContext(deps.now));
+  app.use('*', requestContext(deps.now, deps.bffSecret));
   app.openAPIRegistry.register('Problem', problemSchema);
   app.openAPIRegistry.registerComponent('securitySchemes', 'bearer', {
     type: 'http',
@@ -134,6 +145,8 @@ export function createApp(deps: AppDeps = {}) {
   // Mock file storage (CONNECTOR_MODE=mock only): plain routes, outside the public contract.
   if (deps.customer?.documents) registerMockStorageRoutes(app, deps.customer.documents.storage);
   registerCustomerLoginRoute(app, deps.customerLogin);
+  registerSignupRoutes(app, deps.signup);
+  registerPublicLegalRoutes(app, deps.publicLegal);
   registerPasswordResetRoutes(app, deps.passwordReset);
   registerStepUpRoutes(app, deps.stepUp);
   registerCustomerAccountRoutes(app, deps.account);
@@ -147,6 +160,7 @@ export function createApp(deps: AppDeps = {}) {
   // Plain routes, not OpenAPI ones: internal endpoints stay out of the public contract (11).
   if (deps.worker) registerJobRoutes(app, deps.worker);
   if (deps.mockCard) registerMockCardRoutes(app, deps.mockCard);
+  if (deps.mockKyc) registerMockKycRoutes(app, deps.mockKyc);
 
   app.notFound((c) => problem(c, new AppError('NOT_FOUND')));
   app.onError((error, c) => {

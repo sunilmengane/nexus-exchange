@@ -13,6 +13,11 @@ import { randomUUID } from 'node:crypto';
 import {
   PROVIDER_EVENT_RECEIVED,
   cardPort,
+  documentPorts,
+  kycPort,
+  MOCK_KYC_PROVIDER,
+  type DocumentPorts,
+  type KycPort,
   messagingPorts,
   type MessagingPorts,
   fxRatePort,
@@ -54,6 +59,7 @@ import {
 import {
   PASSWORD_RESET_REQUESTED,
   accountContactForMessage,
+  deriveKey,
   resetLinkEmail,
 } from '../modules/identity';
 import { tenantBrandName } from '../modules/tenancy';
@@ -80,6 +86,7 @@ import {
   type SettingsService,
 } from '../modules/platform-settings';
 import { onTopUpPaymentEvent } from '../modules/wallet';
+import { copyApplicantDocuments, onKycEvent, type KycDecide } from '../modules/kyc';
 import { MAX_READS, type Consumer, type HandleConsumer, type RunConsumer } from './drain';
 
 /**
@@ -163,6 +170,38 @@ export function cardWebhookConsumer(deps: { card: () => CardPort }): RunConsumer
         },
         event,
       ),
+  };
+}
+
+/**
+ * P9-01: a verified ID provider webhook, stored once by the intake, is applied to its applicant
+ * (onKycEvent, one transaction), then the provider's images are copied into our documents. A failed
+ * copy fails the run, so the message comes back and only what is missing is copied.
+ */
+export function kycWebhookConsumer(deps: {
+  /** The provider whose events these are (known before any adapter is built). */
+  provider: string;
+  kyc: () => KycPort;
+  documents: () => DocumentPorts;
+  decide?: KycDecide;
+}): RunConsumer {
+  return {
+    name: 'kyc.webhook',
+    queue: 'q_payment_events',
+    eventTypes: [PROVIDER_EVENT_RECEIVED],
+    run: async (event, db) => {
+      if (event.payload['provider'] !== deps.provider) return;
+      const kyc = deps.kyc();
+      const transaction = <T>(fn: (trx: Transaction<unknown>) => Promise<T>) =>
+        withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn);
+      const { copy } = await onKycEvent(
+        { provider: kyc.provider, transaction, ...(deps.decide ? { decide: deps.decide } : {}) },
+        event,
+      );
+      if (!copy) return;
+      const { storage, scan } = deps.documents();
+      await copyApplicantDocuments({ kyc, storage, scan, transaction }, copy);
+    },
   };
 }
 
@@ -639,8 +678,8 @@ export function transferNoticeConsumer(deps: {
  */
 export function passwordResetLinkConsumer(deps: {
   messaging: () => MessagingPorts;
-  /** OTP_CODE_KEY: the link token is derived from it (resetLinkToken). */
-  codeKey: () => string | undefined;
+  /** The link-token key, deriveKey(OTP_CODE_KEY, 'pwreset-link') (resetLinkToken, OQ-160). */
+  linkKey: () => string | undefined;
   /** CUSTOMER_WEB_URL. */
   webUrl: () => string | undefined;
   now?: () => Date;
@@ -651,12 +690,12 @@ export function passwordResetLinkConsumer(deps: {
     queue: 'q_notifications',
     eventTypes: [PASSWORD_RESET_REQUESTED],
     run: async (event, db) => {
-      const codeKey = deps.codeKey();
+      const linkKey = deps.linkKey();
       const webUrl = deps.webUrl();
-      if (!codeKey || !webUrl) throw new Error('OTP_CODE_KEY and CUSTOMER_WEB_URL are required');
+      if (!linkKey || !webUrl) throw new Error('OTP_CODE_KEY and CUSTOMER_WEB_URL are required');
       const resetId = String(event.payload['resetId'] ?? event.aggregate_id);
       const message = await withPlatform(db, { actorType: 'SYSTEM', actorId: null }, (trx) =>
-        resetLinkEmail(trx, resetId, { codeKey, webUrl, ...(deps.now ? { now: deps.now } : {}) }),
+        resetLinkEmail(trx, resetId, { linkKey, webUrl, ...(deps.now ? { now: deps.now } : {}) }),
       );
       if (!message) return;
       await sendWithin(
@@ -733,6 +772,20 @@ export function walletTopUpConsumer(now: () => Date = () => new Date()): HandleC
     handle: async (event, trx) => onTopUpPaymentEvent(trx, event, now()),
   };
 }
+// One ID provider adapter and one document store for the worker (mock: the same local webhook
+// secret as the API, and the files of MOCK_STORAGE_DIR).
+let workerKyc: KycPort | undefined;
+const kycFromEnv = () =>
+  (workerKyc ??= kycPort(process.env.CONNECTOR_MODE, {
+    mockWebhookSecret: process.env.MOCK_KYC_WEBHOOK_SECRET,
+  }));
+let workerDocuments: DocumentPorts | undefined;
+const documentsFromEnv = () =>
+  (workerDocuments ??= documentPorts(
+    process.env.CONNECTOR_MODE,
+    process.env.API_PUBLIC_URL || 'http://localhost:3002',
+    process.env.MOCK_STORAGE_DIR || undefined,
+  ));
 
 export const consumers: readonly Consumer[] = [
   paymentConsumer({ rates: () => (workerRates ??= fxRatePort(process.env.CONNECTOR_MODE)) }),
@@ -761,9 +814,12 @@ export const consumers: readonly Consumer[] = [
   refundCallbackConsumer(refundDeps),
   unmatchedRefundConsumer({ card: cardFromEnv }),
   transferNoticeConsumer({ messaging: messagingFromEnv }),
+  kycWebhookConsumer({ provider: MOCK_KYC_PROVIDER, kyc: kycFromEnv, documents: documentsFromEnv }),
   passwordResetLinkConsumer({
     messaging: messagingFromEnv,
-    codeKey: () => process.env.OTP_CODE_KEY,
+    // OQ-160: the same derived key the API stores the token's hash with.
+    linkKey: () =>
+      process.env.OTP_CODE_KEY ? deriveKey(process.env.OTP_CODE_KEY, 'pwreset-link') : undefined,
     webUrl: () => process.env.CUSTOMER_WEB_URL,
   }),
   walletTopUpConsumer(),

@@ -112,6 +112,14 @@ export const SETTINGS = {
   'kyc.auto': bool(true),
   'kyc.tier1': gbp(100_000n),
   'kyc.tier2': gbp(1_500_000n),
+  // P9-04: the rest of 06 §6.1, per transfer and rolling 365 days (Placeholders for the MLRO, OQ-27)
+  'kyc.tier1_per_transfer': gbp(100_000n),
+  'kyc.tier1_yearly': gbp(1_200_000n),
+  'kyc.tier2_per_transfer': gbp(1_500_000n),
+  'kyc.tier2_yearly': gbp(10_000_000n),
+  'kyc.tier3_per_transfer': gbp(2_500_000n),
+  'kyc.tier3_monthly': gbp(6_000_000n),
+  'kyc.tier3_yearly': gbp(50_000_000n),
   'kyc.kyb_decision_days': whole('int', 2, { min: 1, max: 20 }),
   // 2.6 Limits and pricing
   'limits.min': gbp(200n),
@@ -155,6 +163,11 @@ export const SETTINGS = {
   // security.ato_limit for security.ato_hours.
   'security.ato_hours': whole('int', 24, { min: 1, max: 168 }),
   'security.ato_limit': gbp(50_000n),
+  // C2-01: sign-up attempts per IP address and per email per hour (429 above). No spec value:
+  // Placeholders (OQ-140).
+  'security.signup_per_ip_hour': whole('int', 10, { min: 3, max: 100 }),
+  'security.signup_per_email_hour': whole('int', 5, { min: 2, max: 20 }),
+  'security.signup_pending_hours': whole('int', 24, { min: 1, max: 168 }),
   // 2.8 Notifications
   'notify.email': bool(true),
   'notify.sms': bool(true),
