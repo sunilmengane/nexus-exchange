@@ -131,10 +131,10 @@ export async function decideAutomatically(
   });
 
   const moved = await moveApplicant(trx, ctx, applicant, decision.applicant);
-  if (link.referral) {
-    await sql`update kyc.applicant set mlro_referral = ${link.referral}, version = version + 1
-              where id = ${applicantId} and version = ${moved.version}`.execute(trx);
-  }
+  // T4-01: the reviewer sees the screening answer next to the provider's labels (staff only).
+  await sql`update kyc.applicant set screening = ${deps.screening},
+              mlro_referral = coalesce(${link.referral}, mlro_referral), version = version + 1
+            where id = ${applicantId} and version = ${moved.version}`.execute(trx);
   if (decision.customer !== facts.status) {
     const to = decision.customer as keyof typeof CUSTOMER_EVENT;
     await advanceCustomer(trx, ctx, customerId, CUSTOMER_EVENT[to], to, null);

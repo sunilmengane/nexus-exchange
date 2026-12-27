@@ -48,6 +48,14 @@ import {
 } from './http/platform/compliance';
 import { registerJobRoutes, type WorkerDeps } from './worker/routes';
 import { registerPlatformReconRoutes, type ReconPlatformRouteDeps } from './http/platform/recon';
+import {
+  registerPlatformKycReviewRoutes,
+  type PlatformKycRouteDeps,
+} from './http/platform/kyc-review';
+import {
+  registerTenantKycReviewRoutes,
+  type TenantKycRouteDeps,
+} from './http/routes/tenant-kyc-review';
 
 export interface AppDeps {
   /** OQ-148: the customer website's shared secret; with it, X-Client-IP is the caller's address. */
@@ -99,6 +107,10 @@ export interface AppDeps {
    *  feed. Without it the routes still exist (and are in the contract) but refuse every request with 401.
    *  Its own field (I-5): other platform route groups (compliance) get theirs, never this one. */
   platformRecon?: ReconPlatformRouteDeps;
+  /** T4-01: the tenant first line's KYC review queue (/v1/tenant/compliance/kyc; auth from `tenant`). */
+  tenantKyc?: TenantKycRouteDeps;
+  /** T4-01: the MLRO's KYC review queue (/v1/platform/compliance/kyc, its own auth). */
+  platformKyc?: PlatformKycRouteDeps;
   /** /internal/jobs/* (P22-03); left out when the platform pool or job secrets are not configured. */
   worker?: WorkerDeps;
 }
@@ -137,6 +149,8 @@ export function createApp(deps: AppDeps = {}) {
   registerTenantCustomerRoutes(app, deps.tenant);
   registerTenantTransferRoutes(app, deps.tenant);
   registerPlatformComplianceRoutes(app, deps.platform);
+  registerPlatformKycReviewRoutes(app, deps.platformKyc);
+  registerTenantKycReviewRoutes(app, deps.tenantKyc);
   registerCustomerRecipientRoutes(app, deps.customer);
   registerAddRecipientRoutes(app, deps.customer);
   registerCustomerWalletRoutes(app, deps.wallet);

@@ -9,17 +9,6 @@ export {
   type Applicant,
 } from './applicants';
 export {
-  limitBreach,
-  limitsFor,
-  tierLimits,
-  type LimitDeps,
-  type LimitWindow,
-  type LimitWindowName,
-  type Limits,
-  type SendUsage,
-  type TierCaps,
-} from './limits';
-export {
   copyApplicantDocuments,
   kycWebhookSource,
   onKycEvent,
@@ -30,6 +19,17 @@ export {
   type KycEventDeps,
   type KycEventOutcome,
 } from './webhook';
+export {
+  limitBreach,
+  limitsFor,
+  tierLimits,
+  type LimitDeps,
+  type LimitWindow,
+  type LimitWindowName,
+  type Limits,
+  type SendUsage,
+  type TierCaps,
+} from './limits';
 export {
   kycOverview,
   kycSdkToken,
@@ -47,3 +47,22 @@ export {
   queueKycDecision,
   type DecisionInput,
 } from './decide';
+export {
+  INFO_TEMPLATES,
+  REJECT_REASONS,
+  REVIEW_DECISIONS,
+  REVIEW_TIERS,
+  decideReview,
+  getReview,
+  listReviews,
+  reviewActions,
+  reviewChecks,
+  reviewEvents,
+  type ReviewInput,
+  type ReviewDecision,
+  type ReviewItem,
+  type ReviewLevel,
+  type ReviewTier,
+  type Reviewer,
+  type SlaHours,
+} from './review';

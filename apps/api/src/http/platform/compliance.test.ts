@@ -27,4 +27,39 @@ describe('platform compliance authentication scope', () => {
       expect([path, res.status]).toEqual([path, 401]);
     }
   });
+
+  it('T4-01 the KYC review routes have their own guard, and the cases guard does not cover them (I-5)', async () => {
+    const id = '00000000-0000-4000-8000-000000000001';
+    const doc = '00000000-0000-4000-8000-000000000002';
+    const kycPaths = [
+      ['GET', '/v1/platform/compliance/kyc'],
+      ['GET', `/v1/platform/compliance/kyc/${id}`],
+      ['POST', `/v1/platform/compliance/kyc/${id}/decision`],
+      ['POST', `/v1/platform/compliance/kyc/${id}/documents/${doc}/view`],
+    ] as const;
+    // Without platformKyc deps every KYC review route is refused...
+    for (const [method, path] of kycPaths) {
+      const res = await createApp().request(path, { method });
+      expect([path, res.status]).toEqual([path, 401]);
+    }
+    // ...and with them, the cases guard (no platform deps here) does not refuse them: they reach
+    // their own authentication, which rejects the missing token as UNAUTHENTICATED, not refuseAll.
+    const app = createApp({
+      platformKyc: {
+        auth: {
+          verifyToken: async () => {
+            throw new Error('no token');
+          },
+          resolveActor: async () => null,
+        },
+        db: {} as never,
+        keyring: {} as never,
+        settings: { get: async () => 24 } as never,
+        storage: { signedDownloadUrl: async () => '' },
+      },
+    });
+    app.get('/v1/platform/compliance/kyc-probe', (c) => c.json({ ok: true }));
+    const probe = await app.request('/v1/platform/compliance/kyc-probe');
+    expect(probe.status).toBe(200);
+  });
 });
