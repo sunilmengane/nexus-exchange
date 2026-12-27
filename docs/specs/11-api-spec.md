@@ -31,6 +31,7 @@ The OpenAPI 3.1 document `packages/api-contract/openapi.json` is **generated** f
 | POST | `/quotes/indicative` | Calculator quote (rate-limited by IP) |
 | GET | `/content/articles`, `/content/articles/{slug}` | Help centre |
 | GET | `/legal/{type}` | Current legal doc |
+| GET | `/signup-options` | Sign-up page: the countries a customer may live in (enabled sending countries), the Terms and Privacy notice in force, `passwordMinLength` and `resendSeconds` (C2-01, OQ-151, OQ-155) |
 | GET | `/app-config` | Mobile min version, feature flags (mobile) |
 | POST | `/tenant-lookup` | Mobile: resolve tenant by code/email domain/invite token |
 

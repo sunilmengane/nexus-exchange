@@ -20,6 +20,9 @@ export interface Applicant {
   readonly providerApplicantId: string | null;
   readonly level: string;
   readonly status: KycApplicantStatus;
+  /** ONBOARDING (the ID check) or TIER_UPGRADE (C3-02, with its target tier; OQ-223). */
+  readonly kind: 'ONBOARDING' | 'TIER_UPGRADE';
+  readonly targetTier: 'T2' | 'T3' | null;
   /**
    * Staff only (rule 12): never shown to a customer. Read through kyc.applicant_for_staff, so a
    * customer's session always reads null here (the column is not granted to them).
@@ -40,6 +43,8 @@ interface ApplicantRow {
   provider_applicant_id: string | null;
   level: string;
   status: KycApplicantStatus;
+  kind: Applicant['kind'];
+  target_tier: Applicant['targetTier'];
   result: Applicant['result'];
   reject_labels: string[];
   reviewed_by: string | null;
@@ -56,6 +61,8 @@ const toApplicant = (r: ApplicantRow): Applicant => ({
   providerApplicantId: r.provider_applicant_id,
   level: r.level,
   status: r.status,
+  kind: r.kind,
+  targetTier: r.target_tier,
   result: r.result,
   rejectLabels: r.reject_labels,
   reviewedBy: r.reviewed_by,
@@ -65,12 +72,15 @@ const toApplicant = (r: ApplicantRow): Applicant => ({
 // The provider's result and labels come through kyc.applicant_for_staff (rule 12): empty for a
 // customer's session, which cannot read those columns at all.
 const COLUMNS = sql.raw(`id, tenant_id, subject_type, subject_id, external_ref, provider,
-  provider_applicant_id, level, status,
+  provider_applicant_id, level, status, kind, target_tier,
   (select s.result from kyc.applicant_for_staff(id) s) as result,
   coalesce((select s.reject_labels from kyc.applicant_for_staff(id) s), '{}') as reject_labels,
   reviewed_by, version`);
 
-/** The customer's latest applicant (RLS: their own, or staff of the tenant), or null. */
+/**
+ * The customer's latest onboarding applicant (RLS: their own, or staff of the tenant), or null. A
+ * tier upgrade (C3-02) is never it.
+ */
 export async function applicantFor(
   trx: Transaction<unknown>,
   _ctx: TenantContext,
@@ -79,7 +89,7 @@ export async function applicantFor(
 ): Promise<Applicant | null> {
   const { rows } = await sql<ApplicantRow>`
     select ${COLUMNS} from kyc.applicant
-    where subject_type = 'CUSTOMER' and subject_id = ${customerId}
+    where subject_type = 'CUSTOMER' and subject_id = ${customerId} and kind = 'ONBOARDING'
     order by created_at desc, id desc limit 1
     ${opts.forUpdate ? sql`for update` : sql``}`.execute(trx);
   return rows[0] ? toApplicant(rows[0]) : null;
@@ -147,7 +157,7 @@ export async function startApplicant(
             ${opts.level ?? KYC_LEVEL_BASIC}, ${ctx.actorId})
     on conflict do nothing
     returning id, tenant_id, subject_type, subject_id, external_ref, provider, provider_applicant_id,
-      level, status, null::text as result, '{}'::text[] as reject_labels, reviewed_by, version`.execute(
+      level, status, kind, target_tier, null::text as result, '{}'::text[] as reject_labels, reviewed_by, version`.execute(
     trx,
   );
   const created = rows[0];
@@ -200,4 +210,52 @@ export async function registerWithProvider(
     if (done.rows.length === 0) throw new AppError('CONFLICT_VERSION');
     return providerApplicantId;
   });
+}
+
+/**
+ * C3-01, mock mode only: what the mock ID provider needs to finish an applicant's check from its SDK
+ * page: our reference, and the attempt (one more than the results recorded, so a retry is a new
+ * provider event). Runs on the platform pool (the mock route has no customer session).
+ */
+export async function mockCompletionTarget(
+  trx: Transaction<unknown>,
+  providerApplicantId: string,
+): Promise<{ externalRef: string; attempt: string } | null> {
+  const { rows } = await sql<{ external_ref: string; results: number }>`
+    select a.external_ref,
+           (select count(*)::int from kyc.check c
+             where c.applicant_id = a.id and c.check_type = 'IDENTITY') as results
+    from kyc.applicant a where a.provider_applicant_id = ${providerApplicantId}`.execute(trx);
+  const r = rows[0];
+  return r ? { externalRef: r.external_ref, attempt: String(r.results + 1) } : null;
+}
+
+/**
+ * C3-04 (OQ-224): a person has already looked at this applicant (a review step, or an information
+ * request): whatever the provider now says, a person decides it.
+ */
+export async function personHasLooked(
+  trx: Transaction<unknown>,
+  applicantId: string,
+): Promise<boolean> {
+  const { rows } = await sql`
+    select 1 from kyc.review_event e where e.applicant_id = ${applicantId}
+    union all
+    select 1 from kyc.applicant_history h
+    where h.applicant_id = ${applicantId} and h.to_status = 'INFO_REQUESTED'
+    limit 1`.execute(trx);
+  return rows.length > 0;
+}
+
+/** C3-04: the provider answered after the last information request (a redone ID check). */
+export async function answeredAfterRequest(
+  trx: Transaction<unknown>,
+  applicantId: string,
+): Promise<boolean> {
+  const { rows } = await sql<{ answered: boolean }>`
+    select coalesce(a.result_at > (select max(h.at) from kyc.applicant_history h
+                                   where h.applicant_id = a.id and h.to_status = 'INFO_REQUESTED'),
+                    false) as answered
+    from kyc.applicant a where a.id = ${applicantId}`.execute(trx);
+  return rows[0]?.answered ?? false;
 }

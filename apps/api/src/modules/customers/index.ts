@@ -21,6 +21,7 @@ export {
   sendingProfile,
   type SendingProfile,
 } from './customer-type';
+export { customerAccountId } from './customer-account';
 export { customerLegalName } from './customer-name';
 export { ownProfile, type OwnProfile } from './own-profile';
 export {
@@ -64,3 +65,19 @@ export { customerScreeningSubject } from './screening-subject';
 export { customerSummaries, type CustomerSummary } from './summaries';
 export { registerCustomer, type RegisterCustomerInput } from './register-customer';
 export { advanceCustomer } from './advance-customer';
+export {
+  customerKycFacts,
+  kycProfile,
+  linkPersonIdentity,
+  saveAddressDetails,
+  savePersonalDetails,
+  savePurposeDetails,
+  setKycTier,
+  type AddressDetails,
+  type CustomerKycFacts,
+  type DuplicateReferral,
+  type KycProfile,
+  type PersonalDetails,
+  type PostalAddress,
+  type PurposeDetails,
+} from './kyc-profile';

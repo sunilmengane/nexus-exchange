@@ -238,7 +238,10 @@ export function registerPlatformComplianceRoutes(
   deps?: PlatformRouteDeps,
 ) {
   // Compliance's own paths only: another platform module (reconciliation) authenticates its own.
-  app.use('/v1/platform/compliance/*', deps ? authenticate(deps.auth) : refuseAll);
+  // Cases only: the KYC review routes under /v1/platform/compliance/kyc have their own (T4-01, I-5).
+  const guard = deps ? authenticate(deps.auth) : refuseAll;
+  app.use('/v1/platform/compliance/cases', guard);
+  app.use('/v1/platform/compliance/cases/*', guard);
 
   type Ctx = Context<AppEnv>;
   /** The caller as a platform actor: only platform staff, never a tenant's. */

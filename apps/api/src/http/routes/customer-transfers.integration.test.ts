@@ -189,6 +189,9 @@ beforeAll(async () => {
   await sql`insert into tenancy.tenant (id, slug, legal_name, brand_name, country)
             values (${OTHER_TENANT}, 'it-trf-b', 'IT', 'IT', 'GB')`.execute(admin);
   await admin.transaction().execute((trx) => ensureTenantDataKey(trx, provider, OTHER_TENANT));
+  // C3-01: customer.person_identity_id references a real person row (fake hash, not under test).
+  await sql`insert into customer.person_identity (id, name_dob_hash)
+            values (${KEMI_PERSON}, ${'a'.repeat(64)})`.execute(admin);
   let ref = 99001;
   for (const [who, [authUser, account, actorType, customer, status]] of Object.entries(PEOPLE)) {
     const tenant = AWAY.has(who) ? OTHER_TENANT : TENANT;
@@ -298,6 +301,12 @@ afterAll(async () => {
       .execute(admin)
       .catch(() => {});
   }
+  await sql`delete from customer.customer where person_identity_id = ${KEMI_PERSON}`
+    .execute(admin)
+    .catch(() => {});
+  await sql`delete from customer.person_identity where id = ${KEMI_PERSON}`
+    .execute(admin)
+    .catch(() => {});
   for (const table of [
     'identity.step_up_challenge',
     'customer.customer_user',

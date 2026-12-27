@@ -3,9 +3,10 @@
 // session belongs to is the API's decision (EC-RT-05).
 import { createAuthMiddleware } from '@nexus/web-auth';
 
+// Sign-up (C2-01) needs no session yet; /signup/two-step sets up the authenticator (OQ-106).
 // C2-05: forgot password is for people who cannot sign in.
 export const middleware = createAuthMiddleware({
-  publicPaths: ['/forgot-password', '/api/password-reset'],
+  publicPaths: ['/signup', '/forgot-password', '/api/password-reset'],
 });
 
 export const config = {

@@ -12,6 +12,10 @@ insert into tenancy.tenant (id, slug, legal_name, brand_name, country) values
   ('a0000000-0000-4000-8000-00000000000a', 'brand-a', 'A', 'A', 'GB'),
   ('b0000000-0000-4000-8000-00000000000b', 'brand-b', 'B', 'B', 'GB');
 
+-- C3-01: the person row the customers link to (fake hash, not under test).
+insert into customer.person_identity (id, name_dob_hash) values
+  ('99000000-0000-4000-8000-000000000001', repeat('a', 64));
+
 -- c1 (tenant A) and c2 (tenant B) are one person; c3 (tenant A) has no linked person.
 insert into customer.customer (id, tenant_id, type, status, customer_ref, kyc_tier, person_identity_id) values
   ('c0000000-0000-4000-8000-0000000000c1', 'a0000000-0000-4000-8000-00000000000a', 'INDIVIDUAL', 'ACTIVE', 'CUS-36001', 'T1', '99000000-0000-4000-8000-000000000001'),

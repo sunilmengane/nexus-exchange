@@ -32,6 +32,7 @@ export const limits = {
     remaining: { amountMinor: '9970000', currency: 'GBP' },
   },
   atoCap: null,
+  upgrade: { nextTier: 'T3', requirements: ['PROOF_OF_ADDRESS', 'PROOF_OF_INCOME'], request: null },
 } as const;
 
 export const wallets = [

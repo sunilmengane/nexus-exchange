@@ -115,6 +115,7 @@ export {
   type KycAnswer,
   type KycCreateApplicantRequest,
   type KycDocumentImage,
+  type KycIdDocument,
   type KycEvent,
   type KycEventType,
   type KycPort,

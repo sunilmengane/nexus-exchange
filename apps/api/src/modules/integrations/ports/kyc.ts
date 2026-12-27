@@ -27,6 +27,16 @@ export interface KycResult {
   readonly labels: readonly string[];
 }
 
+/**
+ * The number of the identity document the provider read (C3-01, BR-KYC-09). Restricted PII: used
+ * only to compute the person identity hash, never stored or logged.
+ */
+export interface KycIdDocument {
+  /** ISO 3166-1 alpha-2 of the issuer. */
+  readonly country: string;
+  readonly number: string;
+}
+
 /** One of the provider's images of the applicant, fetched for our retention (P9-01). */
 export interface KycDocumentImage {
   /** The provider's id of the image: stable, used to copy it once. */
@@ -74,6 +84,8 @@ export interface KycPort {
   sdkToken(providerApplicantId: string, level: string): Promise<{ token: string; expiresAt: Date }>;
   getResult(providerApplicantId: string): Promise<KycResult>;
   getDocuments(providerApplicantId: string): Promise<KycDocumentImage[]>;
+  /** The ID document read from the applicant's images, or null when there is none yet. */
+  getIdDocument(providerApplicantId: string): Promise<KycIdDocument | null>;
   /**
    * Verifies the signature (throws KycWebhookSignatureError), then normalises the event; null for
    * a verified event of a kind we do not use.

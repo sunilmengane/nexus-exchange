@@ -17,6 +17,8 @@ export interface SignedUpload {
 export interface StoredObject {
   readonly sizeBytes: number;
   readonly sha256: string;
+  /** The first bytes (up to 16), for the file's real type (C3-04: its magic bytes). */
+  readonly head: Uint8Array;
 }
 
 export interface ObjectStoragePort {

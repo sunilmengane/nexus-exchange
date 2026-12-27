@@ -8,3 +8,4 @@ ff6688a8a0a4fb0ca390fc1697bea373af1b6de5:apps/api/src/http/routes/me-password-re
 188d76a0871e41505b6f78fc9dc5492b71788ff6:apps/api/src/http/routes/me-signup.integration.test.ts:generic-api-key:39
 bffe29b7f3449063dc8074649cca6c4211b73823:apps/api/src/http/routes/me-signup.integration.test.ts:generic-api-key:30
 bffe29b7f3449063dc8074649cca6c4211b73823:apps/api/src/http/routes/me-signup.integration.test.ts:generic-api-key:44
+5d1b121d7d4fadb78e5ae864decef9493b454d37:e2e/customer-signup.spec.ts:generic-api-key:19

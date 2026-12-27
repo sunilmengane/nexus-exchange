@@ -3,6 +3,7 @@
 // (migration).
 import {
   TRANSFER_NOTICE_EVENTS,
+  londonDate,
   transferNotice,
   type CurrencyCode,
   type NoticeChannel,
@@ -62,15 +63,25 @@ import {
   deriveKey,
   resetLinkEmail,
 } from '../modules/identity';
-import { tenantBrandName } from '../modules/tenancy';
+import { enabledCorridorIds, tenantBrandName } from '../modules/tenancy';
+import { corridorSourceCountries } from '../modules/pricing';
 import {
   failUnsentNotices,
+  kycNotice,
   markNoticeFailed,
   markNoticeSent,
+  queueKycNotice,
   queueTransferNotices,
   type PendingNotice,
 } from '../modules/notifications';
-import { envKeyProvider, tenantKeyring, type TenantKeyring } from '../security';
+import { customerAccountId } from '../modules/customers';
+import {
+  envKeyProvider,
+  personIdentityHasher,
+  tenantKeyring,
+  type PersonIdentityHasher,
+  type TenantKeyring,
+} from '../security';
 import { onTimer, TIMER_EVENT } from '../modules/jobs';
 import {
   CARD_CHECK_EVENT,
@@ -86,7 +97,17 @@ import {
   type SettingsService,
 } from '../modules/platform-settings';
 import { onTopUpPaymentEvent } from '../modules/wallet';
-import { copyApplicantDocuments, onKycEvent, type KycDecide } from '../modules/kyc';
+import {
+  KYC_DECISION_EVENTS,
+  copyApplicantDocuments,
+  decideAutomatically,
+  decisionInput,
+  onKycEvent,
+  queueKycDecision,
+  lockApplicant,
+  routeSubmittedToReview,
+  type KycDecide,
+} from '../modules/kyc';
 import { MAX_READS, type Consumer, type HandleConsumer, type RunConsumer } from './drain';
 
 /**
@@ -201,6 +222,73 @@ export function kycWebhookConsumer(deps: {
       if (!copy) return;
       const { storage, scan } = deps.documents();
       await copyApplicantDocuments({ kyc, storage, scan, transaction }, copy);
+    },
+  };
+}
+
+/**
+ * C3-01: a submitted applicant with its provider result is decided (BR-KYC-06/07/09). The person is
+ * screened between two transactions (07 §0, our reference KYC-{applicantId}); a screening that
+ * cannot be made fails the run, so the message comes back (never read as CLEAR).
+ */
+export function kycDecisionConsumer(deps: {
+  kyc: () => KycPort;
+  screening: () => ScreeningPort;
+  keyring: () => TenantKeyring;
+  hasher: () => PersonIdentityHasher;
+}): RunConsumer {
+  return {
+    name: 'kyc.decide',
+    queue: 'q_payment_events',
+    eventTypes: KYC_DECISION_EVENTS,
+    run: async (event, db) => {
+      const tenantId = event.tenant_id;
+      if (!tenantId) return;
+      const tx = <T>(fn: (trx: Transaction<unknown>) => Promise<T>) =>
+        withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn);
+      // C3-02, C3-04 (OQ-224): an upgrade, or an answer with a document, goes back to a person.
+      const toPerson = await tx((trx) =>
+        routeSubmittedToReview(
+          trx,
+          { tenantId, actorType: 'SYSTEM', actorId: null },
+          event.aggregate_id,
+        ),
+      );
+      if (toPerson) return;
+      const input = await tx(async (trx) =>
+        decisionInput(trx, await deps.keyring().forTenant(trx, tenantId), event.aggregate_id),
+      );
+      if (!input) return;
+      const { outcome } = await deps.screening().screenPerson({
+        ref: `KYC-${input.applicantId}`,
+        name: input.name,
+        country: input.country,
+      });
+      if (outcome !== 'CLEAR' && outcome !== 'POTENTIAL_MATCH') {
+        throw new Error('screening: unknown outcome');
+      }
+      const idDocument = input.providerApplicantId
+        ? await deps.kyc().getIdDocument(input.providerApplicantId)
+        : null;
+      await tx(async (trx) =>
+        decideAutomatically(
+          trx,
+          { tenantId, actorType: 'SYSTEM', actorId: null },
+          input.applicantId,
+          {
+            screening: outcome,
+            idDocument,
+            keys: await deps.keyring().forTenant(trx, tenantId),
+            hasher: deps.hasher(),
+            // BR-KYC-08 again at decision: the countries this tenant sends from today.
+            sendingCountries: await corridorSourceCountries(
+              trx,
+              await enabledCorridorIds(trx, tenantId),
+            ),
+            today: londonDate(new Date()),
+          },
+        ),
+      );
     },
   };
 }
@@ -546,6 +634,58 @@ export function refundCallbackConsumer(deps: RefundConsumerDeps): RunConsumer {
 /** A message provider call gives up after this long, well inside the claim (rule 6). */
 export const NOTICE_SEND_TIMEOUT_MS = 30_000;
 
+/**
+ * Sends the claimed messages of one event outside any transaction, and records each outcome: a
+ * failure goes back to QUEUED (or ends FAILED with an alert on the last attempt); a message the
+ * provider took but whose record failed is counted as lost (its claim runs out and it goes again
+ * under the same reference). Shared by the transfer and the KYC notices.
+ */
+async function sendNotices(
+  messaging: () => MessagingPorts,
+  tx: <T>(fn: (trx: Transaction<unknown>) => Promise<T>) => Promise<T>,
+  tenantId: string,
+  eventId: string,
+  pending: readonly PendingNotice[],
+  timeoutMs: number,
+): Promise<{ failed: number; lost: number }> {
+  const ports = pending.length > 0 ? messaging() : null;
+  let failed = 0;
+  let lost = 0;
+  for (const notice of pending) {
+    if (!ports) break;
+    let sent: Awaited<ReturnType<typeof ports.email.send>>;
+    try {
+      sent = await sendWithin(
+        notice.channel === 'EMAIL'
+          ? ports.email.send(notice.message)
+          : ports.sms.send(notice.message),
+        timeoutMs,
+      );
+    } catch (error) {
+      failed += 1;
+      // The error class (or our timeout code) only: a provider's text can carry the address.
+      const label =
+        error instanceof Error
+          ? error.message === 'NOTICE_SEND_TIMEOUT'
+            ? 'NOTICE_SEND_TIMEOUT'
+            : error.name
+          : typeof error;
+      const final = await tx((trx) => markNoticeFailed(trx, notice, label, MAX_READS));
+      if (final) noticeFailedAlert(tenantId, notice.id, eventId);
+      continue;
+    }
+    // Outside the send's try: once the provider has the message, a failure to record it must not
+    // count as a failed send. The row stays SENDING until its claim runs out; the next run then
+    // sends it again under the same notify-<id> reference, which a live provider must dedupe on
+    // (OQ-98).
+    const marked = await tx((trx) => markNoticeSent(trx, notice, sent.providerMessageId)).catch(
+      () => false,
+    );
+    if (!marked) lost += 1; // overran the claim, or the record failed: the event comes back
+  }
+  return { failed, lost };
+}
+
 /** A provider call that has not answered in `ms` counts as failed (it is retried under the same
  *  reference, which the provider can dedupe). */
 function sendWithin<T>(call: Promise<T>, ms: number): Promise<T> {
@@ -618,45 +758,86 @@ export function transferNoticeConsumer(deps: {
           channelsOn,
         });
       });
-      const ports = pending.length > 0 ? deps.messaging() : null;
-      let failed = 0;
-      let lost = 0;
-      for (const notice of pending) {
-        if (!ports) break;
-        let sent: Awaited<ReturnType<typeof ports.email.send>>;
-        try {
-          sent = await sendWithin(
-            notice.channel === 'EMAIL'
-              ? ports.email.send(notice.message)
-              : ports.sms.send(notice.message),
-            timeoutMs,
-          );
-        } catch (error) {
-          failed += 1;
-          // The error class (or our timeout code) only: a provider's text can carry the address.
-          const label =
-            error instanceof Error
-              ? error.message === 'NOTICE_SEND_TIMEOUT'
-                ? 'NOTICE_SEND_TIMEOUT'
-                : error.name
-              : typeof error;
-          const final = await tx((trx) => markNoticeFailed(trx, notice, label, MAX_READS));
-          if (final) noticeFailedAlert(tenantId, notice.id, event.event_id);
-          continue;
-        }
-        // Outside the send's try: once the provider has the message, a failure to record it must not
-        // count as a failed send. The row stays SENDING until its claim runs out; the next run then
-        // sends it again under the same notify-<id> reference, which a live provider must dedupe on
-        // (OQ-98).
-        const marked = await tx((trx) => markNoticeSent(trx, notice, sent.providerMessageId)).catch(
-          () => false,
-        );
-        if (!marked) lost += 1; // overran the claim, or the record failed: the event comes back
-      }
+      const { failed, lost } = await sendNotices(
+        deps.messaging,
+        tx,
+        tenantId,
+        event.event_id,
+        pending,
+        timeoutMs,
+      );
       // The event counts as handled only when every message of it is SENT or FAILED: otherwise the
       // run fails and the queue brings the event back (then dead-letters it, see onDeadLetter).
       if (failed > 0) throw new Error(`${failed} transfer notice(s) not sent`);
       if (claimedElsewhere || lost > 0) throw new Error('transfer notice claimed by another run');
+    },
+    onDeadLetter: async (event, db) => {
+      const tenantId = event.tenant_id;
+      if (!tenantId) return;
+      const ids = await withPlatform(db, { actorType: 'SYSTEM', actorId: null }, (trx) =>
+        failUnsentNotices(trx, tenantId, event.event_id),
+      );
+      for (const id of ids) noticeFailedAlert(tenantId, id, event.event_id);
+    },
+  };
+}
+
+/** C3-02, C3-04: the applicant events that may tell the customer something (kycNotice). */
+export const KYC_NOTICE_EVENTS = [
+  'kyc_applicant.info_requested',
+  'kyc_applicant.approved',
+  'kyc_applicant.rejected',
+];
+
+/**
+ * C3-02, C3-04 (OQ-225): tells the customer, by email, that a document is needed or how their
+ * request to raise a limit ended, never why (rule 12). Recorded, claimed and sent like the transfer
+ * notices: one message per event and person, retried under the same reference.
+ */
+export function kycNoticeConsumer(deps: {
+  messaging: () => MessagingPorts;
+  sendTimeoutMs?: number;
+}): RunConsumer {
+  const timeoutMs = deps.sendTimeoutMs ?? NOTICE_SEND_TIMEOUT_MS;
+  return {
+    name: 'kyc.notify',
+    queue: 'q_notifications',
+    eventTypes: KYC_NOTICE_EVENTS,
+    run: async (event, db) => {
+      const tenantId = event.tenant_id;
+      if (!tenantId) return;
+      const tx = <T>(fn: (trx: Transaction<unknown>) => Promise<T>) =>
+        withPlatform(db, { actorType: 'SYSTEM', actorId: null }, fn);
+      const nothing = { pending: [] as PendingNotice[], claimedElsewhere: false };
+      const { pending, claimedElsewhere } = await tx(async (trx) => {
+        const applicant = await lockApplicant(trx, event.aggregate_id);
+        if (!applicant || applicant.subjectType !== 'CUSTOMER') return nothing;
+        const kind = kycNotice(event.event_type, applicant);
+        if (!kind) return nothing;
+        const accountId = await customerAccountId(trx, applicant.subjectId);
+        const person = accountId ? await accountContactForMessage(trx, accountId) : null;
+        const brand = await tenantBrandName(trx, tenantId);
+        if (!accountId || !person || !brand) return nothing; // nobody active to tell
+        return queueKycNotice(trx, {
+          tenantId,
+          eventId: event.event_id,
+          applicantId: applicant.id,
+          kind,
+          brand,
+          person: { accountId, ...person },
+          emailOn: await readSetting(trx, 'notify.email'),
+        });
+      });
+      const { failed, lost } = await sendNotices(
+        deps.messaging,
+        tx,
+        tenantId,
+        event.event_id,
+        pending,
+        timeoutMs,
+      );
+      if (failed > 0) throw new Error(`${failed} kyc notice(s) not sent`);
+      if (claimedElsewhere || lost > 0) throw new Error('kyc notice claimed by another run');
     },
     onDeadLetter: async (event, db) => {
       const tenantId = event.tenant_id;
@@ -780,6 +961,8 @@ const kycFromEnv = () =>
     mockWebhookSecret: process.env.MOCK_KYC_WEBHOOK_SECRET,
   }));
 let workerDocuments: DocumentPorts | undefined;
+// C3-01: the per-environment key of the cross-tenant person identity hashes (BR-KYC-09, OQ-161).
+let workerHasher: PersonIdentityHasher | undefined;
 const documentsFromEnv = () =>
   (workerDocuments ??= documentPorts(
     process.env.CONNECTOR_MODE,
@@ -814,7 +997,19 @@ export const consumers: readonly Consumer[] = [
   refundCallbackConsumer(refundDeps),
   unmatchedRefundConsumer({ card: cardFromEnv }),
   transferNoticeConsumer({ messaging: messagingFromEnv }),
-  kycWebhookConsumer({ provider: MOCK_KYC_PROVIDER, kyc: kycFromEnv, documents: documentsFromEnv }),
+  kycNoticeConsumer({ messaging: messagingFromEnv }),
+  kycWebhookConsumer({
+    provider: MOCK_KYC_PROVIDER,
+    kyc: kycFromEnv,
+    documents: documentsFromEnv,
+    decide: queueKycDecision,
+  }),
+  kycDecisionConsumer({
+    kyc: kycFromEnv,
+    screening: () => screeningPort(process.env.CONNECTOR_MODE),
+    keyring: keyringFromEnv,
+    hasher: () => (workerHasher ??= personIdentityHasher(process.env.IDENTITY_HASH_KEY ?? '')),
+  }),
   passwordResetLinkConsumer({
     messaging: messagingFromEnv,
     // OQ-160: the same derived key the API stores the token's hash with.

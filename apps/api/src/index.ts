@@ -40,9 +40,12 @@ import {
 } from './modules/platform-settings';
 import { createTenantFeatureReader, type TenantFeatureDb } from './modules/tenancy';
 import { envKeyProvider, tenantKeyring } from './security';
+import { requiredBffSecret } from './security/startup-secrets';
 import { assertJobSecrets, consumers } from './worker';
 
 const env = process.env;
+// OQ-158: no start on Vercel without the website's shared secret, nor anywhere with a short one.
+const bffSecret = requiredBffSecret(env);
 const db = env.DATABASE_URL ? createDatabase({ connectionString: env.DATABASE_URL }) : null;
 const platformDb = env.DATABASE_URL_PLATFORM
   ? createDatabase<unknown>({
@@ -391,7 +394,7 @@ function accountsOrNothing() {
 // Without these (unit tests, contract generation) the routes that need them refuse requests or are absent.
 const app = createApp({
   // OQ-148: the customer website's shared secret for X-Client-IP.
-  ...(env.BFF_SHARED_SECRET ? { bffSecret: env.BFF_SHARED_SECRET } : {}),
+  ...(bffSecret ? { bffSecret } : {}),
   healthChecks: db ? [databaseHealthCheck(db)] : [],
   ...(db && env.SUPABASE_URL && keyring
     ? {
@@ -421,6 +424,7 @@ const app = createApp({
           ...(settings ? { settings } : {}),
           idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
           ...(stepUp ? { stepUp } : {}),
+          ...(idProvider ? { kyc: idProvider } : {}),
         },
         // C11-01: the customer's name and 30-day allowance (the limits are platform settings).
         ...(settings
@@ -502,7 +506,7 @@ const app = createApp({
     : {}),
   // C2-01: customer sign-up (alias logins, OQ-38; codes by email and SMS).
   ...(db ? signupOrNothing(db) : {}),
-  ...(db ? { publicLegal: { db } } : {}),
+  ...(db ? { publicLegal: { db, ...(settings ? { settings } : {}) } } : {}),
   // P13-01, P13-02: platform staff reconcile on the app_platform pool (OQ-63); sign-in is resolved on
   // the app_user pool like every other caller.
   ...(db && platformDb && verifyToken
@@ -529,6 +533,33 @@ const app = createApp({
           ...screeningOrNothing(),
         },
       }
+    : {}),
+  // T4-01: the KYC review queue, the tenant's first line (app_user pool) and the MLRO (platform pool).
+  ...(db && keyring && settings
+    ? (() => {
+        const { documents } = businessPortsOrNothing();
+        if (!documents) return {};
+        return {
+          tenantKyc: {
+            db,
+            keyring,
+            settings,
+            storage: documents.storage,
+            ...(stepUp ? { stepUp } : {}),
+          },
+          ...(platformDb && verifyToken
+            ? {
+                platformKyc: {
+                  auth: { verifyToken, resolveActor: databaseActorResolver(db) },
+                  db: platformDb,
+                  keyring,
+                  settings,
+                  storage: documents.storage,
+                },
+              }
+            : {}),
+        };
+      })()
     : {}),
   ...(platformDb && webhookSources.length > 0
     ? { webhooks: { platformDb, sources: webhookSources } }

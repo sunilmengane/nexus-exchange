@@ -156,7 +156,7 @@ export const tenantTransferDetailSchema = tenantTransferSchema.extend({
 
 export const tenantCustomerSchema = z.object({
   id: z.uuid(),
-  ref: z.string().regex(/^(CUS|BUS)-\d{5}$/),
+  ref: z.string().regex(/^(CUS|BUS)-\d{5,}$/),
   name: z.string().min(1),
   /** Masked by the API (rule 11): first letter and domain only. */
   /** Null when no login account acts for the customer (e.g. a business set up by staff). */
