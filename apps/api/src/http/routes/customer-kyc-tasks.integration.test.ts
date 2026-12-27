@@ -520,7 +520,7 @@ describe('C3-04, C3-02 KYC tasks and raising a limit', () => {
     expect(await documentStatus(three.documentId)).toBe('UPLOADED');
   });
 
-  it('C3-04 a ticket replaced while its file is scanned answers 409, not 500', async () => {
+  it('C3-04 a ticket replaced while its file is scanned answers CONFLICT_VERSION (412), not 500', async () => {
     const p = await person();
     const task = await askForAddress(p);
     // While the first file is scanned, the customer asks again with another file.
@@ -528,7 +528,7 @@ describe('C3-04, C3-02 KYC tasks and raising a limit', () => {
       expect((await ticketFor(p, task, `${PDF}another`)).status).toBe(201);
     };
     const { done } = await sendFile(p, task, `${PDF}first`);
-    expect(done.status).toBe(409);
+    expect(done.status).toBe(412);
     expect(((await done.json()) as { code: string }).code).toBe('CONFLICT_VERSION');
     expect((await tasksOf(p)).tasks).toHaveLength(1);
   });

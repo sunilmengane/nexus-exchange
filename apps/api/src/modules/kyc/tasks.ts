@@ -307,7 +307,7 @@ export async function completeTaskUpload(
   if (status === 'PENDING_REVIEW' || status === 'APPROVED') {
     taskStatus = await run(async (trx) => {
       const { task, applicant } = await lockOpenTask(trx, customerId, taskId);
-      // Another file was asked for while this one was scanned: it is no longer the task's (409).
+      // Another file was asked for while this one was scanned: it is no longer the task's (CONFLICT_VERSION, 412).
       if (task.upload_document_id !== documentId) throw new AppError('CONFLICT_VERSION');
       await moveTask(trx, ctx, task, 'DONE', documentId);
       await recordAudit(trx as Transaction<AuditDb>, ctx, meta, {
