@@ -24,8 +24,18 @@ function newCustomer(): { email: string; authUser: string } {
   const email = `e2e-reset-${authUser.slice(0, 8)}@mail.test`;
   const phone = `+4477009${String(Math.floor(Math.random() * 90_000) + 10_000)}`;
   sqlRows(`
-    insert into auth.users (id, email, aud, role) values
-      ('${authUser}', '${email}', 'authenticated', 'authenticated');
+    -- Every column Supabase Auth reads (as supabase/seed.sql does): a bare row is "User not found"
+    -- (404) or a 500 to the Auth admin API, so the new password could not be stored.
+    insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+        raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+        confirmation_token, recovery_token, email_change_token_new, email_change)
+      values ('00000000-0000-0000-0000-000000000000', '${authUser}', 'authenticated',
+        'authenticated', '${email}', extensions.crypt('e2e-old-password-only', extensions.gen_salt('bf')),
+        now(), '{"provider":"email","providers":["email"]}', '{}', now(), now(), '', '', '', '');
+    insert into auth.identities (id, user_id, provider_id, provider, identity_data, last_sign_in_at,
+        created_at, updated_at)
+      values ('${randomUUID()}', '${authUser}', '${authUser}', 'email',
+        '{"sub":"${authUser}","email":"${email}"}', now(), now(), now());
     insert into identity.user_account
       (id, auth_user_id, actor_type, tenant_id, email_ci, phone_e164, status)
     values ('${account}', '${authUser}', 'CUSTOMER', '${TENANT}', '${email}', '${phone}', 'ACTIVE');

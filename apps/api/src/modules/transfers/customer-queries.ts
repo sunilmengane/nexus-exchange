@@ -44,6 +44,8 @@ export interface TransferListQuery {
   /** Recipient name, transfer reference or amount sent. */
   readonly q: string;
   readonly createdFrom: Date | null;
+  /** C12-01: the monthly statement's end (exclusive); omitted = no end. */
+  readonly createdBefore?: Date | null;
 }
 
 export interface TimelineEntry {
@@ -194,7 +196,7 @@ async function view(
 export async function listCustomerTransfers(
   deps: TransferReadDeps,
   ctx: TenantContext,
-  { limit, cursor, filter, q, createdFrom }: TransferListQuery,
+  { limit, cursor, filter, q, createdFrom, createdBefore }: TransferListQuery,
   run: Run,
 ): Promise<{ data: CustomerTransferView[]; nextCursor: string | null }> {
   if (!ctx.customerId) throw new AppError('FORBIDDEN');
@@ -209,11 +211,12 @@ export async function listCustomerTransfers(
           (select created_at, id from transfer.transfer where id = ${cursor}::uuid and ${own(ctx)})`
       : sql``;
     const since = createdFrom ? sql`and created_at >= ${createdFrom}` : sql``;
+    const until = createdBefore ? sql`and created_at < ${createdBefore}` : sql``;
     // Recipient names are encrypted, so a search reads all of the customer's rows and matches here.
     const page = search ? sql`` : sql`limit ${limit + 1}`;
     const { rows } = await sql<Row>`
       select ${columns} from transfer.transfer
-      where ${own(ctx)} and status = any(${statuses as TransferStatus[]}) ${after} ${since}
+      where ${own(ctx)} and status = any(${statuses as TransferStatus[]}) ${after} ${since} ${until}
       order by created_at desc, id desc ${page}`.execute(trx);
 
     const recipientOf = recipientReader(trx, keys);
