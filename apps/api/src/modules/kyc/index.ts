@@ -9,17 +9,6 @@ export {
   type Applicant,
 } from './applicants';
 export {
-  limitBreach,
-  limitsFor,
-  tierLimits,
-  type LimitDeps,
-  type LimitWindow,
-  type LimitWindowName,
-  type Limits,
-  type SendUsage,
-  type TierCaps,
-} from './limits';
-export {
   copyApplicantDocuments,
   kycWebhookSource,
   onKycEvent,
