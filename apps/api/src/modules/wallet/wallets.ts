@@ -109,3 +109,16 @@ export async function openWallet(
   if (!row) throw new Error('wallet: open returned no wallet');
   return { id: row.id, currency, status: row.status, ledgerAccountId: row.ledger_account_id };
 }
+
+/** The customer's wallet in `currency`, or null when not opened yet (reading never opens one). */
+export async function findWallet(
+  trx: Transaction<unknown>,
+  customerId: string,
+  currency: WalletCurrency,
+): Promise<{ id: string; ledgerAccountId: string; status: WalletStatus } | null> {
+  const { rows } = await sql<Row>`
+    select id, currency, status, ledger_account_id from wallet.wallet
+    where customer_id = ${customerId}::uuid and currency = ${currency}`.execute(trx);
+  const r = rows[0];
+  return r ? { id: r.id, ledgerAccountId: r.ledger_account_id, status: r.status } : null;
+}

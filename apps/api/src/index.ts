@@ -449,6 +449,13 @@ const app = createApp({
             resolveActor: databaseActorResolver(db),
           },
           ...(switches ? { switches } : {}),
+          // C9-02, C9-08: top-ups (🔐, Idempotency-Key) and the wallet cap.
+          keyring,
+          ...(settings ? { settings } : {}),
+          idempotency: createIdempotencyStore(db as unknown as Kysely<IdempotencyDb>),
+          ...(stepUp ? { stepUp } : {}),
+          ...(acquirer.card ? { card: acquirer.card } : {}),
+          connectorMode: env.CONNECTOR_MODE,
         },
         // C9-05, C12-01: monthly statements from the ledger, with the month's transfers.
         ...(settings

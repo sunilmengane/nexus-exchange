@@ -92,3 +92,28 @@ export function parseExpiry(text: string): { month: number; year: number } | nul
   const year = m[2].length === 2 ? 2000 + Number(m[2]) : Number(m[2]);
   return month >= 1 && month <= 12 ? { month, year } : null;
 }
+
+const topUpOutcomeSchema = outcomeSchema.extend({ walletTxId: z.string().uuid() });
+
+/** C9-02: adds `amountMinor` to the customer's `currency` wallet by card (🔐, same flow as payByCard). */
+export async function topUpByCard(
+  currency: string,
+  amountMinor: string,
+  card: CardChoice,
+  returnUrl: string,
+  idempotencyKey: string,
+  stepUpToken?: string,
+): Promise<PayOutcome> {
+  const res = await fetch(`/api/wallets/${encodeURIComponent(currency)}/top-ups`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'idempotency-key': idempotencyKey,
+      ...(stepUpToken ? { 'x-step-up-token': stepUpToken } : {}),
+    },
+    body: JSON.stringify({ amount: { amountMinor, currency }, method: 'CARD', card, returnUrl }),
+  });
+  if (!res.ok) throw await problemOf(res);
+  const { status, redirectUrl } = topUpOutcomeSchema.parse(await res.json());
+  return redirectUrl ? { status, redirectUrl } : { status };
+}

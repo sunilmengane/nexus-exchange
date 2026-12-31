@@ -1,7 +1,7 @@
 // story: C9-01, C9-05, C9-08 · screen: W05 (docs/mockups/screens/W05-wallet.png)
 // Server component: balances from GET /v1/customer/wallets, the last four statements (C9-05,
-// C12-01) and the latest GBP wallet activity from the ledger. Saved cards (C8-02) and "Add money"
-// (C9-02) arrive with their own stories.
+// C12-01), the latest GBP wallet activity from the ledger and "Add money" (C9-02, /wallet/add).
+// Saved cards (C8-02) arrive with their own story.
 import { recentStatementMonths } from '@nexus/core';
 import { t } from '@nexus/i18n';
 import { Button, Card, CardTitle, EmptyState, PageHeader } from '@nexus/ui';
@@ -34,7 +34,15 @@ export default async function WalletPage() {
   const activity = await listWalletActivity('GBP', null, RECENT);
   return (
     <>
-      <PageHeader title={t('customer.nav.wallet')} description={t('wallet.description')} />
+      <PageHeader
+        title={t('customer.nav.wallet')}
+        description={t('wallet.description')}
+        actions={
+          <Button asChild>
+            <NextLink href="/wallet/add">{t('topUp.title')}</NextLink>
+          </Button>
+        }
+      />
       <WalletBalances wallets={wallets} />
       <div className="mt-3.5 grid gap-3.5 md:grid-cols-2">
         <Card>

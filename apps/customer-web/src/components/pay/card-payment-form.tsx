@@ -21,6 +21,7 @@ import {
   PayError,
   parseExpiry,
   payByCard,
+  topUpByCard,
   removeCard,
   tokeniseCard,
   type CardChoice,
@@ -41,7 +42,10 @@ type Phase =
     };
 
 interface Props {
+  /** The transfer being paid; ignored when topUpCurrency is set. */
   transferId: string;
+  /** C9-02: set to add totalMinor to this wallet instead of paying a transfer (free, C9-08). */
+  topUpCurrency?: 'GBP';
   /** Total to pay in GBP minor units (string, rule 1): the transfer's, never a card-specific price. */
   totalMinor: string;
   recipientName: string;
@@ -64,6 +68,8 @@ const PAY_ERROR: Partial<Record<string, MessageKey>> = {
   // Already paid, being paid or cancelled: the generic "nothing has been taken" would mislead.
   INVALID_STATE_TRANSITION: 'card.error.notPayable',
   QUOTE_EXPIRED: 'quote.lockExpired',
+  // C9-02 (BR-WL-11): a top-up past the wallet cap is refused before any payment.
+  WALLET_CAP_EXCEEDED: 'topUp.error.cap',
 };
 
 export function CardPaymentForm(props: Props) {
@@ -157,7 +163,16 @@ export function CardPaymentForm(props: Props) {
     setPhase({ kind: 'paying' });
     const returnUrl = new URL(props.doneHref, window.location.origin).toString();
     try {
-      const outcome = await payByCard(props.transferId, card, returnUrl, keyFor(card), stepUpToken);
+      const outcome = props.topUpCurrency
+        ? await topUpByCard(
+            props.topUpCurrency,
+            props.totalMinor,
+            card,
+            returnUrl,
+            keyFor(card),
+            stepUpToken,
+          )
+        : await payByCard(props.transferId, card, returnUrl, keyFor(card), stepUpToken);
       if (outcome.status === 'REQUIRES_ACTION' && outcome.redirectUrl) {
         window.location.assign(outcome.redirectUrl);
         return;
@@ -397,7 +412,9 @@ export function CardPaymentForm(props: Props) {
         </p>
         <dl className="divide-border my-3 divide-y text-[14px]">
           <div className="flex justify-between py-2.5">
-            <dt className="text-muted-foreground">{t('card.transferAndFee')}</dt>
+            <dt className="text-muted-foreground">
+              {props.topUpCurrency ? t('topUp.amount') : t('card.transferAndFee')}
+            </dt>
             <dd className="font-semibold">
               <MoneyText minor={props.totalMinor} currency="GBP" />
             </dd>

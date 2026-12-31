@@ -78,6 +78,8 @@ export const ERRORS = define({
   INVALID_ACCOUNT_NUMBER: { status: 422, title: 'Account number not valid' },
   BANK_DISABLED: { status: 422, title: 'Bank not available' },
   INSUFFICIENT_FUNDS: { status: 422, title: 'Insufficient funds' },
+  /** C9-02, BR-WL-11: the top-up would take the wallet past its cap; allowedMax (minor units) and currency. */
+  WALLET_CAP_EXCEEDED: { status: 422, title: 'Over your wallet limit' },
   PAYMENT_METHOD_UNAVAILABLE: { status: 422, title: 'Payment method not available' },
   /** C8-05 · BR-PI-10: nothing was taken; the decline code is logged, never returned. */
   CARD_DECLINED: { status: 402, title: 'Card declined' },

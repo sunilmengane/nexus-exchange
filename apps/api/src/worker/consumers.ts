@@ -96,6 +96,7 @@ import {
   readSetting,
   type SettingsService,
 } from '../modules/platform-settings';
+import { onTopUpPaymentEvent } from '../modules/wallet';
 import {
   KYC_DECISION_EVENTS,
   copyApplicantDocuments,
@@ -938,6 +939,20 @@ const messagingFromEnv = () =>
     process.env.MOCK_OUTBOX_DIR || undefined,
   ));
 
+/**
+ * C9-02 (10 §3 P-11, 07 §12): a WALLET_TOPUP payment's events. A capture credits the wallet once
+ * (key WALLET_TOPUP:{walletTxId}) and completes its transaction; a failure marks it FAILED. The transfers
+ * consumer of the same events ignores this purpose.
+ */
+export function walletTopUpConsumer(now: () => Date = () => new Date()): HandleConsumer {
+  return {
+    name: 'wallet.on-payment',
+    queue: 'q_transfer_steps',
+    // C9-02 review: an expired or cancelled payment fails its top-up too (OQ-285).
+    eventTypes: ['payment.captured', 'payment.failed', 'payment.expired', 'payment.cancelled'],
+    handle: async (event, trx) => onTopUpPaymentEvent(trx, event, now()),
+  };
+}
 // One ID provider adapter and one document store for the worker (mock: the same local webhook
 // secret as the API, and the files of MOCK_STORAGE_DIR).
 let workerKyc: KycPort | undefined;
@@ -1002,4 +1017,5 @@ export const consumers: readonly Consumer[] = [
       process.env.OTP_CODE_KEY ? deriveKey(process.env.OTP_CODE_KEY, 'pwreset-link') : undefined,
     webUrl: () => process.env.CUSTOMER_WEB_URL,
   }),
+  walletTopUpConsumer(),
 ];
