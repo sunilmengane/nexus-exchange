@@ -289,10 +289,17 @@ describe('customer notices (P12-01)', () => {
     for (const t of [held, frozen]) await twentyFourHoursPass(t.id);
     await tell();
     for (const t of [held, frozen]) {
-      expect(sent('email', t.ref).map((m) => m.subject)).toEqual([
-        `We have your payment for ${t.ref}`,
-        `Your transfer ${t.ref} is taking longer than usual`,
-      ]);
+      // Both notices leave in the same batch here, so their order is not defined: compare as a set.
+      expect(
+        sent('email', t.ref)
+          .map((m) => m.subject)
+          .sort(),
+      ).toEqual(
+        [
+          `We have your payment for ${t.ref}`,
+          `Your transfer ${t.ref} is taking longer than usual`,
+        ].sort(),
+      );
       expect(sent('sms', t.ref)).toHaveLength(1);
     }
   });
