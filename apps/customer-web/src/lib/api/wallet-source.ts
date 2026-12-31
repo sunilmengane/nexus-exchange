@@ -215,3 +215,24 @@ export async function topUpWallet(
     },
   });
 }
+
+/** POST /v1/me/wallet/pay 🔐 (C9-07): body, Idempotency-Key and step-up token unchanged. */
+export async function payTransferFromWallet(
+  body: unknown,
+  idempotencyKey: string,
+  stepUpToken?: string,
+): Promise<Response> {
+  const res = await callApi('/v1/me/wallet/pay', {
+    method: 'POST',
+    body,
+    idempotencyKey,
+    ...(stepUpToken ? { stepUpToken } : {}),
+  });
+  return new Response(await res.text(), {
+    status: res.status,
+    headers: {
+      'content-type': res.headers.get('content-type') ?? 'application/json',
+      'cache-control': 'no-store',
+    },
+  });
+}

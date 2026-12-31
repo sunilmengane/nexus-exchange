@@ -1288,5 +1288,22 @@
   "topUp.off.body": "You can't add money to your wallet right now. Your balance is safe, and you can still spend it or withdraw it.",
   "topUp.error.amount": "Enter an amount in pounds, like 200 or 49.99.",
   "topUp.error.capAmount": "That's over your wallet limit. You can add up to {amount}.",
-  "topUp.error.cap": "That's over your wallet limit. Nothing has been taken. Choose a smaller amount."
+  "topUp.error.cap": "That's over your wallet limit. Nothing has been taken. Choose a smaller amount.",
+  "walletPay.payee": "Transfer {ref}",
+  "walletPay.title": "Pay from your wallet",
+  "walletPay.subtitle": "Paying {name} from your GBP wallet",
+  "walletPay.balanceNow": "Wallet balance now",
+  "walletPay.youPay": "You pay",
+  "walletPay.balanceAfter": "Balance after",
+  "walletPay.pay": "Pay {amount} from wallet",
+  "walletPay.paying": "Paying…",
+  "walletPay.short.title": "Not enough in your wallet",
+  "walletPay.short.body": "You need {amount} more. Add it by debit card, then come back to pay: your rate is held until the lock ends.",
+  "walletPay.short.topUp": "Add {amount}",
+  "walletPay.error.generic": "We couldn't pay from your wallet. Nothing has been taken.",
+  "walletPay.error.insufficient": "Your wallet balance changed and is no longer enough. Nothing has been taken.",
+  "walletPay.error.expired": "Your rate has expired. Get a new quote to continue.",
+  "walletPay.unavailable.title": "This transfer can't be paid from your wallet",
+  "walletPay.unavailable.body": "Go back to the transfer to see how to pay.",
+  "walletPay.back": "Back to the transfer"
 }

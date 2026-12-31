@@ -32,3 +32,5 @@ export {
   type TopUpPaymentEvent,
   type TopUpRequest,
 } from './top-up';
+// C9-07: paying a transfer from the wallet.
+export { payFromWallet, type WalletPayResult, type WalletPaySummary } from './pay-from-wallet';

@@ -30,6 +30,7 @@ import { idempotency } from '../idempotency';
 import { problemSchema } from '../problem';
 import { requireStepUp } from '../step-up';
 import { STEP_UP_HEADER_SCHEMA } from '../step-up-schema';
+import { registerWalletPayRoute } from './me-wallet-pay';
 
 export interface WalletRouteDeps {
   auth: AuthDeps;
@@ -402,4 +403,11 @@ export function registerCustomerWalletRoutes(app: OpenAPIHono<AppEnv>, deps?: Wa
       200,
     );
   });
+
+  // C9-07 (M23): pay a transfer from the wallet. Allowed while top-ups are off (EC-WL-07).
+  registerWalletPayRoute(
+    app,
+    deps ? { db: deps.db, ...(deps.stepUp ? { stepUp: deps.stepUp } : {}) } : undefined,
+    idem,
+  );
 }
